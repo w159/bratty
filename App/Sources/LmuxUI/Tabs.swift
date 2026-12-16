@@ -18,15 +18,34 @@ private typealias T = LmuxTokens
 //   part a double-click opens a tab; the buttons on the right: new tab, split right, split down.
 
 extension LmuxController {
+    /// The `ssh` line a new tab or split asked for from `source` types (`sshFollowNewTabs`): `source`'s own
+    /// session, else the workspace's when all of its sessions share one destination. nil: a local shell.
+    /// Looked up only on request.
+    func sshFollowInput(from source: Pane) -> String? {
+        guard settings.sshFollowNewTabs, let ws = source.workspace else { return nil }
+        func session(_ pane: Pane) -> (destination: SSHDestination, command: String?)? {
+            guard pane.content == nil else { return nil }
+            if let sshArgumentsProvider {
+                return sshArgumentsProvider(pane).flatMap { SSHSession.session(forArguments: $0) }
+            }
+            return SSHSession.session(foregroundPID: pane.surface.foregroundPID)
+        }
+        if let own = session(source) { return own.command }
+        let all = ws.panes.compactMap(session)
+        return Set(all.map(\.destination)).count == 1 ? all.lazy.compactMap(\.command).first : nil
+    }
+
     /// ⌘T / `lmux new-tab` / the strip's + / New Terminal Tab to Right: a new terminal tab in `pane`'s
     /// leaf, right after `after` (default: the shown tab), never among the pinned ones. It starts
     /// where a split would (`LmuxConfig.splitInherits`). `select: false` opens it behind.
     @discardableResult
-    public func newTab(_ pane: Pane, after: Pane? = nil, command: String? = nil, program: String? = nil, select: Bool = true) -> Pane? {
+    public func newTab(_ pane: Pane, after: Pane? = nil, command: String? = nil, program: String? = nil, select: Bool = true, followSSH: Bool = true) -> Pane? {
         guard let ws = pane.workspace, let leaf = ws.root.find(pane) else { return nil }
         let from = after ?? leaf.shownTab ?? pane
         let cwd = (LmuxConfig.splitInherits() ? from.cwd : nil) ?? LmuxConfig.workingDirectory()
-        let tab = makePane(cwd: cwd, initialInput: command.map { $0.hasSuffix("\n") ? $0 : $0 + "\n" }, command: program)
+        var input = command.map { $0.hasSuffix("\n") ? $0 : $0 + "\n" }
+        if followSSH, command == nil, program == nil { input = sshFollowInput(from: from) }
+        let tab = makePane(cwd: cwd, initialInput: input, command: program)
         let at = (leaf.tabs.firstIndex { $0 === from } ?? leaf.tabs.count - 1) + 1
         insert(tab, into: leaf, at: at, ws, select: select)
         return tab
@@ -350,6 +369,9 @@ extension LmuxController {
         add("Move to Right Pane", enabled: right != nil) { [weak self] in if let right { self?.moveTab(tab, into: right) } }
         menu.addItem(.separator())
         add("New Terminal Tab to Right", "t", .command) { [weak self] in self?.newTab(tab, after: tab) }
+        if sshFollowInput(from: tab) != nil {
+            add("New Local Tab") { [weak self] in self?.newTab(tab, after: tab, followSSH: false) }
+        }
         add("Fork Session", enabled: tab.content == nil && Self.forkCommand(tab) != nil) { [weak self] in self?.forkSession(tab) }
         menu.addItem(.separator())
         if ws.isSplit || ws.isZoomed {

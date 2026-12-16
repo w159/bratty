@@ -62,12 +62,26 @@ public enum SSHSession {
         return (key.lowercased(), String(value))
     }
 
+    /// What a follow-up tab keeps: the switches and valued options that select or shape the connection.
+    /// Not `-N -f -T -n`, forwards (a second one on the same port fails), tunnels or `-S -M` (sharing).
+    private static let followSwitches: Set<Character> = Set("46AaCKkqtvXxYy")
+    private static let followValueFlags: Set<Character> = Set("BbceIiJlmoPpF")
+    private static let forwardKeys: Set<String> = ["localforward", "remoteforward", "dynamicforward"]
+
     /// The destination of an `ssh` argv (argv[0] included): the first hop only, the remote command dropped.
     /// nil: not ssh, no host, or not a session (`-O`, `-G`, `-V`, `-Q`).
     public static func destination(forArguments argv: [String]) -> SSHDestination? {
+        session(forArguments: argv)?.destination
+    }
+
+    /// `destination(forArguments:)` plus the line that opens another session like it, ready to type (leading
+    /// space: out of shell history; nil when an argument holds a control character). Relative `-i` / `-F`
+    /// paths are made absolute against `directory`, that ssh's own.
+    static func session(forArguments argv: [String], directory: String? = nil) -> (destination: SSHDestination, command: String?)? {
         guard let program = argv.first, (program as NSString).lastPathComponent == "ssh" else { return nil }
         var host: String?
         var options: [String] = []
+        var follow: [String] = []
         var port: String?
         var optionsEnded = false
         var i = 1
@@ -78,7 +92,10 @@ public enum SSHSession {
                 var rest = a.dropFirst()
                 while let flag = rest.popFirst() {
                     if "OGVQs".contains(flag) { return nil }  // -s: a subsystem, such as scp's sftp
-                    guard valueFlags.contains(flag) else { continue }
+                    guard valueFlags.contains(flag) else {
+                        if followSwitches.contains(flag) { follow.append("-\(flag)") }
+                        continue
+                    }
                     var value = String(rest)
                     rest = ""
                     if value.isEmpty {
@@ -86,10 +103,18 @@ public enum SSHSession {
                         guard i < argv.count else { return nil }
                         value = argv[i]
                     }
+                    if "iF".contains(flag), let directory, !directory.isEmpty, value != "none",
+                       let c = value.first, !"/~%$".contains(c) {
+                        value = directory + "/" + value
+                    }
                     if flag == "o" {
-                        if let o = option(value), !droppedKeys.contains(o.key) { options += ["-o", value] }
-                    } else if "plJFi".contains(flag) {
-                        options += ["-\(flag)", value]
+                        if let o = option(value), !droppedKeys.contains(o.key) {
+                            options += ["-o", value]
+                            if !forwardKeys.contains(o.key) { follow += ["-o", value] }
+                        }
+                    } else {
+                        if "plJFi".contains(flag) { options += ["-\(flag)", value] }
+                        if followValueFlags.contains(flag) { follow += ["-\(flag)", value] }
                     }
                 }
                 i += 1
@@ -101,6 +126,7 @@ public enum SSHSession {
             i += 1
         }
         guard var destination = host else { return nil }
+        follow.append(destination)  // as typed (an ssh:// URI keeps its port)
         // Another program's transport (git, scp, rsync) is not a session.
         let command = argv[i...].drop { $0 == "--" }.joined(separator: " ").split(separator: " ")
         if let first = command.first, first.hasPrefix("git-") || first == "scp"
@@ -115,25 +141,28 @@ public enum SSHSession {
               !destination.unicodeScalars.contains(where: { $0.properties.isWhitespace || $0.properties.generalCategory == .control })
         else { return nil }
         if let port { options += ["-p", port] }
-        return SSHDestination(destination: destination, options: options)
+        let typable = !argv.contains { $0.unicodeScalars.contains { $0.properties.generalCategory == .control } }
+        let line = typable ? " " + (["ssh"] + follow).map(ClaudeCommand.shellQuote).joined(separator: " ") + "\n" : nil
+        return (SSHDestination(destination: destination, options: options), line)
     }
 
     /// The destination of the `ssh` in a pane's foreground process group (`SurfaceView.foregroundPID`), nil
     /// when something else runs there. Cheap (two sysctls), so callers may ask on the main thread.
     public static func destination(foregroundPID: pid_t) -> SSHDestination? {
-        guard let pid = ClaudeProcess.representative(ofGroup: foregroundPID), let argv = ClaudeProcess.arguments(pid),
-              var d = destination(forArguments: argv) else { return nil }
+        session(foregroundPID: foregroundPID)?.destination
+    }
+
+    static func session(foregroundPID: pid_t) -> (destination: SSHDestination, command: String?)? {
+        guard let pid = ClaudeProcess.representative(ofGroup: foregroundPID), let argv = ClaudeProcess.arguments(pid)
+        else { return nil }
         // A relative `-i` / `-F` path is relative to that ssh's directory, not lmux's.
         var info = proc_vnodepathinfo()
         let size = Int32(MemoryLayout<proc_vnodepathinfo>.size)
-        if d.options.count > 1, proc_pidinfo(pid, PROC_PIDVNODEPATHINFO, 0, &info, size) == size {
-            let cwd = withUnsafeBytes(of: info.pvi_cdir.vip_path) { String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self) }
-            for i in stride(from: 0, to: d.options.count - 1, by: 2) where ["-i", "-F"].contains(d.options[i]) {
-                let v = d.options[i + 1]
-                if !cwd.isEmpty, v != "none", let c = v.first, !"/~%$".contains(c) { d.options[i + 1] = cwd + "/" + v }
-            }
+        var cwd: String?
+        if proc_pidinfo(pid, PROC_PIDVNODEPATHINFO, 0, &info, size) == size {
+            cwd = withUnsafeBytes(of: info.pvi_cdir.vip_path) { String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self) }
         }
-        return d
+        return session(forArguments: argv, directory: cwd)
     }
 
     /// A shared connection to `d` is alive (`ssh -O check`; nothing is sent to the host).

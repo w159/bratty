@@ -4,6 +4,10 @@ Changes made in this fork, newest first. Upstream history is in the git log.
 
 ## Unreleased
 
+## 0.3.3 (2026-12-16)
+
+- New tabs and splits in an ssh workspace connect to the same host; New Local Tab opens a local shell; a Settings toggle turns it off.
+
 ## 0.3.2 (2026-12-16)
 
 - Releases are notarized and stapled, so macOS opens a downloaded lmux without the `xattr` step.

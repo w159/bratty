@@ -132,6 +132,8 @@ final class Delegate: NSObject, NSApplicationDelegate {
                 code = await runSSHEditor()
             } else if let i = args.firstIndex(of: "--editor-shots"), i + 1 < args.count {
                 code = await runEditorShots(URL(fileURLWithPath: args[i + 1]))
+            } else if args.contains("--ssh-follow") {
+                code = await runSSHFollow()
             } else if args.contains("--ssh-files-ui") {
                 code = await runSSHFilesUI()
             } else if args.contains("--ssh-files") {

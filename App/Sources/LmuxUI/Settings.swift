@@ -112,6 +112,11 @@ public final class LmuxSettings {
         get { get("sshConnectionSharing") as? Bool ?? true }
         set { put("sshConnectionSharing", newValue) }
     }
+    /// A new tab or split in an ssh workspace connects to the same host. Default on.
+    public var sshFollowNewTabs: Bool {
+        get { get("sshFollowNewTabs") as? Bool ?? true }
+        set { put("sshFollowNewTabs", newValue) }
+    }
     /// The remote file panel shows by itself while the focused pane runs ssh. Default on.
     public var remoteFilesAutoOpen: Bool {
         get { get("remoteFilesAutoOpen") as? Bool ?? true }

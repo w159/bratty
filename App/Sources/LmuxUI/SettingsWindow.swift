@@ -89,6 +89,7 @@ public final class SettingsModel {
     public var restoreScrollback = true
     public var sshConnectionSharing = true
     public var remoteFilesAutoOpen = true
+    public var sshFollowNewTabs = true
     public var removeAction: LmuxSettings.RemoveAction = .ask
     public var allowExternalSend = false
     public var hooksInstalled = false
@@ -129,6 +130,7 @@ public final class SettingsModel {
         restoreScrollback = c.settings.restoreScrollback
         sshConnectionSharing = c.settings.sshConnectionSharing
         remoteFilesAutoOpen = c.settings.remoteFilesAutoOpen
+        sshFollowNewTabs = c.settings.sshFollowNewTabs
         removeAction = c.settings.removeAction
         allowExternalSend = c.defaults.bool(forKey: "allowExternalSend")
         refreshHooks()
@@ -209,6 +211,7 @@ public final class SettingsModel {
     func setRestoreScrollback(_ on: Bool) { restoreScrollback = on; controller?.settings.restoreScrollback = on }
     func setSSHConnectionSharing(_ on: Bool) { sshConnectionSharing = on; controller?.settings.sshConnectionSharing = on }
     func setRemoteFilesAutoOpen(_ on: Bool) { remoteFilesAutoOpen = on; controller?.settings.remoteFilesAutoOpen = on; controller?.syncRemoteFiles() }
+    func setSSHFollowNewTabs(_ on: Bool) { sshFollowNewTabs = on; controller?.settings.sshFollowNewTabs = on }
     func setRemoveAction(_ a: LmuxSettings.RemoveAction) { removeAction = a; controller?.settings.removeAction = a }
     func setAllowExternalSend(_ on: Bool) { allowExternalSend = on; controller?.defaults.set(on, forKey: "allowExternalSend") }
 
@@ -747,6 +750,8 @@ struct GeneralTab: View {
                             .font(.system(size: 11)).foregroundStyle(.secondary)
                     }
                 }
+                Toggle("New tabs and splits in an ssh workspace connect to the same host",
+                       isOn: Binding(get: { model.sshFollowNewTabs }, set: { model.setSSHFollowNewTabs($0) }))
                 Picker(selection: Binding(get: { model.removeAction }, set: { model.setRemoveAction($0) })) {
                     Text("Ask").tag(LmuxSettings.RemoveAction.ask)
                     Text("Remove").tag(LmuxSettings.RemoveAction.remove)

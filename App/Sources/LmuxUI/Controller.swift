@@ -147,6 +147,8 @@ public final class LmuxController: NSObject, NSWindowDelegate {
     var remoteFilesMenuItem: NSMenuItem?
     /// Tests: what a pane's remote files are, instead of its ssh process.
     var remoteFilesProvider: ((Pane) -> RemoteFilesTarget?)?
+    /// Tests: a pane's foreground ssh argv, instead of its process.
+    var sshArgumentsProvider: ((Pane) -> [String]?)?
     /// Asks about unsaved editors before quitting or closing workspaces; true: discard. Tests set it.
     lazy var confirmDirtyEditors: ([String], @escaping (Bool) -> Void) -> Void = { [weak self] names, done in
         done(self?.headless == false && LmuxController.askDiscard(names))
@@ -885,10 +887,11 @@ public final class LmuxController: NSObject, NSWindowDelegate {
     public enum SplitDirection { case right, down, left, up }
 
     @discardableResult
-    public func split(_ pane: Pane, _ dir: SplitDirection, program: String? = nil) -> Pane? {
+    public func split(_ pane: Pane, _ dir: SplitDirection, program: String? = nil, followSSH: Bool = true) -> Pane? {
         guard let ws = pane.workspace, let node = ws.root.find(pane) else { return nil }
         let cwd = (LmuxConfig.splitInherits() ? pane.cwd : nil) ?? LmuxConfig.workingDirectory()
-        let newPane = makePane(cwd: cwd, command: program)
+        let input = followSSH && program == nil ? sshFollowInput(from: pane) : nil
+        let newPane = makePane(cwd: cwd, initialInput: input, command: program)
         splitLeaf(node, in: ws, dir, with: newPane)
         return newPane
     }

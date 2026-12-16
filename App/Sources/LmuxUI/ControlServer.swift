@@ -318,7 +318,9 @@ extension LmuxController {
             if command != nil, pane(token: req["token"] as? String) == nil, !allowExternalSend {
                 return ["ok": false, "error": Self.externalSendOff]
             }
-            guard let tab = newTab(target, command: command, select: req["background"] as? Bool != true) else {
+            // `lmux new-tab` stays local: a script sends its own commands to the tab it asked for.
+            guard let tab = newTab(target, command: command, select: req["background"] as? Bool != true,
+                                   followSSH: false) else {
                 return ["ok": false, "error": "no such pane: \(target.id)"]
             }
             return ["ok": true, "workspace": tab.workspace?.id ?? "", "pane": tab.id]
