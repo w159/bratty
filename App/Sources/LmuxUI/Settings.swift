@@ -127,6 +127,11 @@ public final class LmuxSettings {
         get { get("tabBarWithOneTab") as? Bool ?? true }
         set { put("tabBarWithOneTab", newValue) }
     }
+    /// The Dock icon while lmux runs (an `AppIcons` id). Unknown ids read as the default.
+    public var appIcon: String {
+        get { (get("appIcon") as? String).flatMap { id in AppIcons.all.contains { $0.id == id } ? id : nil } ?? AppIcons.defaultID }
+        set { put("appIcon", newValue) }
+    }
     /// Unread count on the Dock icon. Default off.
     public var dockBadge: Bool {
         get { get("dockBadge") as? Bool ?? false }

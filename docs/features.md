@@ -125,7 +125,7 @@ The hooks go in `~/.codex/hooks.json` (or `$CODEX_HOME/hooks.json`), and Codex a
 - Drag files in from Finder to upload them; drag files out to Finder to download them.
 - Right-click for Download, Upload Files…, New Folder, Rename, Delete, Copy Path, Insert Path in Terminal and Refresh.
 - Nothing is overwritten unasked: a name clash on upload asks Replace, Keep Both or Skip; a rename onto an existing name is refused; an upload is written under a temporary name and moved into place only when complete. Delete asks first and removes a file or an empty folder only.
-- Not yet: folders as a whole (upload, download, delete), a file editor, pasting images and dropping files into the terminal.
+- Not yet: folders as a whole (upload, download, delete), pasting images and dropping files into the terminal.
 
 ### Editing a remote file
 
@@ -162,6 +162,11 @@ Panes start with `TERM=xterm-256color`, which remote hosts know, so `ssh` sessio
 Your `~/.config/ghostty/config` is read; Settings saves to `~/.config/lmux/config`, which wins for the keys it sets.
 
 **Allow other apps to send input to lmux** (Settings → General, off by default) lets scripts like Raycast or Hammerspoon use `lmux send`, `lmux new-workspace --cmd` and `lmux new-tab --cmd` from outside lmux. Leave it off unless you need it; from inside a pane they always work.
+
+### App icon
+
+- Settings has an **App Icon** grid with six icons: Dark Purple (the default), Classic (the original white), Graphite, Midnight, Forest and Ember.
+- The choice changes the Dock icon while lmux is running. Finder, and the Dock when lmux is not running, show the default Dark Purple icon, because lmux never rewrites its own bundle.
 
 ## Never wraps `claude` or `codex`
 

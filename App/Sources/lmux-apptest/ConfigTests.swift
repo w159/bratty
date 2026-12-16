@@ -170,6 +170,9 @@ func runSettings() async -> Int32 {
             p1.surface.terminalBackground.map(hexOf) ?? "nil")
     m.chooseTheme("Nord Light"); m.galleryDark = true; m.chooseTheme("Nord")
 
+    r.section = "app icon"
+    await checkAppIcons(r, c, m)
+
     r.section = "font"
     let fams = LmuxFonts.families()
     let notFixed = fams.filter { f in

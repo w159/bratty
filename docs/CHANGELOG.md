@@ -4,6 +4,9 @@ Changes made in this fork, newest first. Upstream history is in the git log.
 
 ## Unreleased
 
+- App icon: dark purple by default; Settings has an App Icon grid with six icons that sets the Dock icon while lmux runs.
+- README rewritten for this fork: what the fork adds, install with the updater, shortcuts, privacy; upstream benchmark tables and first-person text removed.
+
 - README: download, release and star links point at `w159/lmux`; Homebrew instructions and the language bar are gone; the twelve translated READMEs are removed; the network FAQ answer matches the app.
 
 ## 0.3.0 (2026-12-16)

@@ -42,6 +42,9 @@ cp "$BIN" "$OUT/Contents/MacOS/lmux"
 cp "$BINDIR/lmux-cli" "$OUT/Contents/Resources/bin/lmux"
 cp "$HOOK" "$OUT/Contents/Resources/bin/lmux-hook"
 cp "$APP_DIR/../assets/AppIcon.icns" "$OUT/Contents/Resources/AppIcon.icns"
+# The Settings ▸ App Icon choices (AppIcon.swift).
+mkdir -p "$OUT/Contents/Resources/icons"
+cp "$APP_DIR/../assets/icons/"*.png "$OUT/Contents/Resources/icons/"
 
 # libghostty resources. Ghostty finds them by looking for
 # Contents/Resources/terminfo/78/xterm-ghostty next to the executable.

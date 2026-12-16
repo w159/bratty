@@ -58,6 +58,7 @@ public struct ThemePalette: Equatable {
 public final class SettingsModel {
     @ObservationIgnored weak var controller: LmuxController?
     public var appearance: LmuxSettings.Appearance = .system
+    public var appIcon = AppIcons.defaultID
     public var lightTheme = "Nord Light"
 
     /// A theme can be a file path (`theme = /Users/me/.config/ghostty/themes/X`, common after a cmux import).
@@ -107,6 +108,7 @@ public final class SettingsModel {
     func reload() {
         guard let c = controller else { return }
         appearance = c.settings.appearance
+        appIcon = c.settings.appIcon
         let t = LmuxThemes.parse(LmuxThemes.current)
         lightTheme = t.light
         darkTheme = t.dark
@@ -154,6 +156,11 @@ public final class SettingsModel {
         appearance = a
         controller?.setAppearance(a)
         if a != .system { galleryDark = a == .dark }
+    }
+
+    func chooseAppIcon(_ id: String) {
+        appIcon = id
+        controller?.setAppIcon(id)
     }
 
     func chooseTheme(_ name: String) {
@@ -422,6 +429,7 @@ struct AppearanceTab: View {
                 Text("lmux follows the appearance: light mode uses \(SettingsModel.themeLabel(model.lightTheme)), dark mode uses \(SettingsModel.themeLabel(model.darkTheme)).")
                     .font(.system(size: 11)).foregroundStyle(.secondary)
             }
+            AppIconSection(model: model)
         }
     }
 }

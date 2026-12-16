@@ -180,6 +180,10 @@ public final class LmuxController: NSObject, NSWindowDelegate {
     /// lmux's app settings (appearance, quit warning, notifications, cmux import).
     public lazy var settings = LmuxSettings(url: paths.stateDir.appendingPathComponent("settings.plist"))
     var dockBadgeShown: String?
+    /// Sets the Dock icon (`AppIcon.swift`); headless runs leave the Dock alone. Tests replace it.
+    lazy var applyIconImage: (NSImage?) -> Void = { [headless] image in
+        if !headless { NSApp.applicationIconImage = image }
+    }
     /// Config reloads done by lmux (Theme / Font / import), for tests.
     public internal(set) var configReloads = 0
     var settingsWindow: NSWindow?
@@ -279,6 +283,7 @@ public final class LmuxController: NSObject, NSWindowDelegate {
         if settings.appearance != .system { applyAppearance() }
         notifier.sound = settings.notificationSound
         applySidebarLook()
+        applyAppIcon()
         // A display unplugged, rearranged or woken can leave the window where no screen is.
         if !headless {
             NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil,

@@ -11,6 +11,7 @@
   A light, native macOS terminal for living in Claude Code and Codex all day.
 </p>
 
+
 <p align="center">
   <a href="https://github.com/w159/lmux/releases/latest/download/lmux-arm64.dmg">
     <picture>
@@ -27,86 +28,66 @@
   <img src="https://img.shields.io/badge/license-MIT-A3BE8C" alt="MIT">
 </p>
 
-<p align="center">
-  macOS 14+, Apple silicon
-</p>
-
-<p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="assets/hero/hero-dark.webp">
-    <img src="assets/hero/hero-light.webp" alt="lmux: five workspaces in the sidebar, each in a different state (working, done, needs input, failed, waiting for you); a prompt typed into a split where Claude Code and Codex work side by side" width="900">
-  </picture>
-</p>
-
 ---
 
-The other day I was working in the terminal and caught myself wondering:
+lmux is a native macOS terminal multiplexer built on libghostty: workspaces in a sidebar, splits and tabs in each one, and status for the Claude Code and Codex sessions running in them. This repository is a fork that adds manual color control, richer sidebar rows, SSH file tools, a browser tab and a built-in updater.
 
-*When did terminals get this heavy? And do they really need to be?*
+## What this fork adds
 
-Terminal apps these days ship with a browser, SSH workspaces, even PR badges. With that much built in, of course they're heavy. AI has changed a lot about how I work, but to me a terminal is still just text in, text out. Personally, I don't browse the web or open SSH workspaces in it. I'm also a defaults person: I barely touch the settings. The only real difference is that I used to keep one terminal open, and now I'm talking to several agents across a bunch of sessions at once. Meanwhile my terminal kept getting heavier with features I never touched, and the little annoyances added up. So I built **lmux**: just the parts I actually use, plus a few things I'd always wanted.
+- **Colors you set yourself.**<br>
+  Settings has a Colors list for the app (sidebar background, text, accents, borders) and for the terminal (background, foreground, cursor, selection and the 16 ANSI colors). Each color has its own reset, and the 26 themes still work as a starting point.
 
-## Highlights
+- **Sidebar rows that say more.**<br>
+  A row is titled with its folder, shows the last input or output on a second line, and carries a glyph for what is happening (working, needs input, done, failed). Right-click a row to give it one of nine colors or a custom one, pick an icon from a grid of SF Symbols, pin it to the top, or put it in a collapsible group. The active row is filled with its color; inactive rows are tinted.
 
-- **Light.**<br>
-  A 25 MB app that idles near 0% CPU, whether you have one workspace open or twenty. It's native Swift on libghostty. No Electron, no browser engine, and about ten settings.
+- **SSH that looks and works right.**<br>
+  Panes start with `TERM=xterm-256color`, so remote shells have color without a terminfo entry on the host. When the focused pane runs `ssh`, a Remote Files panel opens beside it and reuses that login (OpenSSH connection sharing), so there is no second password prompt. Browse, rename, delete, make folders, download, and upload by drag and drop or from the context menu. The panel collapses to a rail and `⌥⌘F` toggles it.
 
-- **Quit, update, reboot. It all comes back.**<br>
-  Same workspaces, splits and folders, and every Claude Code or Codex session resumes where it left off. Closed one last week? History (`⇧⌘H`) finds it and brings it back.
+- **Edit remote files in a tab.**<br>
+  Double-click a file in Remote Files, or right-click it and choose Edit, to open it in a tab next to the terminal. `⌘S` saves back to the host through a temporary file, so a failed upload leaves the original as it was. Markdown files get an Edit / Split / Preview switch. Line endings and file mode are kept.
 
-- **Know which agent needs you.**<br>
-  Status comes straight from Claude Code's hooks and from Codex itself: running, needs you, done or failed. You get a ring on the pane, a badge on the row and one notification per event, and `⇧⌘J` jumps to whoever is waiting. Any other agent can join with one escape sequence. lmux never wraps `claude` or `codex`; it only listens.
+- **A browser tab.**<br>
+  The globe button in the titlebar, or `⌥⌘B`, opens a WebKit browser tab in the focused pane. It is meant for docs and local dev servers (`http://localhost` works). Only `http` and `https` pages load, and camera, microphone and location requests are denied.
+
+- **A darker icon, and a choice of icons.**<br>
+  The app icon is dark purple. Settings has an App Icon grid with five more (the original white, graphite, midnight, forest and ember) that change the Dock icon while lmux runs.
+
+- **Updates from this repository.**<br>
+  **lmux, Check for Updates...** reads the latest release here and installs it after checking its SHA-256, its code signature and that it was signed by the same Developer ID team as the running app. Nothing is checked in the background.
+
+## What it already did
+
+- **Know which agent needs you.** Status comes from Claude Code's hooks and from Codex: running, needs you, done or failed. There is a ring on the pane, a glyph on the row and one notification per event; `⇧⌘J` jumps to whoever is waiting.
 
   <img src="assets/gifs/needs-input.gif" alt="Five workspaces in the sidebar; two agents stop on a permission prompt, their rows get a badge and the pane a ring, and ⇧⌘J jumps to each one" width="700">
 
-- **Take back a prompt.**<br>
-  You hit Enter, see which pane it went to, and think, "oh, fuck." Hover the turn and press `×`, and Claude rewinds to just before it, without restarting, like it never happened. `✎` does the same but hands you the prompt back to fix and resend. (Claude Code only.)
+- **Take back a prompt.** Hover a turn and press `×` to rewind Claude to just before it, or `✎` to get the prompt back for editing. `⌘Z` undoes the prompt you just sent.
+- **Everything comes back.** After a quit, an update or a reboot, the same workspaces, splits and folders return, and Claude Code and Codex sessions resume. History (`⇧⌘H`) finds closed sessions.
+- **cmux import.** One click brings over a cmux theme, fonts, shortcuts and open workspaces.
+- **CJK input.** Korean, Japanese and Chinese input methods compose in place, and wide characters take exactly two cells.
+- **Never wraps `claude` or `codex`.** lmux listens through hooks and the files the agents already write, so they behave the same with or without it.
 
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="assets/gifs/forget-x-dark.webp">
-    <img src="assets/gifs/forget-x-light.webp" alt="Pressing × on a prompt sent by mistake: the prompt and Claude's reply disappear" width="700">
-  </picture>
-
-- **Bring your cmux setup.**<br>
-  One click brings over your theme, fonts, shortcuts and even your open workspaces and splits, with their Claude and Codex sessions resumed. It works like a new browser importing your bookmarks from Chrome. If you change your mind, Undo Import puts it all back.
-
-- **Korean input that just works.**<br>
-  I'm a Korean developer, so this one's personal. No dropped or mangled syllables while you type, and Hangul takes up exactly two cells. Japanese and Chinese (Pinyin, Zhuyin) [got the same treatment](docs/src/korean-input.md#chinese-and-japanese-input): the caret shows inside the text you're composing, arrow keys stay with the IME, and `⌃C` is still Ctrl+C.
-
-It also has tabs in every pane, session titles from Claude Code, 26 themes and copy-as-markdown. See **[all features](docs/features.md)** for the rest.
+The full list is in [docs/features.md](docs/features.md). Changes made in this fork are in [docs/CHANGELOG.md](docs/CHANGELOG.md).
 
 ## Installation
 
-### Download
+Download [lmux-arm64.dmg](https://github.com/w159/lmux/releases/latest/download/lmux-arm64.dmg), open it and drag lmux.app to Applications. Older versions and the zip are on [Releases](https://github.com/w159/lmux/releases). It needs macOS 14 or later on Apple silicon.
 
-<a href="https://github.com/w159/lmux/releases/latest/download/lmux-arm64.dmg">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="assets/download-macos-dark.svg">
-    <img src="assets/download-macos.svg" alt="Download app for macOS" width="146" height="60">
-  </picture>
-</a>
-
-Open the .dmg and drag lmux.app to Applications. The zip and older versions are on [GitHub Releases](https://github.com/w159/lmux/releases).
-
-This build is signed with a Developer ID but is not notarized, so run this once after copying it to Applications:
+Releases are signed with a Developer ID but are not notarized, so run this once after copying the app:
 
 ```sh
 xattr -dr com.apple.quarantine /Applications/lmux.app
 ```
 
-After that, **lmux, Check for Updates...** installs newer releases from this repository.
+From then on, **lmux, Check for Updates...** installs newer releases.
 
-macOS 14+ on Apple silicon. To build from source, see [App/README.md](App/README.md).
-
-Docs: [all features](docs/features.md) and the pages under [docs/src](docs/src/).
+To build from source, run `scripts/bootstrap.sh` once and then `App/scripts/bundle.sh`. Details are in [App/README.md](App/README.md).
 
 ## Usage
 
-**First launch.** If you're coming from cmux, lmux offers to bring over your setup and your open workspaces. Then it offers to install a few Claude Code hooks and shows you the exact diff to your `settings.json` before touching anything. Say yes to both, run `claude` in any pane, and the sidebar starts telling you which agent is running, which is done, and which one is waiting for you.
+On first launch lmux offers to install a few Claude Code hooks, and Codex hooks if the Codex CLI is present. It shows the exact diff before changing anything, and the app works without them; you only lose agent status.
 
-**Codex too.** If the Codex CLI is installed, lmux offers to install Codex hooks next, the same way (this time the diff is against `~/.codex/hooks.json`). Codex asks once to trust new hooks the next time it starts. Choose **Trust all and continue**.
-
-**Every day.** These are the defaults; a `keybind` in your Ghostty config overrides them, and the menus show whatever is bound.
+These are the default shortcuts. A `keybind` line in your Ghostty config overrides them, and the menus show whatever is bound.
 
 | to do this                                    | press                                            |
 |-----------------------------------------------|--------------------------------------------------|
@@ -128,82 +109,27 @@ Docs: [all features](docs/features.md) and the pages under [docs/src](docs/src/)
 | undo the prompt you just sent                 | `⌘Z` while the "Sent to …" toast is up          |
 | find in scrollback                            | `⌘F`                                             |
 | toggle the sidebar                            | `⌃⌘S`                                            |
+| color, icon, pin or group a workspace        | right-click its row                              |
+| show or hide Remote Files (ssh panes)         | `⌥⌘F`                                            |
+| edit a remote file                            | double-click it in Remote Files; `⌘S` saves      |
+| new browser tab                               | `⌥⌘B`, or the globe button in the titlebar       |
+| check for updates                             | **lmux, Check for Updates...**                   |
 | theme, font and the rest                      | `⌘,`                                             |
 
-Short GIFs of the agent ring, History, taking a turn back and Korean input are in [the tour](docs/tour.md).
+## Privacy
 
-## lmux vs cmux
+There is no telemetry, no crash reporting and no background network activity. lmux uses the network only when you ask: Check for Updates reads this repository's latest release, a browser tab loads the pages you open, and Remote Files talks to the host your pane is already connected to. What lmux writes to disk, and how to remove it, is listed in [docs/features.md](docs/features.md).
 
-Both apps on the same Mac, opened with 1, 10 and 20 workspaces (2 live shells each) and left idle. Lower is better. lmux lets go of its GPU memory when it's not the app you're looking at, so it's measured twice, in front and in the background behind another app. See the [methodology](scripts/BENCH.md).
+## Development
 
-<p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="assets/bench-scaling-dark.svg">
-    <img src="assets/bench-scaling.svg" alt="Memory and idle CPU at 1, 10 and 20 workspaces: lmux in front 182, 207 and 235 MB at 0.1% CPU; lmux in the background 45, 71 and 99 MB at 0.0% CPU; cmux 0.65.2 398, 548 and 661 MB at 7.2, 7.4 and 8.1% CPU" width="760">
-  </picture>
-</p>
-
-|                          | cmux 0.65.2 | lmux, in front | lmux, in the background |
-|--------------------------|------------:|---------------:|------------------------:|
-| App size                 | 242 MB      | **25 MB**      | **25 MB**               |
-| Memory, 1 workspace      | 398 MB      | **182 MB**     | **45 MB**               |
-| Memory, 10 workspaces    | 548 MB      | **207 MB**     | **71 MB**               |
-| Memory, 20 workspaces    | 661 MB      | **235 MB**     | **99 MB**               |
-| Idle CPU, 1 workspace    | 7.16 %      | **0.07 %**     | **0.00 %**              |
-| Idle CPU, 10 workspaces  | 7.39 %      | **0.12 %**     | **0.00 %**              |
-| Idle CPU, 20 workspaces  | 8.10 %      | **0.10 %**     | **0.00 %**              |
-| Settings                 | ~200        | **~10**        | **~10**                 |
-
-<sub>M4 Pro, macOS 26.6.2, lmux 0.0.102 vs cmux 0.65.2. 2 panes per workspace, every shell live, 5 interleaved runs, medians. Memory is the physical footprint of all app processes; app size is the Apple-silicon `.app` on disk. The screen was locked during the run, so cmux was in the background too. Its memory moves a lot with window state, so treat its numbers as a single snapshot. The shells and agents inside the panes are the same on both sides and aren't counted; this is the terminal's own cost. lmux's 0.07–0.12 % spread across workspace counts is within run-to-run noise.</sub>
-
-Idle CPU is the number I care about most, because it's what drains your battery while twenty agents sit there waiting for you to read what they wrote.
-
-**Why not lmux?**
-
-- You use cmux's in-app browser, SSH workspaces, ports and PR widgets, custom commands, or more scripting than `lmux send` and `lmux new-workspace` give you.
-- You need Linux or Windows.
-- You want the knobs. cmux has about two hundred of them.
-
-Then use cmux. It's great, and I'll keep learning from it.
-
-## Contributing
-
-Every change gets checked against these rules:
-
-- **Light first.** A feature that mostly adds weight gets cut, even if it's nice to have. CI fails any PR that pushes idle CPU over budget.
-- **Never wrap `claude`** (or `codex`). lmux listens through hooks and the files the agents already write, so they work exactly the same with or without it. Even `✎`, `×` and `⌘Z` don't edit a session: they drive Claude Code's own rewind menu in the running `claude`, so nothing restarts.
-- **Calm UI.** You get one notification per event (plus an optional reminder) and one indicator per row, and nothing blinks unless something actually needs you.
-
-Anything from typo fixes to whole modules is welcome, as long as it fits the rules above. See [CONTRIBUTING.md](CONTRIBUTING.md) for the build, the tests and the scope rule. For a new feature, open an issue first.
-
-## FAQ
-
-**Is this a cmux fork?**
-> No. It's the same idea with a smaller scope, written from scratch and MIT licensed. There's no cmux code in this repo. Here's [how lmux and cmux differ](docs/src/vs-cmux.md).
-
-**Why not Ghostty and tmux?**
-> That's what I used before cmux, and it's a fine setup. But it can't give you a sidebar that knows which agent is waiting on you, a prompt you can take back, or Claude and Codex sessions that resume by themselves after a relaunch. lmux is basically libghostty plus those three things.
-
-**Does it work with Codex?**
-> Yes. The Codex CLI gets status, notifications, resume on restart, its own session titles, History and copy as markdown. Edit, remove and undo send are Claude Code only. Codex asks once to trust lmux's hooks ("Trust all and continue"); until you do, it runs without them.
-
-**Other agents? Linux?**
-> Any CLI runs in it. Resume, History and the hover actions are built for Claude Code and Codex, the two I live in, but any agent gets status and notifications by reporting its state the way Codex does, with one escape sequence (OSC 7501): `printf '\e]7501;state=blocked:app=my-agent\e\\'`, printed by `my-agent` itself ([how](docs/agents.md#any-agent-osc-7501)). Linux and Windows, no. lmux is native AppKit on libghostty, and a port would be a different app.
-
-**Does it phone home?**
-> No. There is no telemetry, no crash reporting and no background update check. lmux uses the network only when you ask it to: **Check for Updates...** reads this repository's latest release on GitHub, a browser tab loads the pages you open, and Remote Files talks to the host you are already connected to over ssh. Everything it writes to disk, and how to remove it, is listed in [one paragraph on the features page](docs/features.md#what-does-lmux-write-to-disk-and-how-do-i-remove-it).
-
-More questions: [FAQ](docs/src/faq.md)
+- Tests: `cd Core && swift test`, and `App/scripts/apptest.sh --quick` for the headless app checks. See [CONTRIBUTING.md](CONTRIBUTING.md).
+- Idle cost matters: nothing should run on a timer when no pane is changing.
+- No code from cmux (GPL) goes into this repository.
 
 ## Acknowledgements
 
-- [Ghostty](https://github.com/ghostty-org/ghostty) and libghostty, for doing the hard part
-- [cmux](https://github.com/manaflow-ai/cmux), for the idea and the layout this borrows
-
-
-<p align="center">
-  If lmux ever let you take back a prompt you sent to the wrong pane, a star helps other people find the project.<br><br>
-  <a href="https://github.com/w159/lmux"><img src="https://img.shields.io/github/stars/w159/lmux?style=social" alt="Star lmux on GitHub"></a>
-</p>
+- lmux was created by Soohwan Kim; this fork builds on that work under the MIT license
+- [Ghostty](https://github.com/ghostty-org/ghostty) and libghostty, for the terminal itself
+- [cmux](https://github.com/manaflow-ai/cmux), for the idea and the layout
 
 <sub>MIT. Not affiliated with cmux, Ghostty, Anthropic or OpenAI; their names are used only to describe what lmux works with. Third-party licenses are in <a href="App/THIRD_PARTY_NOTICES.md">THIRD_PARTY_NOTICES</a>, also shipped inside lmux.app.</sub>

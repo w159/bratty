@@ -12,7 +12,9 @@
 //   lmux-apptest --status-extras subagent count, bypass / auto badge, usage-limit wait, quiet hint (fake clock);
 //                                --status-extras-shots D: their dark / light PNGs
 //   lmux-apptest --settings      Settings window, theme / font writes + live reload, cmux import (fixtures)
-//   lmux-apptest --cmux-real D   dry-run the cmux import on a COPY of real cmux files (LMUX_CMUX_HOME), PNGs into D
+//   lmux-apptest --icon-build    write assets/icons/* and assets/AppIcon.icns (assets/make-icns.sh)
+//   lmux-apptest --icon-shots [D]  the app icons and the Settings section as PNGs (.atlas/evidence/icon-shots)
+//   lmux-apptest --cmux-real D  dry-run the cmux import on a COPY of real cmux files (LMUX_CMUX_HOME), PNGs into D
 //   lmux-apptest --bell          the bell's notification list (rows, read state, keys, cap)
 //   lmux-apptest --sidebar       row × on hover, ⌘/⇧-click multi-selection, closing (idle shells, busy panes)
 //   lmux-apptest --row-shots D   every sidebar row state, dark / light PNGs into D
@@ -140,6 +142,10 @@ final class Delegate: NSObject, NSApplicationDelegate {
                 code = await runAttention()
             } else if args.contains("--settings") {
                 code = await runSettings()
+            } else if args.contains("--icon-build") {
+                code = runIconBuild()
+            } else if let i = args.firstIndex(of: "--icon-shots") {
+                code = await runIconShots(i + 1 < args.count ? URL(fileURLWithPath: args[i + 1]) : nil)
             } else if let i = args.firstIndex(of: "--settings-shots"), i + 1 < args.count {
                 code = await runSettingsShots(URL(fileURLWithPath: args[i + 1]))
             } else if let i = args.firstIndex(of: "--cmux-real"), i + 1 < args.count {
