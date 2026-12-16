@@ -11,6 +11,8 @@ public struct LayoutFile: Codable, Equatable {
     public var selected: String?
     public var sidebarVisible = true
     public var sidebarWidth: Double = Double(LmuxTokens.Layout.sidebarWidthDefault)
+    /// Collapsed sidebar groups; absent when none are (and in layouts older lmux wrote).
+    public var collapsedGroups: [String]?
 
     public init() {}
 
@@ -24,6 +26,7 @@ public struct LayoutFile: Codable, Equatable {
         selected = try c.decodeIfPresent(String.self, forKey: .selected)
         sidebarVisible = try c.decodeIfPresent(Bool.self, forKey: .sidebarVisible) ?? true
         sidebarWidth = try c.decodeIfPresent(Double.self, forKey: .sidebarWidth) ?? Double(LmuxTokens.Layout.sidebarWidthDefault)
+        collapsedGroups = try c.decodeIfPresent([String].self, forKey: .collapsedGroups)
     }
 
     public struct WorkspaceState: Codable, Equatable {
@@ -34,8 +37,18 @@ public struct LayoutFile: Codable, Equatable {
         /// The split-zoomed pane (⇧⌘↩), if any; absent in layouts older lmux wrote.
         public var zoomedPane: String?
         public var root: NodeState
+        /// A picked color over the accent, pinned, and the sidebar group: all absent when unset.
+        public var customColor: String?
+        public var pinned: Bool?
+        public var group: String?
+        public var colorChosen: Bool?
+        public var icon: String?
 
-        public init(id: String, customTitle: String?, accent: Int, focusedPane: String?, zoomedPane: String? = nil, root: NodeState) {
+        public init(id: String, customTitle: String?, accent: Int, focusedPane: String?, zoomedPane: String? = nil, root: NodeState,
+                    customColor: String? = nil, pinned: Bool? = nil, group: String? = nil, colorChosen: Bool? = nil, icon: String? = nil) {
+            self.icon = icon
+            self.colorChosen = colorChosen
+            self.customColor = customColor; self.pinned = pinned; self.group = group
             self.id = id; self.customTitle = customTitle; self.accent = accent; self.focusedPane = focusedPane
             self.zoomedPane = zoomedPane; self.root = root
         }
@@ -48,6 +61,11 @@ public struct LayoutFile: Codable, Equatable {
             focusedPane = try c.decodeIfPresent(String.self, forKey: .focusedPane)
             zoomedPane = try c.decodeIfPresent(String.self, forKey: .zoomedPane)
             root = try c.decode(NodeState.self, forKey: .root)
+            customColor = try c.decodeIfPresent(String.self, forKey: .customColor)
+            pinned = try c.decodeIfPresent(Bool.self, forKey: .pinned)
+            group = try c.decodeIfPresent(String.self, forKey: .group)
+            colorChosen = try c.decodeIfPresent(Bool.self, forKey: .colorChosen)
+            icon = try c.decodeIfPresent(String.self, forKey: .icon)
         }
     }
 
@@ -121,13 +139,20 @@ extension LmuxController {
             p.agent.state == .done && !p.failed
                 && Self.resumeCommand(p.claudeSessionID, saved: p.resumeCommand, agent: p.agentKind) != nil
         }
-        func node(_ n: SplitNode) -> LayoutFile.NodeState {
+        // Content tabs are not restored: saved as if closed. Nil: nothing left of this node.
+        func node(_ n: SplitNode) -> LayoutFile.NodeState? {
             switch n.content {
             case .pane(let shown):
-                guard n.hasTabs else { return .init(pane: state(shown)) }
-                return .init(pane: state(shown), tabs: n.tabs.map(state), selectedTab: n.tabs.firstIndex { $0 === shown } ?? 0)
+                let tabs = (n.hasTabs ? n.tabs : [shown]).filter { $0.content == nil }
+                // The shown tab, else the nearest terminal before it, else the first.
+                let at = n.tabs.firstIndex { $0 === shown } ?? 0
+                guard let pick = shown.content == nil ? shown : (n.tabs.prefix(at).last { $0.content == nil } ?? tabs.first) else { return nil }
+                guard tabs.count > 1 else { return .init(pane: state(pick)) }
+                return .init(pane: state(pick), tabs: tabs.map(state), selectedTab: tabs.firstIndex { $0 === pick } ?? 0)
             case .split(let axis, let a, let b):
-                return .init(axis: axis, ratio: Double(n.ratio), children: [node(a), node(b)])
+                let children = [node(a), node(b)].compactMap { $0 }
+                guard children.count == 2 else { return children.first }
+                return .init(axis: axis, ratio: Double(n.ratio), children: children)
             }
         }
         func state(_ p: Pane) -> LayoutFile.PaneState {
@@ -145,10 +170,16 @@ extension LmuxController {
                   pinned: p.pinned ? true : nil)
         }
         var f = LayoutFile()
-        f.workspaces = model.workspaces.map {
-            .init(id: $0.id, customTitle: $0.customTitle, accent: $0.accent,
-                  focusedPane: $0.focusedPane?.id, zoomedPane: $0.zoomedPane?.id, root: node($0.root))
+        func kept(_ p: Pane?) -> String? { p?.content == nil ? p?.id : nil }
+        f.workspaces = model.workspaces.compactMap { w in
+            node(w.root).map {
+                .init(id: w.id, customTitle: w.customTitle, accent: w.accent,
+                      focusedPane: kept(w.focusedPane), zoomedPane: kept(w.zoomedPane), root: $0,
+                      customColor: w.customColor, pinned: w.pinned ? true : nil, group: w.group, colorChosen: w.colorChosen ? true : nil, icon: w.icon)
+            }
         }
+        let collapsed = model.groupNames.filter(model.collapsedGroups.contains)
+        f.collapsedGroups = collapsed.isEmpty ? nil : collapsed
         f.selected = model.selectedID
         f.sidebarVisible = model.sidebarVisible
         f.sidebarWidth = Double(model.sidebarWidth)
@@ -241,6 +272,11 @@ extension LmuxController {
             guard Self.isWellFormed(w.root), let root = buildNode(w.root) else { dropped = true; continue }
             let ws = Workspace(id: w.id, accent: w.accent, root: root)
             ws.customTitle = w.customTitle
+            ws.customColor = w.customColor
+            ws.colorChosen = w.colorChosen == true
+            ws.icon = w.icon
+            ws.pinned = w.pinned == true
+            ws.group = Self.groupName(w.group)
             if let f = w.focusedPane, let p = ws.panes.first(where: { $0.id == f }) { ws.focusedPane = p }
             // Zoomed as the user left it, on the zoomed pane (focused, as zooming it needed); a pane
             // that is gone, or a split that no longer is one, restores unzoomed.
@@ -251,6 +287,8 @@ extension LmuxController {
             model.workspaces.append(ws)
         }
         guard !model.workspaces.isEmpty else { return false }
+        model.collapsedGroups = Set(file.collapsedGroups ?? [])
+        normalizeWorkspaceOrder()  // (a hand-edited layout may have pinned rows or groups anywhere)
         select(model.workspaces.first { $0.id == file.selected } ?? model.workspaces[0])
         // Restored unattended rows breathe right away when overdue.
         updatePulseMotion()

@@ -44,17 +44,21 @@ struct SidebarView: View {
             ScrollViewReader { proxy in
                 GeometryReader { viewport in
                     ScrollView(.vertical) {
-                        let names = model.rowDisambiguators
                         let drag = model.sidebarDrag
                         let shifts = drag.map { dragOffsets($0) } ?? [:]
                         VStack(spacing: T.Layout.rowGap) {
-                            ForEach(Array(model.workspaces.enumerated()), id: \.element.id) { _, ws in
-                                SidebarRowMotion(model: model, id: ws.id, shift: shifts[ws.id] ?? 0,
-                                                 lifted: drag?.ids.contains(ws.id) ?? false) {
-                                    WorkspaceRow(ws: ws, disambiguator: names[ws.id], selected: ws.id == model.selectedID,
-                                                 inSelection: model.isInSelection(ws),
-                                                 hover: drag == nil && model.hoveredRowID == ws.id,
-                                                 controller: controller, rowFrames: rowFrames)
+                            ForEach(model.sidebarItems) { item in
+                                SidebarRowMotion(model: model, id: item.id, shift: shifts[item.id] ?? 0,
+                                                 lifted: drag?.ids.contains(item.id) ?? false) {
+                                    switch item {
+                                    case .header(let name, let count, let collapsed):
+                                        SidebarGroupHeader(name: name, count: count, collapsed: collapsed, controller: controller)
+                                    case .row(let ws):
+                                        WorkspaceRow(ws: ws, selected: ws.id == model.selectedID,
+                                                     inSelection: model.isInSelection(ws),
+                                                     hover: drag == nil && model.hoveredRowID == ws.id,
+                                                     controller: controller, rowFrames: rowFrames)
+                                    }
                                 }
                             }
                         }
@@ -80,7 +84,7 @@ struct SidebarView: View {
 
     /// Every row's shift for the drag's current slot: evaluated when the slot changes, not per move.
     private func dragOffsets(_ drag: AppModel.SidebarDrag) -> [String: CGFloat] {
-        SidebarDragGeometry(order: model.workspaces.map(\.id), moving: Set(drag.ids), frames: rowFrames.frames)
+        SidebarDragGeometry(order: model.sidebarItems.map(\.id), moving: Set(drag.ids), frames: rowFrames.frames)
             .offsets(grabbed: drag.grabbedID, dropIndex: drag.dropIndex)
     }
 }
@@ -103,9 +107,9 @@ struct SidebarRowMotion<Content: View>: View {
         content
             .background {
                 if lifted {
-                    RoundedRectangle(cornerRadius: T.Radius.row, style: .continuous)
+                    RoundedRectangle(cornerRadius: WorkspaceRowContent.radius, style: .continuous)
                         .fill(T.Colors.elevatedBackground.color)
-                        .overlay(RoundedRectangle(cornerRadius: T.Radius.row, style: .continuous)
+                        .overlay(RoundedRectangle(cornerRadius: WorkspaceRowContent.radius, style: .continuous)
                             .strokeBorder(T.Colors.border.color, lineWidth: 0.5))
                         .shadow(color: .black.opacity(0.18), radius: 8, y: 3)
                         .padding(.horizontal, T.Layout.rowInsetX)
@@ -143,9 +147,11 @@ private struct SidebarDragAutoScroll: View {
 struct AccentChip: View {
     let accent: Int
     var size: CGFloat = T.Layout.accentChipSize
+    /// The workspace's resolved color (`Workspace.color`); nil: the palette accent.
+    var color: NSColor?
     var body: some View {
         RoundedRectangle(cornerRadius: size >= 8 ? T.Radius.accentChip : 2, style: .continuous)
-            .fill(T.Colors.workspaceAccents[accent % T.Colors.workspaceAccents.count].color)
+            .fill(color.map { Color(nsColor: $0) } ?? T.Colors.workspaceAccents[accent % T.Colors.workspaceAccents.count].color)
             .frame(width: size, height: size)
     }
 }
@@ -155,8 +161,6 @@ struct AccentChip: View {
 /// slot is a × that closes the row (or the multi-selection it is part of).
 struct WorkspaceRow: View {
     let ws: Workspace
-    /// Line 2 for an idle row that shares its title (computed once for the whole list).
-    let disambiguator: String?
     /// The active workspace (on screen).
     let selected: Bool
     /// Drawn with a selection pill (the active row, or any row of a multi-selection).
@@ -167,13 +171,16 @@ struct WorkspaceRow: View {
     let rowFrames: SidebarRowFrameStore
 
     var body: some View {
-        let detail = ws.rowDetail(now: controller.model.clock, disambiguator: disambiguator)
+        let detail = ws.sidebarDetail(now: controller.model.clock)
+        let title = ws.rowTitle
         let targets = hover ? controller.closeTargets(for: ws).count : 1
-        WorkspaceRowContent(title: ws.title, accent: ws.accent, state: ws.rowState,
+        WorkspaceRowContent(title: title, accent: ws.accent, state: ws.rowIndicator,
                             detail: detail, unread: ws.unread,
                             selected: selected, inSelection: inSelection, hover: hover,
                             unattended: ws.unattendedSince != nil, pulse: controller.model.pulseMotion,
-                            reduceMotion: controller.model.reduceMotion, waiting: ws.waitsForUsageLimit)
+                            reduceMotion: controller.model.reduceMotion, waiting: ws.waitsForUsageLimit,
+                            color: ws.color, pinned: ws.pinned, tinted: ws.colorChosen,
+                            icon: ws.symbol, pathTitle: (ws.customTitle ?? "").isEmpty)
             .contentShape(Rectangle())
             .onTapGesture { controller.clickRow(ws, modifiers: LmuxWindow.clickModifiers) }
             .simultaneousGesture(TapGesture(count: 2).onEnded {
@@ -189,7 +196,7 @@ struct WorkspaceRow: View {
                     // must not shift where the others are counted from).
                     let ids = Set(controller.model.sidebarDrag?.ids ?? controller.closeTargets(for: ws).map(\.id))
                     let moved = value.location.y - value.startLocation.y
-                    let idx = SidebarDragGeometry(order: controller.model.workspaces.map(\.id), moving: ids, frames: rowFrames.frames)
+                    let idx = SidebarDragGeometry(order: controller.model.sidebarItems.map(\.id), moving: ids, frames: rowFrames.frames)
                         .dropIndex(grabbed: ws.id, translation: moved)
                     controller.sidebarDragUpdate(ws, dropIndex: idx, pointerY: value.location.y, translation: moved)
                 }
@@ -201,13 +208,14 @@ struct WorkspaceRow: View {
                                     ? "\(controller.model.selection.count) workspaces selected" : nil,
                                  ws.unattendedSince == nil ? nil : controller.waitingLabel(ws)]
                                     .compactMap { $0 }.joined(separator: ", "))
-            .accessibilityAction(named: "Close \(ws.title)") { controller.closeFromRow(ws) }
+            .accessibilityAction(named: "Close \(title)") { controller.closeFromRow(ws) }
             .accessibilityAction(named: "Move Up") { controller.moveWorkspace(from: ws, by: -1) }
             .accessibilityAction(named: "Move Down") { controller.moveWorkspace(from: ws, by: 1) }
             // Outside the row's tap gesture: a click on the × never selects the row first.
             .overlay(alignment: .topTrailing) {
                 if hover {
-                    RowCloseButton(label: Self.closeLabel(ws.title), help: Self.closeHelp(controller.closeTitle(count: targets))) {
+                    RowCloseButton(label: Self.closeLabel(title), help: Self.closeHelp(controller.closeTitle(count: targets)),
+                                   ink: ws.colorChosen && selected ? .white : nil) {
                         controller.closeFromRow(ws)
                     }
                     .padding(.top, Self.closeTop(detail != nil))
@@ -218,11 +226,7 @@ struct WorkspaceRow: View {
                 if inside { controller.model.hoveredRowID = ws.id }
                 else if controller.model.hoveredRowID == ws.id { controller.model.hoveredRowID = nil }
             }
-            .contextMenu {
-                ForEach(Array(controller.rowMenu(for: ws).enumerated()), id: \.offset) { _, item in
-                    if let item { Button(item.title, action: item.run) } else { Divider() }
-                }
-            }
+            .rowContextMenu { controller.rowMenu(for: ws) }
     }
 
     static func closeLabel(_ title: String) -> String { "Close \(title)" }
@@ -230,7 +234,7 @@ struct WorkspaceRow: View {
     static func closeHelp(_ title: String) -> String { "\(title) (⇧⌘W)" }
 
     /// The × centered on line 1's trailing 12pt slot, its hit target `rowCloseButtonSize` square.
-    static let closeTrailing = T.Layout.rowInsetX + T.Layout.rowPaddingX + 6 - T.Layout.rowCloseButtonSize / 2
+    static let closeTrailing = T.Layout.rowInsetX + T.Layout.rowPaddingX + 7 - T.Layout.rowCloseButtonSize / 2
     static func closeTop(_ twoLines: Bool) -> CGFloat {
         let h = twoLines ? T.Layout.workspaceRowHeightDouble : T.Layout.workspaceRowHeightSingle
         let content = T.Typography.rowTitle.lineHeight + (twoLines ? T.Layout.rowLineGap + T.Typography.rowSubtitle.lineHeight : 0)
@@ -238,10 +242,57 @@ struct WorkspaceRow: View {
     }
 }
 
+/// The row above a group's run: chevron, name, and how many it hides when collapsed.
+private struct SidebarGroupHeader: View {
+    let name: String
+    let count: Int
+    let collapsed: Bool
+    let controller: LmuxController
+
+    var body: some View {
+        SidebarGroupLabel(name: name, count: count, collapsed: collapsed)
+        .contentShape(Rectangle())
+        .onTapGesture { controller.toggleGroup(name) }
+        .rowContextMenu { controller.groupMenu(for: name) }
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isButton)
+        .accessibilityValue(collapsed ? "Collapsed" : "Expanded")
+    }
+}
+
+/// The header's look (also rendered by `lmux-apptest --row-shots`).
+struct SidebarGroupLabel: View {
+    let name: String
+    let count: Int
+    let collapsed: Bool
+
+    var body: some View {
+        HStack(spacing: 5) {
+            Image(systemName: collapsed ? "chevron.right" : "chevron.down")
+                .font(.system(size: 9, weight: .bold))
+                .frame(width: 10)
+            Text(name).textCase(.uppercase).tracking(0.6).lineLimit(1).truncationMode(.tail)
+            if collapsed {
+                Text("\(count)")
+                    .monospacedDigit()
+                    .padding(.horizontal, 5)
+                    .background(Capsule().fill(T.Colors.textPrimary.color.opacity(0.14)))
+            }
+            Spacer(minLength: 0)
+        }
+        .font(.system(size: 10.5, weight: .semibold))
+        .foregroundStyle(T.Colors.textSecondary.color)
+        .padding(.horizontal, T.Layout.rowPaddingX)
+        .padding(.vertical, 4)
+        .padding(.horizontal, T.Layout.rowInsetX)
+    }
+}
+
 /// The row ×: a small `xmark` in `textTertiary`; on hover `textSecondary` over a soft round fill.
 struct RowCloseButton: View {
     let label: String
     let help: String
+    var ink: NSColor? = nil
     let action: () -> Void
     @State private var hover = false
 
@@ -249,15 +300,83 @@ struct RowCloseButton: View {
         Button(action: action) {
             Image(systemName: "xmark")
                 .font(.system(size: 9, weight: .semibold))
-                .foregroundStyle((hover ? T.Colors.textSecondary : T.Colors.textTertiary).color)
+                .foregroundStyle(ink.map { Color(nsColor: $0) } ?? (hover ? T.Colors.textSecondary : T.Colors.textTertiary).color)
                 .frame(width: T.Layout.rowCloseButtonSize, height: T.Layout.rowCloseButtonSize)
-                .background(Circle().fill(hover ? T.Colors.controlHover.color : .clear).padding(2))
+                .background(Circle().fill(hover ? ink.map { Color(nsColor: $0).opacity(0.2) } ?? T.Colors.controlHover.color : .clear).padding(2))
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .onHover { hover = $0 }
         .help(help)
         .accessibilityLabel(label)
+    }
+}
+
+/// The fills made from a row's color: all carry white text at 3:1 or better.
+enum RowTint {
+    /// The active row's gradient: lighter at the top, darker at the bottom.
+    static let lighten: CGFloat = 1.08, darken: CGFloat = 0.92
+
+    static func gradient(_ color: NSColor) -> (top: NSColor, bottom: NSColor) {
+        let base = solid(color)
+        return (scaled(base, lighten), scaled(base, darken))
+    }
+
+    /// `color`, darkened just enough that white reads on the gradient's lightest stop.
+    static func solid(_ color: NSColor) -> NSColor {
+        let c = color.usingColorSpace(.sRGB) ?? color
+        var k: CGFloat = 1
+        while 1.05 / (luminance(scaled(c, k * lighten)) + 0.05) < 3 { k -= 0.005 }
+        return scaled(c, k)
+    }
+
+    // Scaling R, G and B alike scales HSB brightness and keeps hue and saturation.
+    private static func scaled(_ c: NSColor, _ k: CGFloat) -> NSColor {
+        NSColor(srgbRed: min(c.redComponent * k, 1), green: min(c.greenComponent * k, 1),
+                blue: min(c.blueComponent * k, 1), alpha: 1)
+    }
+
+    /// WCAG relative luminance.
+    static func luminance(_ color: NSColor) -> CGFloat {
+        let c = color.usingColorSpace(.sRGB) ?? color
+        func lin(_ v: CGFloat) -> CGFloat { v <= 0.04045 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4) }
+        return 0.2126 * lin(c.redComponent) + 0.7152 * lin(c.greenComponent) + 0.0722 * lin(c.blueComponent)
+    }
+}
+
+/// How a row is drawn, as a value: active and inactive differ in fill, ring, bar, shadow and weight.
+struct RowStyle: Equatable {
+    enum Fill: Equatable {
+        case clear
+        /// A neutral pill: the primary text color at this opacity.
+        case pill(Double)
+        /// The row's color at this opacity over the sidebar.
+        case tint(Double)
+        /// The row's color, solid.
+        case gradient
+    }
+    var fill: Fill
+    var ring = false
+    var bar = false
+    var shadow = false
+    var semibold = false
+    var border = false
+
+    static func make(colored: Bool, selected: Bool, inSelection: Bool = false, hover: Bool = false,
+                     windowInactive: Bool = false, increaseContrast: Bool = false) -> RowStyle {
+        if selected {
+            return colored ? RowStyle(fill: .gradient, ring: true, shadow: true, semibold: true)
+                // The ring keeps it apart from an inactive Gray row, which is also a gray fill with a bar.
+                : RowStyle(fill: .pill(windowInactive ? 0.11 : 0.17), ring: true, bar: true, semibold: true)
+        }
+        var s: RowStyle
+        if colored {
+            s = RowStyle(fill: .tint(inSelection ? 0.42 : hover ? 0.34 : 0.22), bar: true)
+        } else {
+            s = RowStyle(fill: inSelection ? .pill(windowInactive ? 0.07 : 0.1) : hover ? .pill(0.05) : .clear)
+        }
+        s.border = increaseContrast
+        return s
     }
 }
 
@@ -277,71 +396,125 @@ struct WorkspaceRowContent: View {
     var reduceMotion = false
     /// Running, but waiting for a usage limit to reset (a still clock instead of the spinner).
     var waiting = false
+    var color: NSColor?
+    var pinned = false
+    /// The user chose `color`: it fills the row, under the hover / selection pill.
+    var tinted = false
+    var icon = "terminal"
+    /// The title is a path: it loses its head, not the last folder.
+    var pathTitle = false
+    static let tileSize: CGFloat = 22
+    static let radius: CGFloat = 10
     @Environment(\.controlActiveState) private var activeState
+    @Environment(\.colorSchemeContrast) private var contrast
 
     var body: some View {
         let height = detail == nil ? T.Layout.workspaceRowHeightSingle : T.Layout.workspaceRowHeightDouble
-        VStack(alignment: .leading, spacing: T.Layout.rowLineGap) {
-            HStack(spacing: 0) {
-                AccentChip(accent: accent)
-                    .padding(.trailing, T.Layout.accentChipGap)
-                Text(title)
-                    .font(T.Typography.rowTitle.font)
-                    .foregroundStyle(T.Colors.textPrimary.color)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                // Hovered, the trailing slot is the row's × (drawn by WorkspaceRow over it).
-                StateIndicator(display: state, unread: selected ? 0 : unread, unattended: unattended,
-                               pulse: pulse, reduceMotion: reduceMotion, waiting: waiting)
-                    .padding(.leading, 6)
-                    .opacity(hover ? 0 : 1)
-            }
-            .frame(height: T.Typography.rowTitle.lineHeight)
-            if let d = detail {
-                HStack(spacing: 4) {
-                    if d.isBranch {
-                        Image(systemName: "arrow.triangle.branch").font(.system(size: 9))
-                    }
-                    Text(d.text)
-                        .fontWeight(d.tone == .needsInput ? .medium : .regular)
+        let style = RowStyle.make(colored: tinted && color != nil, selected: selected, inSelection: inSelection,
+                                  hover: hover, windowInactive: activeState == .inactive,
+                                  increaseContrast: contrast == .increased)
+        HStack(spacing: T.Layout.accentChipGap) {
+            tile(style)
+            VStack(alignment: .leading, spacing: T.Layout.rowLineGap) {
+                HStack(spacing: 0) {
+                    Text(title)
+                        .font(.system(size: 13, weight: style.semibold ? .semibold : .regular))
+                        .foregroundStyle(inkColor ?? T.Colors.textPrimary.color)
                         .lineLimit(1)
-                        .truncationMode(.tail)
+                        .truncationMode(pathTitle ? .head : .tail)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                    if let age = d.age {
-                        Text(age)
-                            .font(T.Typography.rowMeta.font.monospacedDigit())
-                            .foregroundStyle(T.Colors.textTertiary.color)
-                            .opacity(hover ? 0 : 1)
+                    if pinned {
+                        Image(systemName: "pin.fill")
+                            .font(.system(size: 9))
+                            .foregroundStyle(inkColor?.opacity(0.85) ?? T.Colors.textTertiary.color)
+                            .padding(.leading, 6)
+                            .accessibilityLabel("Pinned")
                     }
+                    // Hovered, the trailing slot is the row's × (drawn by WorkspaceRow over it).
+                    StateIndicator(display: state, unread: selected ? 0 : unread, unattended: unattended,
+                                   pulse: pulse, reduceMotion: reduceMotion, waiting: waiting,
+                                   ink: ink, fill: ink == nil ? nil : color.map(RowTint.solid))
+                        .padding(.leading, 6)
+                        .opacity(hover ? 0 : 1)
                 }
-                .font(d.tone == .tertiary ? T.Typography.rowMeta.font : T.Typography.rowSubtitle.font)
-                .foregroundStyle(color(d.tone))
-                .padding(.leading, T.Layout.accentChipSize + T.Layout.accentChipGap)
-                .frame(height: T.Typography.rowSubtitle.lineHeight)
+                .frame(height: T.Typography.rowTitle.lineHeight)
+                if let d = detail { line2(d) }
             }
         }
-        .padding(.horizontal, T.Layout.rowPaddingX)
+        .padding(.leading, T.Layout.rowPaddingX + 1)
+        .padding(.trailing, T.Layout.rowPaddingX)
         .frame(maxWidth: .infinity, minHeight: height, maxHeight: height, alignment: .leading)
-        .background(
-            RoundedRectangle(cornerRadius: T.Radius.row, style: .continuous)
-                .fill(pillColor)
-        )
+        .background(background(style))
         .padding(.horizontal, T.Layout.rowInsetX)
     }
 
-    private var pillColor: Color {
-        let inactive = activeState == .inactive
-        if selected { return (inactive ? T.Colors.rowSelectedInactive : T.Colors.rowSelected).color }
-        if inSelection { return (inactive ? T.Colors.rowSelectedSecondaryInactive : T.Colors.rowSelectedSecondary).color }
-        return hover ? T.Colors.rowHover.color : .clear
+    private func line2(_ d: Workspace.RowDetail) -> some View {
+        HStack(spacing: 4) {
+            Image(systemName: d.glyph)
+                .font(.system(size: 10, weight: .medium))
+                .frame(width: 12)
+                .accessibilityHidden(true)
+            Text(d.text)
+                .fontWeight(d.tone == .needsInput ? .medium : .regular)
+                .lineLimit(1)
+                .truncationMode(.tail)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            if let age = d.age {
+                Text(age)
+                    .monospacedDigit()
+                    .opacity(hover ? 0 : 1)
+            }
+        }
+        .font(.system(size: 11))
+        .foregroundStyle(inkColor?.opacity(0.9) ?? color(d.tone))
+        .frame(height: T.Typography.rowSubtitle.lineHeight)
     }
+
+    private func tile(_ style: RowStyle) -> some View {
+        let onFill = style.fill == .gradient
+        let own = tinted ? color.map(RowTint.solid) : nil
+        return Image(systemName: icon)
+            .font(.system(size: 11, weight: .semibold))
+            .foregroundStyle(.white)
+            .frame(width: Self.tileSize, height: Self.tileSize)
+            .background(RoundedRectangle(cornerRadius: 6, style: .continuous)
+                .fill(onFill ? Color.white.opacity(0.22)
+                      : Color(nsColor: own ?? RowTint.solid(T.Colors.accent.nsColor))))
+            .accessibilityHidden(true)
+    }
+
+    private func background(_ style: RowStyle) -> some View {
+        let shape = RoundedRectangle(cornerRadius: Self.radius, style: .continuous)
+        let own = color.map { Color(nsColor: $0) } ?? .clear
+        // Always one gradient view (a flat fill is two equal stops), so selection changes it in place.
+        let stops: [Color]
+        switch style.fill {
+        case .clear: stops = [.clear, .clear]
+        case .pill(let a): stops = Array(repeating: T.Colors.textPrimary.color.opacity(a), count: 2)
+        case .tint(let a): stops = [own.opacity(a), own.opacity(a)]
+        case .gradient:
+            let g = RowTint.gradient(color ?? .clear)
+            stops = [Color(nsColor: g.top), Color(nsColor: g.bottom)]
+        }
+        return ZStack(alignment: .leading) {
+            LinearGradient(colors: stops, startPoint: .top, endPoint: .bottom)
+            if style.bar { (tinted ? own : T.Colors.accent.color).frame(width: 3) }
+        }
+        .clipShape(shape)
+        .overlay { if style.ring { shape.strokeBorder(style.fill == .gradient ? Color.white.opacity(0.85) : T.Colors.accent.color, lineWidth: 1.5) } }
+        .overlay { if style.border { shape.strokeBorder(T.Colors.textSecondary.color, lineWidth: 1) } }
+        .shadow(color: .black.opacity(style.shadow ? 0.35 : 0), radius: 6, y: 2)
+    }
+
+    /// White on a solid fill; elsewhere the appearance's own text colors.
+    private var ink: NSColor? { tinted && color != nil && selected ? .white : nil }
+    private var inkColor: Color? { ink.map { Color(nsColor: $0) } }
 
     private func color(_ tone: Workspace.RowDetail.Tone) -> Color {
         switch tone {
         case .needsInput: return T.Colors.stateNeedsInput.color
         case .secondary: return T.Colors.textSecondary.color
-        case .tertiary: return T.Colors.textTertiary.color
+        case .tertiary: return T.Colors.textSecondary.color
         }
     }
 }
@@ -357,10 +530,13 @@ struct StateIndicator: View {
     var pulse = true
     var reduceMotion = false
     var waiting = false
+    /// On a tinted row: the text color, and the row's fill (the badge's number).
+    var ink: NSColor?
+    var fill: NSColor?
 
     var body: some View {
         if unattended && reduceMotion {
-            plain.overlay(Circle().stroke(T.Colors.accent.color, lineWidth: 1.5).frame(width: 17, height: 17))
+            plain.overlay(Circle().stroke(ink.map { Color(nsColor: $0) } ?? T.Colors.accent.color, lineWidth: 1.5).frame(width: 17, height: 17))
         } else if unattended {
             Pulse(animating: pulse) { plain }
         } else {
@@ -368,16 +544,16 @@ struct StateIndicator: View {
         }
     }
 
-    @ViewBuilder private var plain: some View {
-        switch display {
-        case .needsInput where unread > 0:
-            Badge(count: unread)
-        case .idle where unread > 0:
-            Badge(count: unread)
-        default:
-            StateGlyph(display: display, emphasized: unattended, waiting: waiting)
+    private var plain: some View {
+        HStack(spacing: 4) {
+            if unread > 0 && (display == .idle || display.isNeedsInput) { Badge(count: unread, ink: ink, fill: fill) }
+            StateGlyph(display: display, emphasized: unattended, waiting: waiting, ink: ink)
         }
     }
+}
+
+extension AgentDisplay {
+    var isNeedsInput: Bool { if case .needsInput = self { return true }; return false }
 }
 
 struct StateGlyph: View {
@@ -386,30 +562,42 @@ struct StateGlyph: View {
     var emphasized = false
     /// Running but waiting for a usage limit: a still clock (nothing is working).
     var waiting = false
+    /// Replaces every state color (tinted rows: white or near-black).
+    var ink: NSColor?
+
+    private func paint(_ token: LmuxTokens.DynamicColor) -> Color { ink.map { Color(nsColor: $0) } ?? token.color }
+
+    /// The state's SF Symbol; nil: idle (nothing) or running (the spinner).
+    static func symbol(_ display: AgentDisplay, waiting: Bool = false) -> String? {
+        switch display {
+        case .needsInput: return "questionmark.bubble.fill"
+        case .done: return "checkmark.circle.fill"
+        case .failed: return "exclamationmark.triangle.fill"
+        case .running: return waiting ? "clock" : nil
+        case .idle: return nil
+        }
+    }
+
+    private var tint: LmuxTokens.DynamicColor {
+        switch display {
+        case .needsInput: return T.Colors.stateNeedsInput
+        case .done: return emphasized ? T.Colors.accent : T.Colors.stateDone
+        case .failed: return T.Colors.stateFailed
+        case .running, .idle: return T.Colors.stateRunning
+        }
+    }
 
     var body: some View {
         Group {
-            switch display {
-            case .needsInput:
-                Circle()
-                    .fill(T.Colors.stateNeedsInput.color)
-                    .frame(width: 7, height: 7)
-            case .running where waiting:
-                Image(systemName: "clock").font(.system(size: 10, weight: .semibold))
-                    .foregroundStyle(T.Colors.stateRunning.color)
-            case .running:
-                Spinner(color: T.Colors.stateRunning)
-            case .done:
-                Image(systemName: "checkmark").font(.system(size: 10, weight: .bold))
-                    .foregroundStyle((emphasized ? T.Colors.accent : T.Colors.stateDone).color)
-            case .failed:
-                Image(systemName: "xmark").font(.system(size: 10, weight: .bold))
-                    .foregroundStyle(T.Colors.stateFailed.color)
-            case .idle:
-                EmptyView()
+            if let symbol = Self.symbol(display, waiting: waiting) {
+                Image(systemName: symbol).font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(paint(tint))
+            } else if case .running = display {
+                Spinner(color: ink.flatMap(Workspace.hex).flatMap { UInt32($0.dropFirst(), radix: 16) }.map { LmuxTokens.DynamicColor($0) }
+                        ?? T.Colors.stateRunning)
             }
         }
-        .frame(width: 12, height: 12)
+        .frame(width: 14, height: 14)
     }
 }
 
@@ -495,13 +683,15 @@ struct Spinner: NSViewRepresentable {
 
 struct Badge: View {
     let count: Int
+    var ink: NSColor?
+    var fill: NSColor?
     var body: some View {
         Text("\(count)")
             .font(.system(size: T.Typography.badge.size, weight: .bold).monospacedDigit())
-            .foregroundStyle(T.Colors.badgeText.color)
+            .foregroundStyle(fill.map { Color(nsColor: $0) } ?? T.Colors.badgeText.color)
             .padding(.horizontal, 4.5)
             .frame(minWidth: T.Layout.badgeMinWidth, minHeight: T.Layout.badgeHeight, maxHeight: T.Layout.badgeHeight)
-            .background(Capsule().fill(T.Colors.badgeBackground.color))
+            .background(Capsule().fill(ink.map { Color(nsColor: $0) } ?? T.Colors.badgeBackground.color))
     }
 }
 
@@ -531,11 +721,12 @@ struct TitlebarCluster: View {
                 }
             }
             IconButton(symbol: "plus", help: "New Workspace (⌘N)") { controller.newWorkspace() }
+            IconButton(symbol: "globe", help: "New Browser Tab (⌥⌘B)") { controller.openBrowserTab() }
         }
         .frame(height: T.Layout.titlebarButtonSize)
     }
 
-    static let width: CGFloat = 3 * T.Layout.titlebarButtonSize + 2 * 2
+    static let width: CGFloat = 4 * T.Layout.titlebarButtonSize + 3 * 2
 }
 
 struct IconButton: View {

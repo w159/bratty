@@ -13,32 +13,57 @@ private typealias T = LmuxTokens
 
 extension LmuxController {
     /// Move `targets` to position `index` among the workspaces not in `targets`, keeping their
-    /// relative order. Shared by Move Up / Down and drag-and-drop.
-    private func reorderWorkspaces(_ targets: [Workspace], toRestIndex index: Int) {
-        guard !targets.isEmpty else { return }
+    /// relative order; pinned rows stay above unpinned ones. The moved rows join `group(row, at)`
+    /// (`at`: where the unpinned ones landed among the others). Shared by Move Up / Down and drag.
+    private func reorderWorkspaces(_ targets: [Workspace], toRestIndex index: Int,
+                                   group: (Workspace, [Workspace], Int) -> String?) {
         let ids = Set(targets.map(\.id))
         let moving = model.workspaces.filter { ids.contains($0.id) }  // keeps relative order
         guard !moving.isEmpty else { return }
-        var result = model.workspaces.filter { !ids.contains($0.id) }
-        result.insert(contentsOf: moving, at: min(max(index, 0), result.count))
+        let rest = model.workspaces.filter { !ids.contains($0.id) }
+        let pins = rest.prefix { $0.pinned }.count
+        let pinned = moving.filter(\.pinned), others = moving.filter { !$0.pinned }
+        let at = min(max(index, pins), rest.count)
+        let groups = others.map { group($0, rest, at) }
+        for (w, g) in zip(others, groups) { w.group = g }
+        var result = rest
+        result.insert(contentsOf: others, at: at)
+        result.insert(contentsOf: pinned, at: min(max(index, 0), pins))
         model.workspaces = result
+        normalizeWorkspaceOrder()
+        model.collapsedGroups.formIntersection(model.groupNames)
         scheduleSave()
     }
 
+    /// The group of a row dropped at `at` among `rest`: between two members, theirs; else its own
+    /// while it still touches its run (or is all of it); else none.
+    private func neighborGroup(_ w: Workspace, _ rest: [Workspace], _ at: Int) -> String? {
+        let above = at > 0 ? rest[at - 1].group : nil
+        let below = at < rest.count ? rest[at].group : nil
+        if let above, above == below { return above }
+        guard let own = w.group else { return nil }
+        return above == own || below == own || !rest.contains { $0.group == own } ? own : nil
+    }
+
     /// VoiceOver "Move Up" / "Move Down": one position earlier / later among the rows outside
-    /// the selection.
+    /// the selection (past a collapsed group as a whole).
     public func moveWorkspace(from ws: Workspace, by delta: Int) {
         let moving = closeTargets(for: ws)
         guard let firstIndex = model.workspaces.firstIndex(where: { w in moving.contains { $0 === w } }) else { return }
         let ids = Set(moving.map(\.id))
-        let before = model.workspaces[..<firstIndex].filter { !ids.contains($0.id) }.count
-        reorderWorkspaces(moving, toRestIndex: before + delta)
+        let rest = model.workspaces.filter { !ids.contains($0.id) }
+        var index = model.workspaces[..<firstIndex].filter { !ids.contains($0.id) }.count + delta
+        while delta != 0, index > 0, index < rest.count, let g = rest[index].group, rest[index - 1].group == g,
+              model.collapsedGroups.contains(g) {
+            index += delta > 0 ? 1 : -1
+        }
+        reorderWorkspaces(moving, toRestIndex: index, group: neighborGroup)
     }
 
     // MARK: - Drag and drop
 
     /// A row press-dragged past the click threshold (Sidebar.swift's `WorkspaceRow`), or an
-    /// update while it continues: `index` is how many of the other rows the dragged ones would
+    /// update while it continues: `index` is how many of the other rows and group headers the dragged ones would
     /// land below, `translation` how far the pointer has moved since the press (the lifted rows
     /// follow it). Only a new slot touches `sidebarDrag` (the other rows slide, animated); a move
     /// within the slot updates `sidebarDragPointer` alone.
@@ -51,8 +76,14 @@ extension LmuxController {
             drag = AppModel.SidebarDrag(ids: moving.map(\.id), grabbedID: ws.id, dropIndex: 0)
         }
         guard var next = drag else { return }
-        let rest = model.workspaces.filter { !Set(next.ids).contains($0.id) }
+        let ids = Set(next.ids)
+        let rest = model.sidebarItems.filter { !ids.contains($0.id) }
         next.dropIndex = min(max(index, 0), rest.count)
+        // The slot shown is a legal one: pinned rows stay above the others.
+        let moving = model.workspaces.filter { ids.contains($0.id) }
+        let pins = model.workspaces.filter { $0.pinned && !ids.contains($0.id) }.count
+        if moving.allSatisfy(\.pinned) { next.dropIndex = min(next.dropIndex, pins) }
+        else if moving.allSatisfy({ !$0.pinned }) { next.dropIndex = max(next.dropIndex, pins) }
         if next != model.sidebarDrag { withAnimation(reorderAnimation) { model.sidebarDrag = next } }
         model.sidebarDragPointer = AppModel.SidebarDragPointer(y: pointerY, translation: translation)
     }
@@ -61,12 +92,40 @@ extension LmuxController {
     /// slot from under the pointer (the others are already where the new order puts them).
     public func sidebarDragEnded() {
         guard let drag = model.sidebarDrag else { return }
-        let ids = Set(drag.ids)
-        let targets = model.workspaces.filter { ids.contains($0.id) }
         withAnimation(reorderAnimation) {
             model.sidebarDrag = nil
             model.sidebarDragPointer = nil
-            reorderWorkspaces(targets, toRestIndex: drag.dropIndex)
+            drop(drag)
+        }
+    }
+
+    /// Commit a drag: its slot is among the sidebar's items (rows and headers), so the header next
+    /// to it says whether the rows landed inside a group or above it.
+    private func drop(_ drag: AppModel.SidebarDrag) {
+        let ids = Set(drag.ids)
+        let items = model.sidebarItems
+        let targets = model.workspaces.filter { ids.contains($0.id) }
+        // Back in the slot they came from (and already together): nothing moves.
+        if let first = items.firstIndex(where: { ids.contains($0.id) }),
+           items[..<first].filter({ !ids.contains($0.id) }).count == drag.dropIndex,
+           let a = model.workspaces.firstIndex(where: { ids.contains($0.id) }),
+           model.workspaces.dropFirst(a).prefix(targets.count).allSatisfy({ ids.contains($0.id) }) { return }
+        let restItems = items.filter { !ids.contains($0.id) }
+        let slot = min(max(drag.dropIndex, 0), restItems.count)
+        let rest = model.workspaces.filter { !ids.contains($0.id) }
+        let index: Int
+        if slot == restItems.count {
+            index = rest.count
+        } else {
+            switch restItems[slot] {
+            case .row(let w): index = rest.firstIndex { $0 === w } ?? rest.count
+            case .header(let g, _, _): index = rest.firstIndex { $0.group == g } ?? rest.count
+            }
+        }
+        reorderWorkspaces(targets, toRestIndex: index) { w, rest, at in
+            if slot > 0, case .header(let g, _, let collapsed) = restItems[slot - 1], !collapsed { return g }
+            if slot < restItems.count, case .header(let g, _, _) = restItems[slot], w.group == g { return nil }
+            return neighborGroup(w, rest, at)
         }
     }
 
@@ -87,9 +146,10 @@ extension LmuxController {
     public func sidebarAutoScroll(proxy: ScrollViewProxy, viewportHeight: CGFloat) {
         guard let pointer = model.sidebarDragPointer, viewportHeight > 0 else { return }
         let margin: CGFloat = 28
-        if pointer.y < margin, let first = model.workspaces.first {
+        let items = model.sidebarItems
+        if pointer.y < margin, let first = items.first {
             proxy.scrollTo(first.id, anchor: .top)
-        } else if pointer.y > viewportHeight - margin, let last = model.workspaces.last {
+        } else if pointer.y > viewportHeight - margin, let last = items.last {
             proxy.scrollTo(last.id, anchor: .bottom)
         }
     }

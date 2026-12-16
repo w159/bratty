@@ -26,6 +26,13 @@ Changed your mind? **Undo Import** (in the sheet, and as **lmux → Undo cmux Im
 
 - Workspaces in the sidebar with branch and directory. Hover a row and `×` closes it; `⌘`-click or `⇧`-click picks several.
 - Press-and-drag a row to reorder it (a small threshold keeps clicks, multi-select and rename working); dragging a row that's part of a selection moves the whole selection, in order. Esc cancels. The order is saved and `⌘1`–`⌘8` follow it.
+- A row is named after its focused pane's folder (`~/Projects/app`) until you rename it. The line under it shows the last thing that happened there: an agent's question, error, last prompt or reply, or the last line on a shell's screen. A small glyph in front of it says what the text is (a command, output, an agent's reply, a question, an error). The trailing glyph is the state: a spinner while an agent works or a shell runs a command, a question bubble when an agent needs you, a check when it is done, a warning when it failed. The last line is read once a second while the window is visible and is never saved.
+- Right-click a row (or a selection of rows) to organize it:
+  - **Color** picks one of nine base colors from a 3 by 3 grid of swatches (Blue, Red, Green, Orange, Purple, Yellow, Pink, Teal, Gray), or **Custom Color…** opens the color panel. The active workspace's row is filled with its color, with a white ring, a bold title and white text. The other colored rows stay quiet: a soft tint of the color, a bar of it on the leading edge and the icon tile in the full color. A color too light for white text is drawn a little darker. The color also shows on the content header and the input legend. **Default** removes it; rows you never colored stay plain.
+  - **Icon** picks the row's icon from a 6 by 6 grid of SF Symbols. Until you pick one, the icon follows what runs there: sparkles for Claude Code, a code mark for Codex, a network globe for `ssh` or `mosh`, a terminal otherwise.
+  - **Pin Workspace** keeps the row at the top of the sidebar with a pin glyph. A pinned row doesn't close until you unpin it (closing its last tab or pane beeps instead), and rows can't be reordered across the pinned boundary.
+  - **Add to Group** puts the row in a named group (**New Group…** makes one). A group's rows stay together under a header; click the header to collapse or expand it. The selected workspace stays visible in a collapsed group. Right-click the header to **Rename Group…**, **Ungroup** or **Close Group**. Dragging a row between two rows of a group adds it to that group; dragging it out removes it. Groups don't nest, and a pinned row isn't in a group.
+  - Colors, pins, groups and which groups are collapsed are saved with the layout.
 - Splits in any direction, `⌘[` / `⌘]` to move between panes.
 - A new workspace (`⌘N`, `+`, the menu) starts in your home folder, or in Ghostty's `working-directory` if you set it (a path, `~/…`, or `home`). To start it in the focused pane's folder instead, set `working-directory = inherit` or `window-inherit-working-directory = true` in your Ghostty config. Ghostty itself inherits by default; lmux doesn't unless you say so. A split starts in its pane's folder, unless you set `split-inherit-working-directory = false`. A relaunch brings every pane back in its own folder either way.
 - `⇧⌘↩` (**View → Zoom Split**) maximizes the focused pane within its workspace; the rest stop rendering until you toggle it back. Closing or splitting while zoomed unzooms first. A relaunch brings each workspace back zoomed as you left it.
@@ -110,9 +117,47 @@ The hooks go in `~/.codex/hooks.json` (or `$CODEX_HOME/hooks.json`), and Codex a
 - Shortcuts with `⌃` or `⌥` (`⌃⌘S`, `⌥⌘C`…) work with the Korean input source on, too.
 - Hangul renders in D2Coding at exactly two cells, whatever Latin font you use. D2Coding is the default on Korean systems.
 
+## SSH and remote files
+
+- `ssh` typed in a pane shares its connection (OpenSSH ControlMaster, with the socket in lmux's private state folder and no persistence after you log out). lmux stores no passwords or keys, and host key checking stays with OpenSSH. Non-interactive `ssh` (git, rsync, scripts) is left alone. Turn it off in Settings, General.
+- A file explorer opens beside the terminal by itself when the focused pane runs `ssh`, and goes away when it does not. The chevron in its header collapses it to a narrow rail; click the rail to bring it back. **View, Remote Files** (`⌥⌘F`) toggles it by hand, and Settings, General can turn the automatic opening off. It rides the shared connection, so there is no second password or 2FA prompt. Without a shared connection it works only when your keys or agent allow a login without a prompt.
+- Browse with the outline and the path bar. The Name, Size and Modified columns resize by dragging their dividers, and the panel resizes by dragging its edge. Double-click a folder to enter it, or a file to edit it (see below). **Download** in the context menu saves it to `~/Downloads`.
+- Drag files in from Finder to upload them; drag files out to Finder to download them.
+- Right-click for Download, Upload Files…, New Folder, Rename, Delete, Copy Path, Insert Path in Terminal and Refresh.
+- Nothing is overwritten unasked: a name clash on upload asks Replace, Keep Both or Skip; a rename onto an existing name is refused; an upload is written under a temporary name and moved into place only when complete. Delete asks first and removes a file or an empty folder only.
+- Not yet: folders as a whole (upload, download, delete), a file editor, pasting images and dropping files into the terminal.
+
+### Editing a remote file
+
+- Double-click a file in Remote Files, or right-click it and choose **Edit**, to open it in a new tab next to the terminal tab. Opening a file that is already open selects its tab.
+- `⌘S` saves back to the server. The upload goes to a temporary name and is renamed over the original, so a failed save leaves the server's copy as it was. The file keeps its line endings (LF or CRLF) and its mode.
+- If the file changed on the server since you opened it, lmux asks whether to overwrite, reload or cancel. Closing a tab with unsaved changes asks Save, Discard or Cancel. A dot before the tab title marks unsaved changes.
+- Markdown files (`.md`, `.markdown`, `.mdx`) get an **Edit / Split / Preview** switch. The preview never loads anything from the network; images show as their alt text.
+- The editor refuses files over 5 MB and files that are not UTF-8 text, and offers Download instead.
+- Editor tabs are not restored after a relaunch. The working copy lives in lmux's private state directory and is deleted when the tab closes.
+
+## Browser tab
+
+- The globe button in the titlebar, or **New Browser Tab** (`⌥⌘B`), opens a browser tab in the focused pane's tab strip. It uses the system WebKit engine; it does not share sign-ins or bookmarks with any other browser.
+- Type an address or a search in the address field (`⌘L`). `⌘R` reloads; `⌘[` and `⌘]` go back and forward.
+- Only `http` and `https` pages load. `http://localhost` works for local dev servers; other plain `http` sites are subject to App Transport Security. Camera and microphone requests are denied. Downloads are not supported yet.
+- **Clear Browsing Data…** removes all cookies and site data. Browser tabs are not restored after a relaunch.
+
+## Updates
+
+- **lmux, Check for Updates…** looks at the latest release of `w159/lmux` on GitHub. lmux contacts the network only when you choose it; there is no background check.
+- Before installing, lmux checks the download's SHA-256, its code signature, and that it is signed by the same Developer ID team as the running app and is a newer version. A build without a Developer ID signature (a local dev build) cannot update itself and offers the release page instead.
+
 ## Settings
 
 `⌘,` opens a real Settings window: a gallery of 26 popular themes (Nord by default; Catppuccin, Tokyo Night, Gruvbox, Solarized, Dracula and more), fonts, appearance, notifications and general options.
+
+**Colors** (in Settings) lists each color so you can set it by hand on top of the theme:
+
+- App colors: the sidebar background, row hover and selection, the three text levels, the accent, the separator, the agent state colors and the eight workspace colors. Each has a light value and a dark value, a reset, and **Reset All Colors** (app colors only; terminal colors are reset one at a time). They are saved in lmux's `settings.plist`. The sidebar color is not used while the sidebar matches the terminal.
+- Terminal colors: background, foreground, cursor, selection and the 16 ANSI colors. They are written to `~/.config/lmux/config` as Ghostty keys, apply to both the light and the dark theme, and stay when you choose another theme. Reset removes the key so the theme's color returns.
+
+Panes start with `TERM=xterm-256color`, which remote hosts know, so `ssh` sessions keep their colors. To get Ghostty's own entry back, put `term = xterm-ghostty` in your config.
 
 Your `~/.config/ghostty/config` is read; Settings saves to `~/.config/lmux/config`, which wins for the keys it sets.
 

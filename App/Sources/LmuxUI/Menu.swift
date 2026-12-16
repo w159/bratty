@@ -27,6 +27,7 @@ extension LmuxController {
         let appItem = NSMenuItem()
         let appMenu = NSMenu()
         appMenu.addItem(withTitle: "About lmux", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
+        add(appMenu, "Check for Updates…", #selector(menuCheckForUpdates(_:)))
         appMenu.addItem(.separator())
         add(appMenu, "Settings…", #selector(openSettings), ghostty: "open_config", fallback: (",", .command))
         add(appMenu, "Import from cmux…", #selector(menuImportFromCmux(_:)))
@@ -37,6 +38,7 @@ extension LmuxController {
         add(appMenu, "Install Codex Hooks…", #selector(installCodexHooksMenu(_:)))
         add(appMenu, "Uninstall Codex Hooks…", #selector(uninstallCodexHooksMenu(_:)))
         appMenu.addItem(.separator())
+        add(appMenu, "Clear Browsing Data…", #selector(menuClearBrowsingData(_:)))
         secureInputMenuItem = add(appMenu, "Secure Keyboard Entry", #selector(menuToggleSecureInput(_:)))
         secureInputMenuItem?.state = secureKeyboardEntry ? .on : .off
         appMenu.addItem(.separator())
@@ -53,6 +55,7 @@ extension LmuxController {
         let file = NSMenu(title: "Workspace")
         add(file, "New Workspace", #selector(menuNewWorkspace(_:)), ghostty: "new_window", fallback: ("n", .command))
         add(file, "New Tab", #selector(menuNewTab(_:)), ghostty: "new_tab", fallback: ("t", .command))
+        add(file, "New Browser Tab", #selector(menuNewBrowserTab(_:)), fallback: ("b", [.command, .option]))
         add(file, "Split Right", #selector(menuSplitRight(_:)), ghostty: "new_split:right", fallback: ("d", .command))
         add(file, "Split Down", #selector(menuSplitDown(_:)), ghostty: "new_split:down", fallback: ("d", [.command, .shift]))
         add(file, "Fork Session", #selector(menuForkSession(_:)))
@@ -85,6 +88,9 @@ extension LmuxController {
         let view = NSMenu(title: "View")
         add(view, "Toggle Sidebar", #selector(menuToggleSidebar(_:)), fallback: ("s", [.command, .control]), id: "toggleSidebar")
         add(view, "Search History", #selector(menuSearchHistory(_:)), fallback: ("h", [.command, .shift]))
+        remoteFilesMenuItem = add(view, "Remote Files", #selector(menuToggleRemoteFiles(_:)), fallback: ("f", [.command, .option]),
+                                  id: "remoteFiles")
+        remoteFilesMenuItem?.state = remoteFilesShown ? .on : .off
         view.addItem(.separator())
         splitZoomMenuItem = add(view, "Zoom Split", #selector(menuToggleSplitZoom(_:)), ghostty: "toggle_split_zoom",
                                 fallback: ("\r", [.command, .shift]), id: "toggleSplitZoom")
@@ -245,7 +251,11 @@ extension LmuxController {
     @objc func menuSplitDown(_ s: Any?) { if let p = focusedPane { split(p, .down) } }
     @objc func menuForkSession(_ s: Any?) { if let p = focusedPane { forkSession(p) } }
     @objc func menuClosePane(_ s: Any?) {
-        if model.isMultiSelection { requestCloseWorkspaces(model.selectedWorkspaces) } else if let p = focusedPane { requestClosePane(p) }
+        if model.isMultiSelection { requestCloseWorkspaces(model.selectedWorkspaces) } else if let p = focusedPane {
+            // A pinned workspace's last pane stays, as a pinned tab does.
+            if let ws = p.workspace, ws.pinned, ws.panes.count == 1 { NSSound.beep(); return }
+            requestClosePane(p)
+        }
     }
     @objc func menuCloseWorkspace(_ s: Any?) { requestCloseWorkspaces(model.selectedWorkspaces) }
     @objc func menuRename(_ s: Any?) { if let w = model.selected { promptRename(w) } }

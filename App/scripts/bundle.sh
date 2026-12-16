@@ -72,7 +72,7 @@ cat > "$OUT/Contents/Info.plist" <<'PLIST'
 	<key>CFBundleName</key><string>lmux</string>
 	<key>CFBundleDisplayName</key><string>lmux</string>
 	<key>CFBundlePackageType</key><string>APPL</string>
-	<key>CFBundleShortVersionString</key><string>0.0.1</string>
+	<key>CFBundleShortVersionString</key><string>0.3.0</string>
 	<key>CFBundleVersion</key><string>1</string>
 	<key>CFBundleDocumentTypes</key>
 	<array>
@@ -87,6 +87,8 @@ cat > "$OUT/Contents/Info.plist" <<'PLIST'
 	<key>NSHumanReadableCopyright</key><string>Copyright © 2026 Soohwan Kim. MIT License.</string>
 	<key>NSHighResolutionCapable</key><true/>
 	<key>NSPrincipalClass</key><string>NSApplication</string>
+	<!-- Browser tabs: http://localhost dev servers load; App Transport Security stays on otherwise. -->
+	<key>NSAppTransportSecurity</key><dict><key>NSAllowsLocalNetworking</key><true/></dict>
 	<key>NSSupportsAutomaticGraphicsSwitching</key><true/>
 	<!-- TCC prompts for programs running in a pane are attributed to lmux; without these keys macOS
 	     denies (or kills) them silently. Same set and wording as Ghostty's macOS app. -->

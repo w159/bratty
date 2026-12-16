@@ -118,7 +118,7 @@ extension LmuxController {
         guard let bar = ov.findBar else { return }
         bar.removeFromSuperview()
         ov.findBar = nil
-        if pane.workspace === model.selected, pane.workspace?.focusedPane === pane { window.makeFirstResponder(pane.surface) }
+        if pane.workspace === model.selected, pane.workspace?.focusedPane === pane { window.makeFirstResponder(pane.focusTarget) }
     }
 
     func searchCounts(_ pane: Pane, total: Int?, selected: Int?) {

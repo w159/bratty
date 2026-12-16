@@ -48,6 +48,112 @@ func renderBytes<V: View>(_ view: V, size: NSSize, dark: Bool) -> Data? {
     return rep.bitmapData.map { Data(bytes: $0, count: rep.bytesPerRow * rep.pixelsHigh) }
 }
 
+/// `--row-shots D`: every row state as the sidebar draws it, D/rows-{dark,light}.png at 2x.
+@MainActor
+func runRowShots(_ dir: URL) -> Int32 {
+    typealias D = Workspace.RowDetail
+    func color(_ name: String) -> NSColor {
+        Workspace.color(hex: LmuxController.colorPresets.first { $0.name == name }!.hex)!
+    }
+    func row(_ title: String, _ name: String? = nil, _ detail: D? = nil, state: AgentDisplay = .idle, unread: Int = 0,
+             active: Bool = false, hover: Bool = false, pinned: Bool = false, icon: String = "terminal",
+             path: Bool = false) -> some View {
+        WorkspaceRowContent(title: title, accent: 0, state: state, detail: detail, unread: unread, selected: active,
+                            inSelection: active, hover: hover, reduceMotion: true, color: name.map(color), pinned: pinned,
+                            tinted: name != nil, icon: icon, pathTitle: path)
+    }
+    let column = VStack(spacing: LmuxTokens.Layout.rowGap) {
+        row("~/Projects/api", path: true)
+        row("~/Projects/web", nil, D(text: "~/Projects/web % git status", tone: .tertiary, kind: .input), active: true, path: true)
+        row("docs site", "Blue", D(text: "Build finished in 4.2s", tone: .tertiary))
+        row("payments API", "Blue", D(text: "npm run dev", tone: .tertiary, kind: .input), active: true)
+        row("deploy box", "Red", D(text: "ssh deploy@prod-01", tone: .tertiary, kind: .input), icon: "network")
+        row("incident 4821", "Red", D(text: "Root cause is the stale cache key.", tone: .tertiary, kind: .reply), active: true, icon: "sparkles")
+        row("design tokens", "Purple", D(text: "npm run lint", tone: .tertiary, kind: .input), hover: true)
+        row("billing export", "Yellow", D(text: "342 rows written", tone: .tertiary), active: true)
+        row("web dev server", "Green", D(text: "npm run dev", tone: .tertiary, kind: .input), state: .running(nil))
+        row("db migration", "Orange", D(text: "Claude: Should I apply the migration?", tone: .needsInput, kind: .question),
+            state: .needsInput("apply?"), unread: 2, icon: "sparkles")
+        row("release notes", "Teal", D(text: "Changelog is ready for review", tone: .secondary, age: "4m", kind: .reply),
+            state: .done(nil), icon: "sparkles")
+        row("test suite", "Pink", D(text: "3 tests failed in AuthTests", tone: .secondary, age: "12m", kind: .error),
+            state: .failed(nil), icon: "chevron.left.forwardslash.chevron.right")
+        row("infra notes", "Gray", pinned: true)
+        SidebarGroupLabel(name: "Backend", count: 2, collapsed: false)
+        SidebarGroupLabel(name: "Archive", count: 5, collapsed: true)
+    }
+    .padding(.vertical, 8)
+    .frame(width: 248)
+    .background(LmuxTokens.Colors.sidebarBackground.color)
+    .environment(\.controlActiveState, .key)
+
+    try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    var failed = false
+    for dark in [true, false] {
+        let out = dir.appendingPathComponent("rows-\(dark ? "dark" : "light").png")
+        NSApp.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+        let v = NSHostingView(rootView: column)
+        let size = v.fittingSize
+        v.frame = NSRect(origin: .zero, size: size)
+        let holder = NSWindow(contentRect: NSRect(origin: NSPoint(x: -10000, y: -10000), size: size),
+                              styleMask: [.borderless], backing: .buffered, defer: false)
+        holder.contentView = v
+        v.layoutSubtreeIfNeeded()
+        let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(size.width) * 2, pixelsHigh: Int(size.height) * 2,
+                                   bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+                                   colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+        rep.size = size
+        v.cacheDisplay(in: v.bounds, to: rep)
+        do { try rep.representation(using: .png, properties: [:])!.write(to: out); print("wrote \(out.path)") }
+        catch { print("FAIL  [row-shots] \(error)"); failed = true }
+    }
+    // The menu's two grids on a menu-like background, Red and hammer chosen.
+    for dark in [true, false] {
+        NSApp.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+        let colors = LmuxController.colorPresets.map { name, hex -> RowMenuItem in
+            var item = RowMenuItem(name, checked: name == "Red") {}
+            item.swatch = Workspace.color(hex: hex)
+            return item
+        }
+        let icons = LmuxController.rowIcons.map { symbol, name -> RowMenuItem in
+            var item = RowMenuItem(name, checked: symbol == "hammer") {}
+            item.symbol = symbol
+            return item
+        }
+        for (kind, columns, cells) in [("color", 3, colors), ("icon", 6, icons)] {
+            let out = dir.appendingPathComponent("menu-\(kind)-\(dark ? "dark" : "light").png")
+            let grid = RowMenuGridView(RowMenuGrid(columns: columns, cells: cells))
+            let back = MenuBackground(frame: grid.frame)
+            back.addSubview(grid)
+            let holder = NSWindow(contentRect: NSRect(origin: NSPoint(x: -10000, y: -10000), size: grid.frame.size),
+                                  styleMask: [.borderless], backing: .buffered, defer: false)
+            holder.contentView = back
+            do { try png2x(back).write(to: out); print("wrote \(out.path)") }
+            catch { print("FAIL  [row-shots] \(error)"); failed = true }
+        }
+    }
+    NSApp.appearance = nil
+    return failed ? 1 : 0
+}
+
+private final class MenuBackground: NSView {
+    override func draw(_ dirtyRect: NSRect) {
+        NSColor.windowBackgroundColor.setFill()
+        bounds.fill()
+    }
+}
+
+@MainActor
+private func png2x(_ v: NSView) -> Data {
+    let size = v.bounds.size
+    let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(size.width) * 2, pixelsHigh: Int(size.height) * 2,
+                               bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+                               colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+    rep.size = size
+    v.cacheDisplay(in: v.bounds, to: rep)
+    return rep.representation(using: .png, properties: [:])!
+}
+
 @MainActor
 func runSidebar() async -> Int32 {
     let r = Report()
@@ -130,8 +236,8 @@ func runSidebar() async -> Int32 {
     await hover(ws[2])
     r.check("hovering a row draws its × in the trailing slot", await xDrawn(ws[2]))
     let fC = closeButtonRect(c, ws[2])
-    r.check("…hit target ≥ 20×20pt (rowCloseButtonSize), line 1's trailing 12pt slot centered in it",
-            fC.width >= 20 && fC.height >= 20 && abs(fC.midX - (host.bounds.width - 8 - 8 - 6)) < 0.5, "\(fC)")
+    r.check("…hit target ≥ 20×20pt (rowCloseButtonSize), line 1's trailing 14pt slot centered in it",
+            fC.width >= 20 && fC.height >= 20 && abs(fC.midX - (host.bounds.width - 8 - 8 - 7)) < 0.5, "\(fC)")
     r.check("…accessibility label “Close C”, tooltip “Close Workspace (⇧⌘W)”", WorkspaceRow.closeLabel("C") == "Close C"
             && WorkspaceRow.closeHelp(c.closeTitle(count: 1)) == "Close Workspace (⇧⌘W)")
     print("INFO  [sidebar ×] hover from a synthesized mouse-moved event: \(hoverByEvent) (else the row's hover state is set directly)")
@@ -253,14 +359,14 @@ func runSidebar() async -> Int32 {
     // Context menu (Control-click / right-click).
     r.section = "row menu"
     let single = c.rowMenu(for: ws[1]).map { $0?.title ?? "—" }
-    r.check("row menu: Close, Rename, Clear Status (no Move to Top / Bottom: drag reorders)",
-            single == ["Close Workspace", "Rename Workspace…", "—", "Clear Status"], "\(single)")
+    r.check("row menu: Close, Rename, Color, Pin, Group, Clear Status (no Move to Top / Bottom: drag reorders)",
+            single == ["Close Workspace", "Rename Workspace…", "—", "Color", "Icon", "Pin Workspace", "Add to Group", "—", "Clear Status"], "\(single)")
     await click(host, at: rowPoint(c, 0), modifiers: .command)  // D + A
     // (A synthesized Control-click would open the real menu: the click handler is checked directly.)
     c.clickRow(ws[2], modifiers: .control)
     r.check("Control-click doesn't change the selection", sel() == "AD", sel())
     let multiMenu = c.rowMenu(for: ws[3]).map { $0?.title ?? "—" }
-    r.check("in a multi-selection: Close 2 Workspaces, no Rename", multiMenu == ["Close 2 Workspaces", "—", "Clear Status"],
+    r.check("in a multi-selection: Close 2 Workspaces, no Rename", multiMenu == ["Close 2 Workspaces", "—", "Color", "Icon", "Pin Workspace", "Add to Group", "—", "Clear Status"],
             "\(multiMenu)")
     r.check("…a row outside it gets its own menu", c.rowMenu(for: ws[2]).first??.title == "Close Workspace")
 
@@ -309,6 +415,441 @@ func runSidebar() async -> Int32 {
         _ = await waitFor(2) { ws[1].panes.count == 1 }
         r.check("⌘W without a multi-selection still closes just the pane", ws[1].panes.count == 1 && c.model.workspaces.count == 1)
     }
+    // ------------------------------------------------------------- color, pin, groups
+    r.section = "sidebar org"
+    ws = await stage(["A", "B", "C", "D", "E"])
+    func entry(_ w: Workspace, _ title: String) -> RowMenuItem? { c.rowMenu(for: w).compactMap { $0 }.first { $0.title == title } }
+    func sub(_ w: Workspace, _ title: String) -> [RowMenuItem] { entry(w, title)?.children?.compactMap { $0 }.flatMap { $0.grid?.cells ?? [$0] } ?? [] }
+    func rows() -> String { c.model.sidebarItems.map { if case .row(let w) = $0 { return w.title } else { return "|" } }.joined() }
+    func rgb(_ w: Workspace) -> String { Workspace.hex(w.color) ?? "?" }
+    let presets = [("Blue", "#2F6FDB"), ("Red", "#C9433B"), ("Green", "#2F9E5C"), ("Orange", "#D0782B"), ("Purple", "#8B55C9"),
+                   ("Yellow", "#B8901F"), ("Pink", "#CC4C82"), ("Teal", "#2A97A6"), ("Gray", "#6B7482")]
+    r.check("[sidebar-org] the nine preset hexes", LmuxController.colorPresets.map(\.hex) == presets.map(\.1)
+            && LmuxController.colorPresets.map(\.name) == presets.map(\.0), "\(LmuxController.colorPresets.map(\.hex))")
+    let firstHexes = ["#0A84FF", "#FF3B30", "#30D158", "#FF9500", "#BF5AF2", "#FFD60A", "#FF375F", "#40C8E0", "#8E8E93"]
+    let mapped = firstHexes.map { hex -> String in ws[1].customColor = hex; return ws[1].customColor ?? "?" }
+    ws[1].customColor = nil
+    r.check("[sidebar-org] an old preset hex loads as the new hex of the same name", mapped == presets.map(\.1), "\(mapped)")
+    func shape(_ title: String) -> [String] {
+        entry(ws[0], title)?.children?.map { item in
+            guard let item else { return "—" }
+            return item.grid.map { "grid \($0.columns): " + $0.cells.map(\.title).joined(separator: ",") } ?? item.title
+        } ?? []
+    }
+    let colorMenu = shape("Color")
+    r.check("[sidebar-org] Color submenu: Default (checked), a 3 x 3 grid of the nine presets, Custom Color…",
+            colorMenu == ["Default", "—", "grid 3: " + presets.map(\.0).joined(separator: ","), "—", "Custom Color…"]
+            && sub(ws[0], "Color").filter(\.checked).map(\.title) == ["Default"], "\(colorMenu)")
+    let iconNames = ["Terminal", "Folder", "Hammer", "Tools", "Gear", "Server", "Drive", "Network", "Globe", "Cloud", "Shield", "Key",
+                     "Bug", "Ant", "Bolt", "Flame", "Sparkles", "Star", "Heart", "Flag", "Bookmark", "Tag", "Document", "Book",
+                     "Pencil", "Paintbrush", "Chart", "Processor", "Package", "Cube", "Leaf", "Moon", "Sun", "Bell", "Play", "Music"]
+    let iconShape = shape("Icon")
+    r.check("[sidebar-org] Icon submenu: Default, a 6 x 6 grid of the 36 names",
+            iconNames.count == 36 && iconShape == ["Default", "—", "grid 6: " + iconNames.joined(separator: ",")], "\(iconShape)")
+
+    // The AppKit menu built from the same model.
+    func gridViews(_ m: NSMenu) -> [RowMenuGridView] {
+        m.items.flatMap { i in (i.view as? RowMenuGridView).map { [$0] } ?? i.submenu.map(gridViews) ?? [] }
+    }
+    func mirrors(_ items: [RowMenuItem?], _ menu: NSMenu) -> Bool {
+        menu.items.count == items.count && zip(items, menu.items).allSatisfy { item, ns in
+            guard let item else { return ns.isSeparatorItem }
+            if item.grid != nil { return ns.view is RowMenuGridView }
+            return !ns.isSeparatorItem && ns.view == nil && ns.title == item.title && (ns.state == .on) == item.checked
+                && (item.children.map { c in ns.submenu.map { mirrors(c, $0) } ?? false } ?? (ns.submenu == nil))
+        }
+    }
+    let menuModel = c.rowMenu(for: ws[0]), built = RowMenu.nsMenu(menuModel)
+    r.check("[sidebar-org] the NSMenu mirrors the model (titles, states, separators, submenus)",
+            !built.items.isEmpty && mirrors(menuModel, built), "\(built.items.map(\.title))")
+    let sizes = gridViews(built).map(\.intrinsicContentSize)
+    r.check("[sidebar-org] one view per grid: 3 x 3 is 110 x 94, 6 x 6 is 200 x 184",
+            sizes == [NSSize(width: 110, height: 94), NSSize(width: 200, height: 184)], "\(sizes)")
+    let cellButtons = gridViews(built).first?.subviews.compactMap { $0 as? NSButton } ?? []
+    cellButtons.first { $0.accessibilityLabel() == "Green" }?.performClick(nil)
+    r.check("[sidebar-org] each cell is a named button; clicking Green sets and checks it",
+            cellButtons.map { $0.accessibilityLabel() ?? "" } == presets.map(\.0) && cellButtons.first?.toolTip == "Blue"
+            && rgb(ws[0]) == "#2F9E5C" && sub(ws[0], "Color").filter(\.checked).map(\.title) == ["Green"], rgb(ws[0]))
+    sub(ws[0], "Color").first { $0.title == "Default" }?.run()
+
+    // The right-click overlay: only context clicks are its own.
+    func mouse(_ type: NSEvent.EventType, _ mods: NSEvent.ModifierFlags = []) -> NSEvent? {
+        NSEvent.mouseEvent(with: type, location: .zero, modifierFlags: mods, timestamp: 0, windowNumber: 0,
+                           context: nil, eventNumber: 0, clickCount: 1, pressure: 1)
+    }
+    r.check("[sidebar-org] the overlay takes right-click and Control-click only",
+            RowMenuClickView.takes(mouse(.rightMouseDown)) && RowMenuClickView.takes(mouse(.leftMouseDown, .control))
+            && !RowMenuClickView.takes(mouse(.leftMouseDown)) && !RowMenuClickView.takes(mouse(.leftMouseDown, .command))
+            && !RowMenuClickView.takes(mouse(.leftMouseDragged)) && !RowMenuClickView.takes(mouse(.mouseMoved))
+            && !RowMenuClickView.takes(nil))
+    func overlays(_ v: NSView) -> [RowMenuClickView] { (v as? RowMenuClickView).map { [$0] } ?? v.subviews.flatMap(overlays) }
+    let firstTitles = overlays(host).compactMap { o in mouse(.rightMouseDown).flatMap { o.menu(for: $0) }?.items.first?.title }
+    r.check("[sidebar-org] every row has the overlay, and it returns the row menu",
+            firstTitles == Array(repeating: "Close Workspace", count: 5), "\(firstTitles)")
+    r.check("[sidebar-org] menu has Pin Workspace and Add to Group ▸ New Group…",
+            entry(ws[0], "Pin Workspace") != nil && sub(ws[0], "Add to Group").map(\.title) == ["New Group…"]
+            && entry(ws[0], "Remove from Group") == nil)
+    sub(ws[0], "Color").first { $0.title == "Red" }?.run()
+    r.check("[sidebar-org] a preset sets its hex and is checked", ws[0].colorChosen && rgb(ws[0]) == "#C9433B"
+            && sub(ws[0], "Color").filter(\.checked).map(\.title) == ["Red"], rgb(ws[0]))
+    r.check("[sidebar-org] a non-preset hex checks Custom Color…", c.setCustomColor("#123456", for: [ws[0]])
+            && rgb(ws[0]) == "#123456" && sub(ws[0], "Color").filter(\.checked).map(\.title) == ["Custom Color…"], rgb(ws[0]))
+    r.check("[sidebar-org] a bad hex is rejected", !c.setCustomColor("nope", for: [ws[0]]) && ws[0].customColor == "#123456")
+    c.setAccent(4, for: [ws[0]])
+    c.setAccent(4, for: [ws[0]])
+    r.check("[sidebar-org] a named accent (imports) clears the custom color", ws[0].customColor == nil && ws[0].accent == 4)
+
+    // The row style, as a value, and the glyphs.
+    do {
+        func differences(_ a: RowStyle, _ b: RowStyle) -> Int {
+            [a.fill != b.fill, a.ring != b.ring, a.semibold != b.semibold].filter { $0 }.count
+        }
+        let on = RowStyle.make(colored: true, selected: true), off = RowStyle.make(colored: true, selected: false)
+        r.check("[sidebar-org] colored active and inactive differ in fill, ring and title weight", differences(on, off) == 3
+                && on == RowStyle(fill: .gradient, ring: true, shadow: true, semibold: true)
+                && off == RowStyle(fill: .tint(0.22), bar: true), "\(on) / \(off)")
+        let plainOn = RowStyle.make(colored: false, selected: true), plainOff = RowStyle.make(colored: false, selected: false)
+        r.check("[sidebar-org] plain active has a pill, accent ring, bar and semibold title; inactive none",
+                plainOn == RowStyle(fill: .pill(0.17), ring: true, bar: true, semibold: true) && plainOff == RowStyle(fill: .clear), "\(plainOn) / \(plainOff)")
+        r.check("[sidebar-org] colored hover is 0.34; Increase Contrast borders inactive rows only",
+                RowStyle.make(colored: true, selected: false, hover: true).fill == .tint(0.34)
+                && RowStyle.make(colored: true, selected: false, increaseContrast: true).border
+                && !RowStyle.make(colored: true, selected: true, increaseContrast: true).border)
+        let states: [(AgentDisplay, String?)] = [(.idle, nil), (.running(nil), nil), (.needsInput(nil), "questionmark.bubble.fill"),
+                                                 (.done(nil), "checkmark.circle.fill"), (.failed(nil), "exclamationmark.triangle.fill")]
+        r.check("[sidebar-org] a glyph per state (running is the spinner)", states.allSatisfy { StateGlyph.symbol($0.0) == $0.1 })
+        typealias D = Workspace.RowDetail
+        let kinds: [(D.Kind, String)] = [(.input, "chevron.right"), (.output, "text.alignleft"), (.reply, "sparkles"),
+                                         (.question, "questionmark.circle"), (.error, "exclamationmark.triangle")]
+        r.check("[sidebar-org] a line-2 glyph per kind", kinds.allSatisfy { D(text: "x", tone: .secondary, kind: $0.0).glyph == $0.1 })
+        r.check("[sidebar-org] line-2 kind follows where the text came from",
+                Workspace.kind(ofLine: "~/x % npm run dev", reply: nil, agent: false) == .input
+                && Workspace.kind(ofLine: "MARK_42", reply: nil, agent: false) == .output
+                && Workspace.kind(ofLine: "100% done", reply: nil, agent: false) == .output
+                && Workspace.kind(ofLine: "Fixed.", reply: "Fixed.", agent: true) == .reply
+                && Workspace.kind(ofLine: "fix it", reply: nil, agent: true) == .input)
+        r.check("[sidebar-org] default icon by agent kind and ssh / mosh in front",
+                Workspace.defaultSymbol(agent: .claude, foreground: nil) == "sparkles"
+                && Workspace.defaultSymbol(agent: .codex, foreground: nil) == "chevron.left.forwardslash.chevron.right"
+                && Workspace.defaultSymbol(agent: nil, foreground: "ssh") == "network"
+                && Workspace.defaultSymbol(agent: nil, foreground: "mosh-client") == "network"
+                && Workspace.defaultSymbol(agent: nil, foreground: "vim") == "terminal")
+    }
+
+    // The color picked from the menu shows on the live row (B: not selected, not hovered, no pill).
+    do {
+        let rowH = LmuxTokens.Layout.workspaceRowHeightSingle
+        func rowRect() -> NSRect {
+            NSRect(x: 0, y: rowPoint(c, idx(ws[1])).y - rowH / 2, width: host.bounds.width, height: rowH)
+        }
+        c.model.hoveredRowID = nil; await sleepMs(200)
+        let before = sidebarPixels(c, rowRect())
+        // A patch with no chip or text: between the title "B" and the trailing slot.
+        func patch() -> Data? {
+            let r = rowRect()
+            return sidebarPixels(c, NSRect(x: host.bounds.width / 2, y: r.midY - 4, width: 8, height: 8))
+        }
+        let plain = patch()
+        let other = "Blue"
+        sub(ws[1], "Color").first { $0.title == other }?.run()
+        await sleepMs(200)
+        r.check("[sidebar-org] a menu color pick redraws the live row", before != nil && sidebarPixels(c, rowRect()) != before, other)
+        r.check("[sidebar-org] a chosen color fills the row", plain != nil && ws[1].colorChosen && patch() != plain, other)
+        sub(ws[1], "Color").first { $0.title == "Default" }?.run()
+        await sleepMs(200)
+        r.check("[sidebar-org] Default restores the untinted row", !ws[1].colorChosen && patch() == plain
+                && sub(ws[1], "Color").filter(\.checked).map(\.title) == ["Default"])
+        c.setCustomColor("#123456", for: [ws[1]])
+        await sleepMs(200)
+        r.check("[sidebar-org] a custom color tints too", patch() != plain)
+        sub(ws[1], "Color").first { $0.title == "Default" }?.run()
+        await sleepMs(200)
+        r.check("[sidebar-org] Default clears a custom color and its tint", ws[1].customColor == nil && patch() == plain)
+
+        // The live pixel: close to the color when active, darker when not, never washed out.
+        func pixel() -> NSColor? {
+            let r = rowRect()
+            let at = NSRect(x: host.bounds.width / 2, y: r.midY - 4, width: 8, height: 8)
+            host.layoutSubtreeIfNeeded()
+            guard let rep = host.bitmapImageRepForCachingDisplay(in: at) else { return nil }
+            host.cacheDisplay(in: at, to: rep)
+            // The bitmap is in the display's color space (colorAt mislabels it): convert from that.
+            guard let raw = rep.colorAt(x: rep.pixelsWide / 2, y: rep.pixelsHigh / 2) else { return nil }
+            // The host draws over nothing (the backdrop is behind it): a wash shows as low alpha.
+            var v = [raw.redComponent, raw.greenComponent, raw.blueComponent, raw.alphaComponent]
+            return NSColor(colorSpace: rep.colorSpace, components: &v, count: 4).usingColorSpace(.sRGB)
+        }
+        for dark in [false, true] {
+            NSApp.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+            for name in ["Blue", "Red", "Yellow"] {
+                // Yellow is darkened for white text: what the row should show.
+                let base = RowTint.solid(Workspace.color(hex: presets.first { $0.0 == name }!.1)!)
+                sub(ws[1], "Color").first { $0.title == name }?.run()
+                c.select(ws[1]); await sleepMs(300)
+                let on = pixel()
+                c.select(ws[0]); await sleepMs(300)
+                let off = pixel()
+                var ok = false
+                if let on, let off {
+                    ok = abs(on.redComponent - base.redComponent) < 0.08 && abs(on.greenComponent - base.greenComponent) < 0.08
+                        && abs(on.blueComponent - base.blueComponent) < 0.08
+                        && on.alphaComponent > 0.95 && off.alphaComponent < 0.4
+                }
+                r.check("[sidebar-org] \(dark ? "dark" : "light") \(name): active row is the solid color, inactive only a wash of it", ok,
+                        "active \(on.flatMap(Workspace.hex) ?? "?") inactive \(off.flatMap(Workspace.hex) ?? "?") alpha \(off?.alphaComponent ?? -1)")
+            }
+        }
+        NSApp.appearance = nil
+        sub(ws[1], "Color").first { $0.title == "Default" }?.run()
+        c.select(ws[0]); await sleepMs(200)
+    }
+
+    entry(ws[2], "Pin Workspace")?.run()
+    r.check("[sidebar-org] pin moves the row to the top; menu says Unpin, no group entries",
+            titles() == "CABDE" && entry(ws[2], "Unpin Workspace") != nil && entry(ws[2], "Add to Group") == nil, titles())
+    c.closeFromRow(ws[2])
+    r.check("[sidebar-org] closing a pinned row leaves it", titles() == "CABDE", titles())
+    c.moveWorkspace(from: ws[2], by: 1)
+    c.moveWorkspace(from: ws[0], by: -1)
+    r.check("[sidebar-org] move up/down clamps at the pinned boundary", titles() == "CABDE", titles())
+    c.sidebarDragUpdate(ws[3], dropIndex: 0, pointerY: 0)
+    c.sidebarDragEnded()
+    r.check("[sidebar-org] a drag can't go above a pinned row", titles() == "CDABE", titles())
+    c.setPinned(false, for: [ws[2]])
+    c.moveWorkspace(from: ws[2], by: 1)
+    r.check("[sidebar-org] unpin releases it", !ws[2].pinned && titles() == "DCABE", titles())
+
+    ws = await stage(["A", "B", "C", "D", "E"])
+    r.check("[sidebar-org] an empty or blank group name is rejected", !c.addToGroup([ws[0]], "") && !c.addToGroup([ws[0]], "  \n ")
+            && c.model.groupNames.isEmpty)
+    c.addToGroup([ws[1]], " work ")
+    c.addToGroup([ws[3]], "work")
+    r.check("[sidebar-org] new group, a second row joins adjacent, header before the run",
+            titles() == "ABDCE" && rows() == "A|BDCE" && ws[3].group == "work" && sub(ws[3], "Add to Group").first?.checked == true, rows())
+    c.removeFromGroup([ws[1]])
+    r.check("[sidebar-org] remove from group moves it after the run", ws[1].group == nil && titles() == "ADBCE" && rows() == "A|DBCE", rows())
+    c.addToGroup([ws[2]], "work")
+    c.moveWorkspace(from: ws[1], by: -1)
+    r.check("[sidebar-org] keyboard move between two members joins the group", ws[1].group == "work" && titles() == "ADBCE", titles())
+    c.moveWorkspace(from: ws[2], by: 1)
+    r.check("[sidebar-org] …and past the run leaves it", ws[2].group == nil && titles() == "ADBEC", titles())
+    // Items: A |work D B E C. Dropping E right after the header joins; D above the header leaves.
+    c.sidebarDragUpdate(ws[4], dropIndex: 2, pointerY: 0)
+    c.sidebarDragEnded()
+    r.check("[sidebar-org] a drop inside a group joins it", ws[4].group == "work" && titles() == "AEDBC", titles())
+    c.sidebarDragUpdate(ws[4], dropIndex: 1, pointerY: 0)
+    c.sidebarDragEnded()
+    r.check("[sidebar-org] a drop above its header leaves it", ws[4].group == nil && titles() == "AEDBC" && rows() == "AE|DBC", rows())
+    r.check("[sidebar-org] rename group (blank refused)", c.renameGroup("work", to: "play") && !c.renameGroup("play", to: " ")
+            && c.model.groupNames == ["play"])
+
+    c.select(ws[1])
+    c.toggleGroup("play")
+    r.check("[sidebar-org] collapse hides members but not the selected one", rows() == "AE|BC", rows())
+    c.select(ws[0])
+    r.check("[sidebar-org] …which hides once another is selected", rows() == "AE|C", rows())
+    c.selectRelative(1)
+    c.selectRelative(1)
+    r.check("[sidebar-org] next workspace skips hidden rows", c.model.selected === ws[2], c.model.selected?.title ?? "-")
+
+    c.setPinned(true, for: [ws[0]])
+    c.setCustomColor("#ABCDEF", for: [ws[4]])
+    let snap = c.snapshotLayout()
+    let back = (try? JSONEncoder().encode(snap)).flatMap { try? JSONDecoder().decode(LayoutFile.self, from: $0) }
+    r.check("[sidebar-org] layout round-trips pinned, group, custom color and collapsed groups",
+            back == snap && back?.collapsedGroups == ["play"] && back?.workspaces.first?.pinned == true
+            && back?.workspaces.first { $0.id == ws[1].id }?.group == "play"
+            && back?.workspaces.first { $0.id == ws[4].id }?.customColor == "#ABCDEF"
+            && back?.workspaces.first { $0.id == ws[4].id }?.colorChosen == true
+            && back?.workspaces.first { $0.id == ws[1].id }?.colorChosen == nil)
+    let old = #"{"workspaces":[{"id":"x","accent":2,"root":{"pane":{"id":"p"}}}]}"#
+    let decoded = try? JSONDecoder().decode(LayoutFile.self, from: Data(old.utf8))
+    r.check("[sidebar-org] a layout without the new keys decodes", decoded?.workspaces.count == 1 && decoded?.collapsedGroups == nil
+            && decoded?.workspaces[0].pinned == nil && decoded?.workspaces[0].group == nil && decoded?.workspaces[0].customColor == nil
+            && decoded?.workspaces[0].colorChosen == nil)
+    c.toggleGroup("play")
+    r.check("[sidebar-org] expand restores the members", rows() == "AE|DBC", rows())
+    c.ungroup("play")
+    r.check("[sidebar-org] ungroup keeps the members", c.model.groupNames.isEmpty && titles() == "AEDBC", titles())
+    c.addToGroup([ws[2], ws[4]], "g")
+    c.closeGroup("g")
+    _ = await waitFor(3) { c.model.workspaces.count == 3 }
+    r.check("[sidebar-org] Close Group closes its members", titles() == "ADB", titles())
+
+    // A second pane, to move out into a workspace of its own.
+    func splitOff(_ w: Workspace) -> Pane? { c.split(w.panes[0], .right) }
+    ws = await stage(["A", "B", "C", "D"])
+    c.addToGroup([ws[0], ws[1], ws[2]], "g")
+    if let p = splitOff(ws[0]) {
+        c.moveTabToNewWorkspace(p)
+        let at = c.model.workspaces.firstIndex { $0.panes.contains { $0 === p } }
+        r.check("[sidebar-org] Move Tab to New Workspace lands after the group's run, not inside it",
+                at == 3 && c.model.workspaces.compactMap(\.group) == ["g", "g", "g"], "at \(at ?? -1) \(rows())")
+    }
+    ws = await stage(["A", "B", "C"])
+    c.setPinned(true, for: [ws[0], ws[1]])
+    if let p = splitOff(ws[0]) {
+        c.moveTabToNewWorkspace(p)
+        let at = c.model.workspaces.firstIndex { $0.panes.contains { $0 === p } }
+        r.check("[sidebar-org] Move Tab to New Workspace never lands among pinned rows", at == 2, "at \(at ?? -1)")
+    }
+
+    ws = await stage(["A", "B", "C", "D"])
+    c.addToGroup([ws[0], ws[1]], "g")
+    c.toggleGroup("g")
+    c.clickRow(ws[2], modifiers: .command)
+    r.check("[sidebar-org] ⌘-click away keeps a selected row of a collapsed group visible",
+            c.model.isInSelection(ws[0]) && rows().contains("A")
+            && c.model.workspaces.allSatisfy { !c.model.isInSelection($0) || !c.model.isHidden($0) }, rows())
+    c.toggleGroup("g")
+    c.toggleGroup("g")
+    r.check("[sidebar-org] collapsing drops the hidden members from the multi-selection",
+            !c.model.isInSelection(ws[0]) && c.model.isHidden(ws[0]), rows())
+
+    ws = await stage(["A", "B"])
+    c.setPinned(true, for: [ws[0]])
+    let only = ws[0].panes[0]
+    c.moveTab(only, to: ws[1])
+    r.check("[sidebar-org] moving the only pane out of a pinned workspace is refused",
+            titles() == "AB" && ws[0].panes.first === only && ws[1].panes.count == 1, titles())
+    if titles() == "AB" {
+        c.moveTab(only, splitting: ws[1].panes[0], .right)
+        r.check("[sidebar-org] …by a split drop too", titles() == "AB" && ws[0].panes.first === only && ws[1].panes.count == 1, titles())
+    }
+
+    ws = await stage(["A", "B", "C"])
+    c.setPinned(true, for: [ws[0]])
+    _ = await clickClose(ws[0])
+    r.check("[sidebar-org] a pinned row survives the row ×", titles() == "ABC", titles())
+    entry(ws[0], "Close Workspace")?.run()
+    r.check("[sidebar-org] …and the menu's Close", entry(ws[0], "Close Workspace") != nil && titles() == "ABC", titles())
+    c.select(ws[0])
+    c.menuCloseWorkspace(nil)
+    r.check("[sidebar-org] …and the Close Workspace action", titles() == "ABC", titles())
+    c.requestCloseWorkspaces(ws)
+    _ = await waitFor(3) { titles() == "A" }
+    r.check("[sidebar-org] …and a multi-close that includes it", titles() == "A", titles())
+
+    ws = await stage(["A", "B", "C", "D"])
+    c.setPinned(true, for: [ws[0]])
+    c.addToGroup([ws[1], ws[2]], "g")
+    c.setCustomColor("#ABCDEF", for: [ws[3]])
+    c.select(ws[3])
+    c.toggleGroup("g")
+    try? JSONEncoder().encode(c.snapshotLayout()).write(to: paths.layoutFile)
+    c.model.workspaces = []
+    c.model.collapsedGroups = []
+    c.model.selectedID = nil
+    let restored = c.restoreLayout()
+    let now = c.model.workspaces
+    r.check("[sidebar-org] a real restore brings back pinned, group, custom color and collapsed groups",
+            restored && now.map(\.id) == ws.map(\.id) && now.map(\.pinned) == [true, false, false, false]
+            && now.map(\.group) == [nil, "g", "g", nil] && now.last?.customColor == "#ABCDEF"
+            && now.map(\.colorChosen) == [false, false, false, true]
+            && c.model.collapsedGroups == ["g"] && rows() == "A|D", rows())
+
+    // Every user close of a pane, on the only pane of a workspace: pinned stays, unpinned goes.
+    let closes: [(String, (Pane) -> Void)] = [
+        ("tab ×/middle-click/Close Tab", { c.requestCloseTab($0) }),
+        ("Close Pane", { _ in c.menuClosePane(nil) }),
+        ("a close_surface keybind", { _ = $0.surface.performBindingAction("close_surface") }),
+    ]
+    for (name, close) in closes {
+        for pinned in [true, false] {
+            ws = await stage(["A", "B"])
+            if pinned { c.setPinned(true, for: [ws[0]]) }
+            close(ws[0].panes[0])
+            _ = await waitFor(pinned ? 1 : 3) { titles() == "B" }
+            r.check("[sidebar-org] \(name) on the last pane \(pinned ? "keeps a pinned" : "removes an unpinned") workspace",
+                    titles() == (pinned ? "AB" : "B"), titles())
+        }
+    }
+    ws = await stage(["A", "B"])
+    c.setPinned(true, for: [ws[0]])
+    if let extra = c.split(ws[0].panes[0], .right) {
+        _ = await waitFor(10) { extra.surface.foregroundPID > 0 && c.runningProcess(extra) == nil }
+        c.requestClosePane(extra)
+    }
+    r.check("[sidebar-org] a pinned workspace with two panes still closes one", titles() == "AB" && ws[0].panes.count == 1,
+            "\(titles()) panes \(ws[0].panes.count)")
+    // The exited shell's pane waits for a key, then ghostty reports the close.
+    let last = ws[0].panes[0].surface
+    let shell = last.foregroundPID
+    _ = last.performBindingAction("text:exit\\x0d")
+    _ = await waitFor(10) { kill(shell, 0) != 0 }
+    await sleepMs(500)
+    if let key = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                  windowNumber: w.windowNumber, context: nil, characters: "\r", charactersIgnoringModifiers: "\r",
+                                  isARepeat: false, keyCode: 36) { last.keyDown(with: key) }
+    _ = await waitFor(10) { titles() == "B" }
+    r.check("[sidebar-org] …and its shell exiting on its own still closes it", titles() == "B", titles())
+
+    // Row look: contrast, icon, cwd title, last line, spinner.
+    do {
+        // The gradient's top is its lightest stop.
+        let low = (LmuxController.colorPresets.map(\.hex) + ["#FFD60A", "#FFFFFF"]).compactMap { hex -> String? in
+            let ratio = 1.05 / (RowTint.luminance(RowTint.gradient(Workspace.color(hex: hex)!).top) + 0.05)
+            return ratio >= 3.0 ? nil : "\(hex) \(ratio)"
+        }
+        r.check("[sidebar-org] white on every preset's active fill is at least 3:1", low.isEmpty, "\(low)")
+    }
+
+    ws = await stage(["A", "B"])
+    let symbols = ["terminal", "folder", "hammer", "wrench.and.screwdriver", "gearshape", "server.rack", "externaldrive",
+                   "network", "globe", "cloud", "lock.shield", "key", "ladybug", "ant", "bolt", "flame", "sparkles", "star",
+                   "heart", "flag", "bookmark", "tag", "doc.text", "book", "pencil", "paintbrush", "chart.bar", "cpu",
+                   "shippingbox", "cube", "leaf", "moon", "sun.max", "bell", "play", "music.note"]
+    r.check("[sidebar-org] a row's default icon is terminal", ws[0].symbol == "terminal", ws[0].symbol)
+    let icons = sub(ws[0], "Icon")
+    r.check("[sidebar-org] the Icon menu lists Default and the symbols in order, Default checked",
+            icons.compactMap(\.symbol) == symbols && icons.first?.title == "Default" && icons.filter(\.checked).map(\.title) == ["Default"],
+            "\(icons.map(\.title))")
+    icons.first { $0.symbol == "hammer" }?.run()
+    r.check("[sidebar-org] choosing an icon sets and checks it", ws[0].symbol == "hammer"
+            && sub(ws[0], "Icon").filter(\.checked).compactMap(\.symbol) == ["hammer"], ws[0].symbol)
+    let iconLayout = c.snapshotLayout()
+    try? JSONEncoder().encode(iconLayout).write(to: paths.layoutFile)
+    c.model.workspaces = []
+    c.model.selectedID = nil
+    _ = c.restoreLayout()
+    r.check("[sidebar-org] the icon survives a saved layout and restore",
+            c.model.workspaces.first?.symbol == "hammer" && c.model.workspaces.last?.icon == nil, c.model.workspaces.first?.symbol ?? "-")
+    ws = c.model.workspaces
+    ws.first?.icon = "no.such.symbol.x"
+    r.check("[sidebar-org] an unknown symbol name falls back to terminal", ws.first?.symbol == "terminal", ws.first?.symbol ?? "-")
+
+    ws = await stage(["A", "B"])
+    c.paneDidChangeDirectory(ws[0].panes[0], NSHomeDirectory() + "/lmux-x/proj")
+    ws[0].customTitle = nil
+    r.check("[sidebar-org] the default row title is the cwd with ~", ws[0].rowTitle == "~/lmux-x/proj", ws[0].rowTitle)
+    ws[0].customTitle = "Mine"
+    r.check("[sidebar-org] a rename wins over the cwd", ws[0].rowTitle == "Mine", ws[0].rowTitle)
+
+    ws = await stage(["A", "B", "C"])
+    let shellPane = ws[1].panes[0]
+    _ = shellPane.surface.performBindingAction("text:echo MARK_$((40+2))\\x0d")
+    _ = await waitFor(5) { ws[1].sidebarDetail(now: Date())?.text == "MARK_42" }
+    r.check("[sidebar-org] line 2 of a shell row is the last screen line",
+            ws[1].sidebarDetail(now: Date())?.text == "MARK_42", ws[1].sidebarDetail(now: Date())?.text ?? "-")
+    let saved = (try? JSONEncoder().encode(c.snapshotLayout())).map { String(decoding: $0, as: UTF8.self) } ?? ""
+    r.check("[sidebar-org] …and is not saved in the layout", shellPane.lastLine == "MARK_42" && !saved.contains("MARK_42"),
+            shellPane.lastLine ?? "-")
+    _ = shellPane.surface.performBindingAction("text:sleep 4\\x0d")
+    let spinning = await waitFor(4) { if case .running = ws[1].rowIndicator { return true }; return false }
+    r.check("[sidebar-org] a shell running sleep shows the spinner state", spinning, "\(ws[1].rowIndicator)")
+    _ = await waitFor(8) { ws[1].rowIndicator == .idle }
+    r.check("[sidebar-org] …which clears when the command ends", spinning && ws[1].rowIndicator == .idle, "\(ws[1].rowIndicator)")
+    c.addToGroup([ws[2]], "g")
+    c.toggleGroup("g")
+    ws[2].panes[0].lastLine = nil
+    _ = ws[2].panes[0].surface.performBindingAction("text:echo HIDDEN_$((1+1))\\x0d")
+    await sleepMs(2500)
+    let unread = ws[2].panes[0].lastLine
+    c.toggleGroup("g")
+    _ = await waitFor(5) { ws[2].panes[0].lastLine == "HIDDEN_2" }
+    r.check("[sidebar-org] a row hidden in a collapsed group is not read until shown",
+            unread == nil && ws[2].panes[0].lastLine == "HIDDEN_2", "hidden \(unread ?? "nil"), shown \(ws[2].panes[0].lastLine ?? "nil")")
+
     r.check("the window stayed off every display, never key", !NSScreen.screens.contains { $0.frame.intersects(w.frame) }
             && !w.isKeyWindow && !NSApp.isActive, "frame \(w.frame) key=\(w.isKeyWindow) appActive=\(NSApp.isActive) activations \(activations)")
     return finish(r, c)

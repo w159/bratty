@@ -119,6 +119,12 @@ public final class LmuxController: NSObject, NSWindowDelegate {
     /// A minute tick for the sidebar's elapsed times is pending (tests).
     var ageTickScheduled: Bool { ageTick != nil }
     private var ageTick: DispatchWorkItem?
+    /// The sidebar rows' 1 Hz look at their panes, only while the window can be seen.
+    var rowTick: DispatchSourceTimer?
+    /// Tests: screen reads made for the sidebar rows' line 2.
+    var rowReads = 0
+    /// What each row's pane looked like at its last read.
+    private var rowPrints: [String: [Double]] = [:]
     /// Observer that presents a deferred sheet once the window is key (see presentWhenWindowIsUp).
     var pendingSheetObserver: NSObjectProtocol?
     /// The config file ⌘, opened last (tests).
@@ -132,6 +138,20 @@ public final class LmuxController: NSObject, NSWindowDelegate {
     var secureInputMenuItem: NSMenuItem?
     /// Shell > Close Pane (⌘W): with a multi-selection its shortcut closes the selected workspaces.
     var closePaneMenuItem: NSMenuItem?
+    /// The remote file explorer, built on first show and kept while hidden so transfers stay listed.
+    var remoteFilesPanel: RemoteFilesPanel?
+    /// The panel was opened from the menu (it stays without ssh), and the sessions it was hidden for (by pane).
+    var remoteFilesByHand = false
+    var remoteFilesDismissed: [String: AnyHashable] = [:]
+    /// View > Remote Files: checked while the panel is shown.
+    var remoteFilesMenuItem: NSMenuItem?
+    /// Tests: what a pane's remote files are, instead of its ssh process.
+    var remoteFilesProvider: ((Pane) -> RemoteFilesTarget?)?
+    /// Asks about unsaved editors before quitting or closing workspaces; true: discard. Tests set it.
+    lazy var confirmDirtyEditors: ([String], @escaping (Bool) -> Void) -> Void = { [weak self] names, done in
+        done(self?.headless == false && LmuxController.askDiscard(names))
+    }
+    var remoteFilesRecheck: DispatchWorkItem?
     /// View > Zoom Split: its title tracks "Zoom Split" / "Unzoom Split".
     var splitZoomMenuItem: NSMenuItem?
     /// A ⌘/⇧-click in the sidebar made the list the thing the user is working with: the next Esc
@@ -140,6 +160,8 @@ public final class LmuxController: NSObject, NSWindowDelegate {
     /// Esc cancelled the sidebar drag in progress: the rest of that press-and-drag (until the next
     /// mouse down) neither restarts nor commits it.
     var sidebarDragCancelled = false
+    /// The rows the color panel's picks go to.
+    var colorTargets: [Workspace] = []
     /// The last selection-count announcement (VoiceOver), for tests.
     var lastSelectionAnnouncement: String?
     /// The pane a left-button press started in (a drag there selects text: no hover pill).
@@ -196,7 +218,10 @@ public final class LmuxController: NSObject, NSWindowDelegate {
         }
         runtime.onCloseSurface = { [weak self] view, processAlive in
             guard let self, let pane = self.panesBySurface[ObjectIdentifier(view)] else { return }
-            if processAlive { self.requestClosePane(pane) } else { self.closePane(pane) }
+            // processAlive is false for a close_surface keybind at an idle shell too: only an
+            // exited child is not a user close.
+            let exited = !processAlive && pane.surface.surface.map(ghostty_surface_process_exited) == true
+            if exited { self.closePane(pane) } else { self.requestClosePane(pane) }
         }
     }
 
@@ -225,6 +250,8 @@ public final class LmuxController: NSObject, NSWindowDelegate {
             alreadyRunning = true
             return
         }
+        // Temp copies an editor left behind in a crash (after the guard above: a live instance keeps its own).
+        RemoteEditor.removeLeftovers(in: paths.stateDir)
         SplitNode.stripWithOneTab = settings.tabBarWithOneTab
         buildWindow(frame: windowFrame)
         loadRetiredPaneTokens()
@@ -234,6 +261,7 @@ public final class LmuxController: NSObject, NSWindowDelegate {
         removeSavedScrollback()
         persistenceEnabled = true
         scheduleSave()
+        syncRowTick()
         // History indexing / archiving runs off the main thread, after the window is up (a first
         // index only once History is opened).
         DispatchQueue.main.async { [weak self] in self?.history.launch() }
@@ -266,6 +294,7 @@ public final class LmuxController: NSObject, NSWindowDelegate {
     public func shutdown() {
         guard !didShutdown else { return }
         didShutdown = true
+        rowTick?.cancel()
         saveScrollback()
         saveNow()
         hookServer?.stop()
@@ -359,7 +388,7 @@ public final class LmuxController: NSObject, NSWindowDelegate {
     /// `SurfaceView.windowIsKey`).
     func syncSurfaceFocus() {
         guard let ws = model.selected else { return }
-        for p in ws.panes { p.surface.focusDidChange(p.surface.windowIsKey && window.firstResponder === p.surface) }
+        for p in ws.terminalPanes { p.surface.focusDidChange(p.surface.windowIsKey && window.firstResponder === p.surface) }
     }
 
     /// After a screen change: a window whose titlebar no screen shows comes back onto the screen it
@@ -404,6 +433,7 @@ public final class LmuxController: NSObject, NSWindowDelegate {
     /// Ghostty's BaseTerminalController.syncSurfaceTreeOcclusionState).
     func syncOcclusion() {
         updatePulseMotion()
+        syncRowTick()
         updateAttention()  // (seen again: the selected row is being looked at)
         let shown = windowShown, keeps = windowKeepsFrames
         for ws in model.workspaces {
@@ -415,6 +445,58 @@ public final class LmuxController: NSObject, NSWindowDelegate {
                 p.surface.setOcclusion(visible: shown && inWindow, inWindow: inWindow && keeps)
             }
         }
+    }
+
+    private func syncRowTick() {
+        guard windowShown else { rowTick?.cancel(); rowTick = nil; return }
+        guard rowTick == nil else { return }
+        let t = DispatchSource.makeTimerSource(queue: .main)
+        t.schedule(deadline: .now() + 1, repeating: 1, leeway: .milliseconds(200))
+        t.setEventHandler { [weak self] in MainActor.assumeIsolated { self?.refreshRows() } }
+        t.resume()
+        rowTick = t
+    }
+
+    /// Spinner and line 2 for plain shells: there is no output signal for a hidden pane, so look.
+    /// Per row shown in the sidebar: a process lookup per pane and, only when the focused pane moved,
+    /// one screenful read.
+    /// ponytail: "moved" = cursor, row count or busy state; an in-place redraw that leaves all three
+    /// alone shows when the command ends. A libghostty output counter would be exact.
+    func refreshRows() {
+        // ssh starting or ending in the focused pane opens or closes the remote file panel.
+        syncRemoteFiles()
+        guard windowShown, model.sidebarVisible else { return }
+        for ws in model.workspaces where !model.isHidden(ws) {
+            for p in ws.terminalPanes {
+                let busy = !p.runsClaude && p.programApp == nil
+                    && runningProcess(p).map { !["claude", "codex"].contains($0) } ?? false
+                if p.shellBusy != busy { p.shellBusy = busy }
+            }
+            guard let p = ws.primary, p.content == nil else { continue }
+            // An agent's row is written by its hooks; forget the print so its exit reads afresh.
+            guard !p.runsClaude else { rowPrints[p.id] = nil; continue }
+            let cursor = p.surface.cursorPoint
+            let print = [cursor.x, cursor.y, Double(p.surface.scrollbar?.total ?? 0), p.shellBusy ? 1 : 0]
+            if rowPrints[p.id] == print { continue }
+            rowPrints[p.id] = print
+            rowReads += 1
+            let line = Self.rowLine(p.surface.activeText())
+            if p.lastLine != line { p.lastLine = line }
+        }
+    }
+
+    /// The last line of `text` worth showing: control characters removed, at most 120 characters.
+    /// ponytail: a bare prompt is told by its ending ($ % # ❯, not after a digit); shell prompt
+    /// marks would be exact, but libghostty's API doesn't expose them.
+    static func rowLine(_ text: String) -> String? {
+        for raw in text.split(whereSeparator: \.isNewline).reversed() {
+            let scalars = raw.unicodeScalars.filter { !CharacterSet.controlCharacters.contains($0) }
+            let line = String(String.UnicodeScalarView(scalars)).trimmingCharacters(in: .whitespaces)
+            if line.isEmpty { continue }
+            if let end = line.last, "$%#❯".contains(end), line.dropLast().last?.isNumber != true { continue }
+            return String(line.prefix(120))
+        }
+        return nil
     }
 
     public func windowDidChangeOcclusionState(_ notification: Notification) { syncOcclusion() }
@@ -475,6 +557,13 @@ public final class LmuxController: NSObject, NSWindowDelegate {
 
     /// ⌘Q: like Ghostty, ask before killing running processes.
     public func shouldTerminate() -> NSApplication.TerminateReply {
+        // Unsaved editors are asked about whatever the quit warning setting says.
+        let dirty = contentPanes.compactMap { $0.content?.hasUnsavedChanges == true ? $0.content?.title : nil }
+        if !dirty.isEmpty {
+            var discard = false
+            confirmDirtyEditors(dirty) { discard = $0 }
+            if !discard { return .terminateCancel }
+        }
         guard settings.warnBeforeQuit else { return .terminateNow }
         let busy = panesNeedingQuitConfirmation
         guard !headless, !busy.isEmpty else { return .terminateNow }
@@ -509,6 +598,7 @@ public final class LmuxController: NSObject, NSWindowDelegate {
         // shell's environment instead of typed `VAR=x` assignments (which shell history keeps).
         let replay = extraEnvironment.filter { HookClient.replayable($0.key) }
         env.merge(replay) { $1 }
+        env = SSHSession.paneEnvironment(env, paths: paths, enabled: settings.sshConnectionSharing)
         let validCwd = cwd.flatMap { FileManager.default.fileExists(atPath: $0) ? $0 : nil }
         let opts = SurfaceOptions(command: command ?? paths.paneCommand, workingDirectory: validCwd,
                                   environment: env, initialInput: initialInput)
@@ -535,6 +625,7 @@ public final class LmuxController: NSObject, NSWindowDelegate {
             self.checkClaudeStillRunning(pane)
             self.noticeCodexStarting(pane, title: clean)
             self.considerHooksHint(pane)
+            if pane === self.model.selected?.focusedPane { self.remoteFilesTitleChanged() }
             // Titles change after each command: a cheap moment to notice `git checkout`.
             if let c = pane.cwd { let b = GitBranch.read(cwd: c); if b != pane.branch { pane.branch = b } }
             // A hidden workspace's pane headers are refreshed when it is shown (rebuildContent).
@@ -588,6 +679,7 @@ public final class LmuxController: NSObject, NSWindowDelegate {
         "WEZTERM_UNIX_SOCKET", "WEZTERM_EXECUTABLE", "WEZTERM_CONFIG_DIR", "WEZTERM_CONFIG_FILE",
         "ITERM_SESSION_ID", "ITERM_PROFILE", "WT_SESSION", "VSCODE_INJECTION", "COLORFGBG",
         "LMUX_PANE_ID", "LMUX_PANE_NONCE", "LMUX_PANE_TOKEN", "LMUX_SOCKET", "LMUX_CONTROL_SOCKET", "CLAUDE_PID",
+        "LMUX_SSH_CONTROL_DIR", "BASH_FUNC_ssh%%",
     ]
     nonisolated static let inheritedPrefixes = ["CLAUDE_CODE_", "CMUX_", "GHOSTTY_", "ITERM_", "KITTY_", "WEZTERM_", "VSCODE_",
                                     "TERMINAL_EMULATOR"]
@@ -646,6 +738,7 @@ public final class LmuxController: NSObject, NSWindowDelegate {
 
     func discard(_ pane: Pane) {
         transcripts.drop(pane: pane.id)
+        rowPrints[pane.id] = nil
         codexPermissionWork.removeValue(forKey: pane.id)?.work.cancel()
         if pane.ranCodex { retirePaneTokens(paneIDByToken.filter { $0.value == pane.id }.map { ($0.key, $0.value) }) }
         paneIDByToken = paneIDByToken.filter { $0.value != pane.id }
@@ -656,6 +749,7 @@ public final class LmuxController: NSObject, NSWindowDelegate {
         overlayWork.removeValue(forKey: pane.id)?.cancel()
         interruptChecks[pane.id] = nil
         transcriptReads[pane.id] = nil
+        pane.content?.didClose()
         pane.programExitWatch?.cancel()
         pane.programArgvWatch?.cancel()
         panesByID[pane.id] = nil
@@ -691,11 +785,7 @@ public final class LmuxController: NSObject, NSWindowDelegate {
         pane.startedPlain = command == nil && program == nil
         if command != nil { pane.lastSentAt = Date() }
         let ws = Workspace(id: UUID().uuidString, accent: nextAccent(), root: SplitNode(pane: pane))
-        if let i = model.workspaces.firstIndex(where: { $0.id == model.selectedID }) {
-            model.workspaces.insert(ws, at: i + 1)
-        } else {
-            model.workspaces.append(ws)
-        }
+        insertWorkspace(ws, at: model.workspaces.firstIndex { $0.id == model.selectedID }.map { $0 + 1 })
         if select || model.selected == nil { self.select(ws) } else { pane.surface.setOcclusion(visible: false) }
         scheduleSave()
         return ws
@@ -726,10 +816,10 @@ public final class LmuxController: NSObject, NSWindowDelegate {
     }
 
     func selectRelative(_ delta: Int) {
-        guard let i = model.workspaces.firstIndex(where: { $0.id == model.selectedID }),
-              !model.workspaces.isEmpty else { return }
-        let n = model.workspaces.count
-        select(model.workspaces[((i + delta) % n + n) % n])
+        let rows = model.visibleWorkspaces  // (rows in a collapsed group are skipped)
+        guard let i = rows.firstIndex(where: { $0.id == model.selectedID }) else { return }
+        let n = rows.count
+        select(rows[((i + delta) % n + n) % n])
     }
 
     public func closeWorkspace(_ ws: Workspace) {
@@ -737,6 +827,7 @@ public final class LmuxController: NSObject, NSWindowDelegate {
         let wasSelected = ws.id == model.selectedID
         for p in ws.panes { discard(p) }
         model.workspaces.remove(at: i)
+        model.collapsedGroups.formIntersection(model.groupNames)
         model.selection.remove(ws.id)
         if model.selection.count < 2 { model.selection = [] }
         if model.hoveredRowID == ws.id { model.hoveredRowID = nil }
@@ -750,19 +841,25 @@ public final class LmuxController: NSObject, NSWindowDelegate {
     }
 
     public func promptRename(_ ws: Workspace) {
+        promptName("Rename Workspace", info: "Leave empty to follow the terminal title.", value: ws.customTitle ?? "",
+                   confirm: "Rename") { [weak self] in self?.renameWorkspace(ws, to: $0) }
+    }
+
+    /// The one-field name sheet (rename a workspace or a group, name a new group).
+    func promptName(_ title: String, info: String, value: String, confirm: String, then: @escaping (String) -> Void) {
         guard !headless else { return }
         let alert = NSAlert()
-        alert.messageText = "Rename Workspace"
-        alert.informativeText = "Leave empty to follow the terminal title."
-        let field = NSTextField(string: ws.customTitle ?? "")
+        alert.messageText = title
+        alert.informativeText = info
+        let field = NSTextField(string: value)
         field.frame = NSRect(x: 0, y: 0, width: 260, height: 24)
         alert.accessoryView = field
-        alert.addButton(withTitle: "Rename")
+        alert.addButton(withTitle: confirm)
         alert.addButton(withTitle: "Cancel")
         alert.window.initialFirstResponder = field
         alert.beginSheetModal(for: window) { [weak self] resp in
             guard resp == .alertFirstButtonReturn else { return }
-            self?.renameWorkspace(ws, to: field.stringValue)
+            then(field.stringValue)
             self?.focusCurrent()
         }
     }
@@ -982,8 +1079,9 @@ public final class LmuxController: NSObject, NSWindowDelegate {
         for ws in model.workspaces {
             for p in ws.panes where p !== pane && p.surface.focused { p.surface.focusDidChange(false) }
         }
-        if window.firstResponder !== pane.surface {
-            window.makeFirstResponder(pane.surface)
+        let target = pane.focusTarget
+        if window.firstResponder !== target {
+            window.makeFirstResponder(target)
         }
         refreshPaneChrome()
     }
@@ -1031,8 +1129,11 @@ public final class LmuxController: NSObject, NSWindowDelegate {
         guard let ws = model.selected, let pane = ws.focusedPane else { return }
         let fr = window.firstResponder
         if fr is NSText { return }
+        if let v = fr as? NSView, ws.visiblePanes.contains(where: { $0.content.map { v.isDescendant(of: $0.view) } == true }) { return }
+        // The user clicked into the remote file list.
+        if let v = fr as? NSView, let panel = remoteFilesPanel, !panel.isHidden, v.isDescendant(of: panel) { return }
         if let s = fr as? SurfaceView, ws.visiblePanes.contains(where: { $0.surface === s }) { return }
-        window.makeFirstResponder(pane.surface)
+        window.makeFirstResponder(pane.focusTarget)
     }
 
     /// Clicking anywhere on a pane (terminal, header) focuses it.
@@ -1093,6 +1194,7 @@ public final class LmuxController: NSObject, NSWindowDelegate {
         updateDockBadge()
         updatePulseMotion()
         updateAttention()
+        syncRemoteFiles()
     }
 
     /// Elapsed times ("4m") on Done / Failed rows move once a minute, and only while

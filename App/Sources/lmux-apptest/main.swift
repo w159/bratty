@@ -15,6 +15,7 @@
 //   lmux-apptest --cmux-real D   dry-run the cmux import on a COPY of real cmux files (LMUX_CMUX_HOME), PNGs into D
 //   lmux-apptest --bell          the bell's notification list (rows, read state, keys, cap)
 //   lmux-apptest --sidebar       row × on hover, ⌘/⇧-click multi-selection, closing (idle shells, busy panes)
+//   lmux-apptest --row-shots D   every sidebar row state, dark / light PNGs into D
 //   lmux-apptest --zoom-clear-reorder  split zoom, Clear Status, sidebar drag-to-reorder
 //   lmux-apptest --pane-tabs     tabs in a pane (keys, strip, status, splits, CLI, layout); --pane-tabs-restore: the relaunch
 //   lmux-apptest --new-workspace-dir   where ⌘N / splits start (Ghostty's working-directory keys);
@@ -108,6 +109,9 @@ final class Delegate: NSObject, NSApplicationDelegate {
                 code = await runSecurity()
             } else if args.contains("--contrast-cost") {
                 code = await runContrastCost()
+            } else if let i = args.firstIndex(of: "--remote-files-shots") {
+                let dir = i + 1 < args.count ? args[i + 1] : "/tmp/lmux-scratch/files-shots"
+                code = await runRemoteFilesShots(URL(fileURLWithPath: dir))
             } else if args.contains("--contrast") {
                 code = await runContrast()
             } else if let i = args.firstIndex(of: "--contrast-matrix"), i + 1 < args.count {
@@ -116,6 +120,20 @@ final class Delegate: NSObject, NSApplicationDelegate {
                 code = await runCompat()
             } else if args.contains("--parity") {
                 code = await runParity()
+            } else if args.contains("--updater") {
+                code = await runUpdater()
+            } else if args.contains("--browser") {
+                code = await runBrowser()
+            } else if let i = args.firstIndex(of: "--browser-shots"), i + 1 < args.count {
+                code = await runBrowserShots(URL(fileURLWithPath: args[i + 1]))
+            } else if args.contains("--ssh-editor") {
+                code = await runSSHEditor()
+            } else if let i = args.firstIndex(of: "--editor-shots"), i + 1 < args.count {
+                code = await runEditorShots(URL(fileURLWithPath: args[i + 1]))
+            } else if args.contains("--ssh-files-ui") {
+                code = await runSSHFilesUI()
+            } else if args.contains("--ssh-files") {
+                code = await runSSHFiles()
             } else if args.contains("--status-extras") {
                 code = await runStatusExtras()
             } else if args.contains("--attention") {
@@ -130,6 +148,8 @@ final class Delegate: NSObject, NSApplicationDelegate {
                 code = await runBell()
             } else if let i = args.firstIndex(of: "--bell-shots"), i + 1 < args.count {
                 code = await runBellShots(URL(fileURLWithPath: args[i + 1]))
+            } else if let i = args.firstIndex(of: "--row-shots"), i + 1 < args.count {
+                code = runRowShots(URL(fileURLWithPath: args[i + 1]))
             } else if args.contains("--sidebar") {
                 code = await runSidebar()
             } else if args.contains("--new-workspace-dir-restore") {

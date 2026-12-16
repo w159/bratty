@@ -7,6 +7,7 @@
 // Values marked "derived" are Nord hues darkened/lightened to pass WCAG AA on lmux surfaces.
 
 import AppKit
+import Observation
 import SwiftUI
 
 public enum LmuxTokens {
@@ -33,6 +34,42 @@ public enum LmuxTokens {
         public static let nord15: UInt32 = 0xB48EAD
     }
 
+    // MARK: - User overrides
+
+    /// The user's colors for one token (Settings > Colors); a nil side keeps the token's value.
+    public struct ColorOverride: Equatable, Sendable {
+        public var light: UInt32?
+        public var dark: UInt32?
+        public init(light: UInt32? = nil, dark: UInt32? = nil) {
+            self.light = light
+            self.dark = dark
+        }
+    }
+
+    /// The override table, keyed by `DynamicColor.key`. Read at draw time, so existing call sites
+    /// recolor without being edited. Observable: a SwiftUI body that used a keyed `.color` re-renders.
+    @Observable
+    public final class ColorOverrides: @unchecked Sendable {
+        public static let shared = ColorOverrides()
+        public private(set) var revision = 0
+        @ObservationIgnored private var table: [String: ColorOverride] = [:]
+        @ObservationIgnored private let lock = NSLock()
+
+        public subscript(key: String) -> ColorOverride? {
+            lock.lock()
+            defer { lock.unlock() }
+            return table[key]
+        }
+
+        public func replace(_ new: [String: ColorOverride]) {
+            lock.lock()
+            let changed = table != new
+            table = new
+            lock.unlock()
+            if changed { revision += 1 }
+        }
+    }
+
     // MARK: - Dynamic color
 
     /// A light/dark pair. Use `.nsColor` in AppKit and `.color` in SwiftUI;
@@ -42,6 +79,26 @@ public enum LmuxTokens {
         public let dark: UInt32
         public let lightAlpha: CGFloat
         public let darkAlpha: CGFloat
+        /// Stable name of a color the user can override; nil: fixed.
+        public private(set) var key: String?
+        /// Alpha of an overridden value where the token's own would wash the chosen color out.
+        private var overrideAlpha: CGFloat?
+
+        public func keyed(_ key: String, overrideAlpha: CGFloat? = nil) -> DynamicColor {
+            var c = self
+            c.key = key
+            c.overrideAlpha = overrideAlpha
+            return c
+        }
+
+        /// The value for one appearance, the user's override applied.
+        public func resolved(dark isDark: Bool) -> (hex: UInt32, alpha: CGFloat) {
+            let alpha = isDark ? darkAlpha : lightAlpha
+            if let key, let o = ColorOverrides.shared[key], let hex = isDark ? o.dark : o.light {
+                return (hex, overrideAlpha ?? alpha)
+            }
+            return (isDark ? dark : light, alpha)
+        }
 
         public init(light: UInt32, dark: UInt32, alpha: CGFloat = 1) {
             self.init(light: light, dark: dark, lightAlpha: alpha, darkAlpha: alpha)
@@ -62,19 +119,27 @@ public enum LmuxTokens {
             let c = self
             return NSColor(name: nil) { appearance in
                 let isDark = appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
-                return isDark ? LmuxTokens.srgb(c.dark, alpha: c.darkAlpha) : LmuxTokens.srgb(c.light, alpha: c.lightAlpha)
+                let v = c.resolved(dark: isDark)
+                return LmuxTokens.srgb(v.hex, alpha: v.alpha)
             }
         }
 
-        public var color: Color { Color(nsColor: nsColor) }
+        public var color: Color {
+            // Registers the SwiftUI body as a reader of the override table.
+            if key != nil { _ = ColorOverrides.shared.revision }
+            return Color(nsColor: nsColor)
+        }
 
         /// Resolved for one appearance (for layers, which don't resolve dynamic colors).
         public func cgColor(dark isDark: Bool) -> CGColor {
-            (isDark ? LmuxTokens.srgb(dark, alpha: darkAlpha) : LmuxTokens.srgb(light, alpha: lightAlpha)).cgColor
+            let v = resolved(dark: isDark)
+            return LmuxTokens.srgb(v.hex, alpha: v.alpha).cgColor
         }
 
         public func opacity(_ alpha: CGFloat) -> DynamicColor {
-            DynamicColor(light: light, dark: dark, alpha: alpha)
+            var c = DynamicColor(light: light, dark: dark, alpha: alpha)
+            c.key = key
+            return c
         }
     }
 
@@ -100,7 +165,8 @@ public enum LmuxTokens {
         }
         func ratio(_ a: CGFloat, _ b: CGFloat) -> CGFloat { (max(a, b) + 0.05) / (min(a, b) + 0.05) }
         let bg = lum(c.redComponent, c.greenComponent, c.blueComponent)
-        let dark = ratio(lum(Colors.textTertiary.dark), bg) > ratio(lum(Colors.textTertiary.light), bg)
+        let dark = ratio(lum(Colors.textTertiary.resolved(dark: true).hex), bg)
+            > ratio(lum(Colors.textTertiary.resolved(dark: false).hex), bg)
         return NSAppearance(named: dark ? .darkAqua : .aqua)!
     }
 
@@ -112,51 +178,51 @@ public enum LmuxTokens {
         public static let windowBackground = DynamicColor(light: Nord.nord5, dark: Nord.nord0)
         /// Sidebar + titlebar over the sidebar column. Light: paper (nord6). Dark: one step below nord0 (derived).
         /// Polish: now the OPAQUE fallback only (Reduce Transparency, inactive-window snapshots, tests).
-        public static let sidebarBackground = DynamicColor(light: Nord.nord6, dark: 0x292E39)
+        public static let sidebarBackground = DynamicColor(light: Nord.nord6, dark: 0x292E39).keyed("sidebar")
         /// Polish: drawn over an NSVisualEffectView (.sidebar, .behindWindow, state .followsWindowActiveState)
         /// that spans the full sidebar height including the titlebar. Keeps the sidebar Nord while
         /// letting the desktop through a little. Raise alpha (max 0.92) if textTertiary measures < 4.5:1.
-        public static let sidebarTint = DynamicColor(light: Nord.nord6, dark: 0x292E39, lightAlpha: 0.80, darkAlpha: 0.84)
+        public static let sidebarTint = DynamicColor(light: Nord.nord6, dark: 0x292E39, lightAlpha: 0.80, darkAlpha: 0.84).keyed("sidebar", overrideAlpha: 0.92)
         /// Toasts, the History search field. Light: derived, a hair above nord6.
         public static let elevatedBackground = DynamicColor(light: 0xF5F7FA, dark: Nord.nord1)
         /// Hairlines: sidebar edge, pane split, content header bottom, History panel top.
         /// Polish: translucent so it reads the same on the material and on the terminal; dark uses a
         /// darker (not lighter) line, which reads as an edge instead of a highlight.
-        public static let separator = DynamicColor(light: Nord.nord0, dark: 0x000000, lightAlpha: 0.10, darkAlpha: 0.32)
+        public static let separator = DynamicColor(light: Nord.nord0, dark: 0x000000, lightAlpha: 0.10, darkAlpha: 0.32).keyed("separator")
         /// Field and popover outlines. Polish: hairline-weight, used at 0.5–1px only.
         public static let border = DynamicColor(light: Nord.nord0, dark: Nord.nord6, lightAlpha: 0.14, darkAlpha: 0.10)
 
         // Sidebar rows
         /// Polish: hover and selection are neutral tints of the text color (Linear/Finder style).
         /// Text never changes color on selection, so every text token keeps its contrast.
-        public static let rowHover = DynamicColor(light: Nord.nord0, dark: Nord.nord6, lightAlpha: 0.045, darkAlpha: 0.05)
+        public static let rowHover = DynamicColor(light: Nord.nord0, dark: Nord.nord6, lightAlpha: 0.045, darkAlpha: 0.05).keyed("rowHover")
         /// Selected workspace: a soft neutral pill, not a solid frost block.
-        public static let rowSelected = DynamicColor(light: Nord.nord0, dark: Nord.nord6, lightAlpha: 0.075, darkAlpha: 0.085)
+        public static let rowSelected = DynamicColor(light: Nord.nord0, dark: Nord.nord6, lightAlpha: 0.075, darkAlpha: 0.085).keyed("rowSelected")
         /// Selected row while the window is not key.
-        public static let rowSelectedInactive = DynamicColor(light: Nord.nord0, dark: Nord.nord6, lightAlpha: 0.05, darkAlpha: 0.055)
+        public static let rowSelectedInactive = DynamicColor(light: Nord.nord0, dark: Nord.nord6, lightAlpha: 0.05, darkAlpha: 0.055).keyed("rowSelected")
         /// The other rows of a multi-selection (⌘-click / ⇧-click): a step lighter than the active
         /// workspace's pill (`rowSelected`), so the one on screen stays clear (Finder's list convention).
-        public static let rowSelectedSecondary = DynamicColor(light: Nord.nord0, dark: Nord.nord6, lightAlpha: 0.05, darkAlpha: 0.055)
+        public static let rowSelectedSecondary = DynamicColor(light: Nord.nord0, dark: Nord.nord6, lightAlpha: 0.05, darkAlpha: 0.055).keyed("rowSelected")
         /// …while the window is not key (still under `rowSelectedInactive`).
-        public static let rowSelectedSecondaryInactive = DynamicColor(light: Nord.nord0, dark: Nord.nord6, lightAlpha: 0.035, darkAlpha: 0.04)
+        public static let rowSelectedSecondaryInactive = DynamicColor(light: Nord.nord0, dark: Nord.nord6, lightAlpha: 0.035, darkAlpha: 0.04).keyed("rowSelected")
         /// Deprecated by the polish pass (selection no longer changes text): aliases kept so call sites compile.
         public static let rowSelectedText = textPrimary
         public static let rowSelectedSecondaryText = textSecondary
         public static let rowSelectedNeedsInput = stateNeedsInput
 
         // Text (AA on sidebar, window and elevated backgrounds unless noted)
-        public static let textPrimary = DynamicColor(light: Nord.nord0, dark: Nord.nord6)      // 10.8 / 11.8
-        public static let textSecondary = DynamicColor(light: Nord.nord2, dark: 0xC4CBD7)      // 7.5 / 8.3
+        public static let textPrimary = DynamicColor(light: Nord.nord0, dark: Nord.nord6).keyed("textPrimary")      // 10.8 / 11.8
+        public static let textSecondary = DynamicColor(light: Nord.nord2, dark: 0xC4CBD7).keyed("textSecondary")      // 7.5 / 8.3
         /// Polish: nudged so it stays AA on the selected pill and on the translucent sidebar
         /// (light 4.9 worst-case material, 5.1 on the pill; dark 4.7 / 4.9, and 4.6 on elevated).
-        public static let textTertiary = DynamicColor(light: 0x535D72, dark: 0xA7B0BF)
+        public static let textTertiary = DynamicColor(light: 0x535D72, dark: 0xA7B0BF).keyed("textTertiary")
         /// Terminal foreground (Ghostty theme values), for chrome that imitates terminal text.
         public static let terminalForeground = DynamicColor(light: 0x414858, dark: Nord.nord4)
 
         // Accent (buttons, focus, links)
         /// Light: a step darker than #4C6E99 so "Resume" stays AA on a selected History row (4.9, was 4.3)
         /// and on the selected sidebar pill (4.6, was 4.0).
-        public static let accent = DynamicColor(light: 0x46658E, dark: Nord.nord8)              // derived nord10 / nord8
+        public static let accent = DynamicColor(light: 0x46658E, dark: Nord.nord8).keyed("accent")              // derived nord10 / nord8
         public static let onAccent = DynamicColor(light: Nord.nord6, dark: Nord.nord0)          // 5.2 / 6.2
         /// Unattended reminder: the soft halo that breathes behind the row's indicator (at its peak; 0 between).
         public static let attentionHalo = DynamicColor(light: 0x4C6E99, dark: Nord.nord8, lightAlpha: 0.30, darkAlpha: 0.34)
@@ -164,9 +230,9 @@ public enum LmuxTokens {
         // Agent state. Only "needs input" is loud; running is deliberately neutral.
         public static let stateRunning = textTertiary
         /// Polish: light darkened from #3F6C93 so the label stays AA on the selected pill (4.7 worst case).
-        public static let stateNeedsInput = DynamicColor(light: 0x37628A, dark: Nord.nord8)
-        public static let stateDone = DynamicColor(light: 0x5A7F43, dark: Nord.nord14)          // glyph >= 3:1
-        public static let stateFailed = DynamicColor(light: 0xA9444E, dark: 0xD57780)           // glyph >= 3:1
+        public static let stateNeedsInput = DynamicColor(light: 0x37628A, dark: Nord.nord8).keyed("stateNeedsInput")
+        public static let stateDone = DynamicColor(light: 0x5A7F43, dark: Nord.nord14).keyed("stateDone")          // glyph >= 3:1
+        public static let stateFailed = DynamicColor(light: 0xA9444E, dark: 0xD57780).keyed("stateFailed")           // glyph >= 3:1
 
         // Notifications
         /// Pane ring when an unfocused pane needs input. >= 3:1 against the terminal background.
@@ -197,14 +263,14 @@ public enum LmuxTokens {
         /// Every entry is >= 3:1 against `sidebarBackground`, `windowBackground`, `elevatedBackground` and the
         /// selected / hovered row pills.
         public static let workspaceAccents: [DynamicColor] = [
-            DynamicColor(light: 0x3F8584, dark: Nord.nord7),   // teal
-            DynamicColor(light: 0xB8673F, dark: Nord.nord12),  // orange
-            DynamicColor(light: 0x8E5F87, dark: Nord.nord15),  // purple
-            DynamicColor(light: 0x5A7F43, dark: Nord.nord14),  // green
-            DynamicColor(light: 0xB1505A, dark: 0xD27580),     // red (dark: nord11 lightened, 3:1 on the selected pill)
-            DynamicColor(light: 0x4A6E9C, dark: Nord.nord9),   // blue
-            DynamicColor(light: 0x9C7A1E, dark: Nord.nord13),  // yellow
-            DynamicColor(light: 0x5B657A, dark: Nord.nord4),   // slate
+            DynamicColor(light: 0x3F8584, dark: Nord.nord7).keyed("workspace.0"),   // teal
+            DynamicColor(light: 0xB8673F, dark: Nord.nord12).keyed("workspace.1"),  // orange
+            DynamicColor(light: 0x8E5F87, dark: Nord.nord15).keyed("workspace.2"),  // purple
+            DynamicColor(light: 0x5A7F43, dark: Nord.nord14).keyed("workspace.3"),  // green
+            DynamicColor(light: 0xB1505A, dark: 0xD27580).keyed("workspace.4"),     // red (dark: nord11 lightened, 3:1 on the selected pill)
+            DynamicColor(light: 0x4A6E9C, dark: Nord.nord9).keyed("workspace.5"),   // blue
+            DynamicColor(light: 0x9C7A1E, dark: Nord.nord13).keyed("workspace.6"),  // yellow
+            DynamicColor(light: 0x5B657A, dark: Nord.nord4).keyed("workspace.7"),   // slate
         ]
         public static let workspaceAccentNames = ["teal", "orange", "purple", "green", "red", "blue", "yellow", "slate"]
     }
@@ -306,15 +372,15 @@ public enum LmuxTokens {
         /// Padding inside the row pill.
         public static let rowPaddingX: CGFloat = 8
         public static let rowPaddingY: CGFloat = 9
-        /// Polish: rows are 1 or 2 lines. 9 + 16 + 9 = 34; 9 + 16 + 3 + 15 + 9 = 52.
-        public static let workspaceRowHeightSingle: CGFloat = 34
+        /// Rows are 1 or 2 lines: 36 and 52.
+        public static let workspaceRowHeightSingle: CGFloat = 36
         public static let workspaceRowHeightDouble: CGFloat = 52
         /// Between a row's title and its detail line.
         public static let rowLineGap: CGFloat = 3
         /// Deprecated (3-line row). Kept so old call sites compile; use the two above.
         public static let workspaceRowHeight: CGFloat = workspaceRowHeightDouble
         /// Gap between workspace rows, so adjacent pills (selected + hover) never touch.
-        public static let rowGap: CGFloat = 4
+        public static let rowGap: CGFloat = 6
         /// The hover × in a row's trailing slot: hit target (the glyph is 9pt).
         public static let rowCloseButtonSize: CGFloat = 20
         /// Leading workspace chip (R7) and the gap to the title. Line 2 indents to the title.

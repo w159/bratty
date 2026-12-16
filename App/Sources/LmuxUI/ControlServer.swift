@@ -325,15 +325,16 @@ extension LmuxController {
         case "list":
             return ["ok": true, "workspaces": model.workspaces.map { ws in
                 ["id": ws.id, "title": ws.title, "selected": ws.id == model.selectedID,
-                 "panes": ws.panes.map { p in
+                 "panes": ws.terminalPanes.map { p in
                      var e: [String: Any] = ["id": p.id, "title": p.headerTitle, "cwd": p.cwd ?? "", "state": p.display.stateName,
                                              "focused": ws.focusedPane === p, "claude": p.runsClaude,
                                              "agent": p.agentName ?? "", "session": p.claudeSessionID ?? "",
                                              "workspaceTitle": ws.title]
                      // One of several tabs of a pane: its place (1-based) and whether it's the one shown.
-                     if let leaf = ws.root.find(p), leaf.hasTabs, let i = leaf.tabs.firstIndex(where: { $0 === p }) {
+                     let tabs = ws.root.find(p)?.tabs.filter { $0.content == nil } ?? []
+                     if let leaf = ws.root.find(p), leaf.hasTabs, let i = tabs.firstIndex(where: { $0 === p }) {
                          e["tab"] = i + 1
-                         e["tabs"] = leaf.tabs.count
+                         e["tabs"] = tabs.count
                          e["tabShown"] = leaf.shownTab === p
                      }
                      return e

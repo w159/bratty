@@ -667,7 +667,7 @@ extension LmuxController {
                 let ws = Workspace(id: w.id, accent: w.accent, root: root)
                 ws.customTitle = w.customTitle
                 if let f = w.focusedPane, let p = ws.panes.first(where: { $0.id == f }) { ws.focusedPane = p }
-                model.workspaces.append(ws)
+                insertWorkspace(ws)
                 undo.workspaces.append((ws.id, ws.panes.map(\.id), ws.customTitle, ws.panes.map(\.claudeSessionID)))
                 opened += 1
             }
@@ -727,7 +727,7 @@ extension LmuxController {
             let pane = makePane(cwd: i.cwd)
             pane.startedPlain = true
             pane.surface.setOcclusion(visible: false)
-            model.workspaces.insert(Workspace(id: i.id, accent: i.accent, root: SplitNode(pane: pane)), at: 0)
+            insertWorkspace(Workspace(id: i.id, accent: i.accent, root: SplitNode(pane: pane)), at: 0)
         }
         var untouched: [Workspace] = [], kept = 0
         for w in u.workspaces {

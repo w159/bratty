@@ -485,7 +485,7 @@ extension LmuxController {
         let before = (ov.inputLabel.text, ov.inputRuleStart)
         ov.inputRuleRow = (c.rows[rule].top, c.rowHeight)
         ov.inputLabel.text = ws.title
-        ov.inputLabel.accent = T.Colors.workspaceAccents[ws.accent % T.Colors.workspaceAccents.count].nsColor
+        ov.inputLabel.accent = ws.color
         ov.inputLabel.background = pane.surface.terminalBackground ?? T.Colors.windowBackground.nsColor
         ov.inputLabel.adoptAppearance(on: pane.surface.terminalBackground)
         ov.inputRuleStart = pane.surface.terminalPadding.width
@@ -512,7 +512,7 @@ extension LmuxController {
         dismissCard(pane)
         hideHoverActions(pane)
         let ws = pane.workspace
-        let accent = ws.map { T.Colors.workspaceAccents[$0.accent % T.Colors.workspaceAccents.count].nsColor }
+        let accent = ws?.color
         let card = ConfirmCard(
             message: message, detail: detail, confirmTitle: confirmTitle, accent: accent,
             onCancel: { [weak self, weak pane] in
@@ -715,7 +715,7 @@ extension LmuxController {
         button.action = { [weak self] in _ = self?.undoSend() }
         let t = ToastView(button: button)
         let ws = pane.workspace
-        let accent = ws.map { T.Colors.workspaceAccents[$0.accent % T.Colors.workspaceAccents.count].nsColor } ?? .clear
+        let accent = ws?.color ?? .clear
         let s = NSMutableAttributedString(string: "Sent to ", attributes: [.font: NSFont.systemFont(ofSize: 12.5),
                                                                           .foregroundColor: T.Colors.textSecondary.nsColor])
         s.append(NSAttributedString(string: "● ", attributes: [.font: NSFont.systemFont(ofSize: 10), .foregroundColor: accent,
@@ -787,8 +787,15 @@ extension LmuxController {
 
     /// Close a pane, asking first if that would kill something other than an idle shell. A pinned
     /// tab doesn't close (a beep, as in cmux) while its strip shows (where it can be unpinned).
+    /// Every user close of a pane passes here, so a pinned workspace's last pane stays too.
     public func requestClosePane(_ pane: Pane) {
         if pane.pinned, pane.workspace?.root.find(pane)?.hasStrip == true { NSSound.beep(); return }
+        if let ws = pane.workspace, ws.pinned, ws.panes.count == 1 { NSSound.beep(); return }
+        if let content = pane.content {
+            if content.hasUnsavedChanges { selectTab(pane) }
+            content.canClose { [weak self, weak pane] ok in if ok, let self, let pane { self.closePane(pane) } }
+            return
+        }
         guard let running = runningProcess(pane) else { closePane(pane); return }
         showCard(pane, message: Self.bold("Close this pane? ", running, " is still running."),
                  detail: "Closing it terminates the process.", confirmTitle: "Close",

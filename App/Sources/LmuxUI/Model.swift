@@ -68,6 +68,8 @@ public final class Pane: Identifiable {
     /// Also `LMUX_PANE_ID` in the pane's environment.
     public let id: String
     @ObservationIgnored public let surface: SurfaceView
+    /// Set for a tab that is not a terminal (`surface` then has none behind it).
+    @ObservationIgnored var content: (any PaneContent)?
     @ObservationIgnored public private(set) lazy var view = PaneView(pane: self)
     @ObservationIgnored public weak var workspace: Workspace?
 
@@ -85,6 +87,10 @@ public final class Pane: Identifiable {
     public var lastTool: String?
     /// Detail text of the last alert (permission message, last reply, error).
     public var alertDetail: String?
+    /// Last input or output, for the sidebar row only (never saved).
+    var lastLine: String?
+    /// A plain shell here is running a foreground command (`refreshRows`).
+    var shellBusy = false
     /// The last alert was a failure (StopFailure); shown until the next turn.
     public var failed = false {
         didSet { if failed != oldValue { agentStateChanged() } }
@@ -223,9 +229,10 @@ public final class Pane: Identifiable {
     /// The session's `permission_mode` (main agent's hook events), for the header's badge.
     @ObservationIgnored var permissionMode: String?
 
-    init(id: String, surface: SurfaceView) {
+    init(id: String, surface: SurfaceView, content: (any PaneContent)? = nil) {
         self.id = id
         self.surface = surface
+        self.content = content
     }
 
     public var display: AgentDisplay {
@@ -277,6 +284,7 @@ public final class Pane: Identifiable {
     /// The pane's own title (POLISH.md 4): the Claude session title, else a meaningful terminal
     /// title, else the cwd's folder ("Home" for ~). Empty means "nothing meaningful yet".
     public var headerTitle: String {
+        if let content { return content.title }
         if let t = sessionTitle { return t }
         return shellTitle
     }
@@ -449,6 +457,20 @@ public final class SplitNode {
     }
 }
 
+/// One thing the sidebar draws: a group's header, or a workspace's row.
+enum SidebarItem: Identifiable {
+    case header(String, count: Int, collapsed: Bool)
+    case row(Workspace)
+
+    static func headerID(_ group: String) -> String { "group:" + group }
+    var id: String {
+        switch self {
+        case .header(let g, _, _): return Self.headerID(g)
+        case .row(let ws): return MainActor.assumeIsolated { ws.id }
+        }
+    }
+}
+
 /// A workspace (a sidebar row): a split tree of panes.
 @MainActor @Observable
 public final class Workspace: Identifiable {
@@ -457,6 +479,33 @@ public final class Workspace: Identifiable {
     public var customTitle: String?
     /// Index into `LmuxTokens.Colors.workspaceAccents`.
     public var accent: Int
+    /// A color picked in the color panel ("#RRGGBB"), over the accent. Nil: the palette accent.
+    public var customColor: String? {
+        // Here so every load path (layout restore, cmux import) maps the old preset hexes.
+        didSet { if let now = customColor.flatMap({ LmuxController.legacyPresetHexes[$0.uppercased()] }) { customColor = now } }
+    }
+    /// The user chose the color (menu or panel): the sidebar row is filled with it.
+    public var colorChosen = false
+    /// Pinned rows sit first in the sidebar, don't close and belong to no group.
+    public var pinned = false
+    /// The sidebar group the row is in (its members are contiguous in `AppModel.workspaces`).
+    public var group: String?
+    /// The color drawn wherever the workspace's accent shows.
+    public var color: NSColor {
+        customColor.flatMap(Self.color(hex:))
+            ?? LmuxTokens.Colors.workspaceAccents[accent % LmuxTokens.Colors.workspaceAccents.count].nsColor
+    }
+    static func color(hex: String) -> NSColor? {
+        let digits = hex.hasPrefix("#") ? String(hex.dropFirst()) : hex
+        guard digits.count == 6, let v = UInt32(digits, radix: 16) else { return nil }
+        return NSColor(srgbRed: CGFloat((v >> 16) & 0xFF) / 255, green: CGFloat((v >> 8) & 0xFF) / 255,
+                       blue: CGFloat(v & 0xFF) / 255, alpha: 1)
+    }
+    static func hex(_ color: NSColor) -> String? {
+        guard let c = color.usingColorSpace(.sRGB) else { return nil }
+        func byte(_ v: CGFloat) -> Int { Int((min(max(v, 0), 1) * 255).rounded()) }
+        return String(format: "#%02X%02X%02X", byte(c.redComponent), byte(c.greenComponent), byte(c.blueComponent))
+    }
     @ObservationIgnored public var root: SplitNode
     /// Mirrors `root.panes`; observed so the sidebar updates on structure changes.
     public private(set) var panes: [Pane] = []
@@ -531,8 +580,49 @@ public final class Workspace: Identifiable {
         return out
     }
 
+    /// SF Symbol drawn on the sidebar row, picked from its menu; nil: the default.
+    var icon: String?
+    var symbol: String {
+        if let icon, NSImage(systemSymbolName: icon, accessibilityDescription: nil) != nil { return icon }
+        guard let p = primary else { return "terminal" }
+        // The process name is read only while a command runs (cached per foreground group).
+        return Self.defaultSymbol(agent: p.runsClaude ? p.agentKind : nil,
+                                  foreground: p.shellBusy ? ClaudeProcess.foregroundName(p) : nil)
+    }
+    static func defaultSymbol(agent: AgentKind?, foreground: String?) -> String {
+        switch agent {
+        case .claude: return "sparkles"
+        case .codex: return "chevron.left.forwardslash.chevron.right"
+        default: return ["ssh", "mosh", "mosh-client"].contains(foreground ?? "") ? "network" : "terminal"
+        }
+    }
+    /// The sidebar row's title: a manual name, else the focused pane's cwd (`~` for home).
+    var rowTitle: String {
+        if (customTitle ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, let c = primary?.cwd, !c.isEmpty {
+            return Pane.displayTitle(abbreviateHome(c))
+        }
+        return title
+    }
+    /// `rowState`, plus the spinner while a plain shell runs a command.
+    var rowIndicator: AgentDisplay {
+        if case .idle = rowState, panes.contains(where: \.shellBusy) { return .running(nil) }
+        return rowState
+    }
+    /// Line 2 of the sidebar row: what `rowDetail` has to say, else the last input or output.
+    func sidebarDetail(now: Date) -> RowDetail? {
+        rowDetail(now: now, disambiguator: nil) ?? primary.flatMap { p in
+            p.lastLine.map { RowDetail(text: $0, tone: .tertiary, kind: Self.kind(ofLine: $0, reply: p.lastReply, agent: p.runsClaude)) }
+        }
+    }
+    /// Where a last line came from: an agent pane's is its reply or else the prompt; a shell's is
+    /// a command when it still shows the prompt mark before it, else output.
+    static func kind(ofLine line: String, reply: String?, agent: Bool) -> RowDetail.Kind {
+        if agent { return reply.flatMap(LmuxController.rowLine) == line ? .reply : .input }
+        return line.range(of: #"(?<![0-9])[$%❯] \S"#, options: .regularExpression) != nil ? .input : .output
+    }
     /// Pane whose cwd/branch the row shows: the focused one.
-    var primary: Pane? { focusedPane ?? panes.first }
+    /// The terminal the sidebar row speaks for (an editor tab has no directory or agent).
+    var primary: Pane? { focusedPane.flatMap { $0.content == nil ? $0 : nil } ?? terminalPanes.first ?? focusedPane }
 
     /// Set by `AppModel` (title disambiguation looks at the other workspaces).
     @ObservationIgnored weak var model: AppModel?
@@ -560,7 +650,7 @@ public final class Workspace: Identifiable {
     public var disambiguator: String? { model?.disambiguators()[id] }
 
     /// The row has a line 2 (46pt instead of 30pt).
-    public var showsStateLine: Bool { rowDetail(now: Date()) != nil }
+    public var showsStateLine: Bool { sidebarDetail(now: Date()) != nil }
 
     /// The state the row shows (one indicator). Without hooks, Claude Code's own notifications
     /// (OSC 9) still say what it is doing; they get the same glyph as the hook path: "needs your
@@ -583,8 +673,22 @@ public final class Workspace: Identifiable {
         public let age: String?
         /// The text is a branch name (drawn after a branch glyph).
         public let isBranch: Bool
+        /// What the text is: the glyph before it says so.
+        public enum Kind: Equatable { case input, output, reply, question, error }
+        public let kind: Kind
+        public var glyph: String {
+            if isBranch { return "arrow.triangle.branch" }
+            switch kind {
+            case .input: return "chevron.right"
+            case .output: return "text.alignleft"
+            case .reply: return "sparkles"
+            case .question: return "questionmark.circle"
+            case .error: return "exclamationmark.triangle"
+            }
+        }
 
-        public init(text: String, tone: Tone, age: String? = nil, isBranch: Bool = false) {
+        public init(text: String, tone: Tone, age: String? = nil, isBranch: Bool = false, kind: Kind = .output) {
+            self.kind = kind
             self.text = text
             self.tone = tone
             self.age = age
@@ -607,14 +711,14 @@ public final class Workspace: Identifiable {
             return line.isEmpty ? nil : line
         }
         switch rowState {
-        case .needsInput(let d): return RowDetail(text: first(d) ?? "Needs input", tone: .needsInput, age: nil, isBranch: false)
+        case .needsInput(let d): return RowDetail(text: first(d) ?? "Needs input", tone: .needsInput, age: nil, isBranch: false, kind: .question)
         case .running(let tool):
             // The running pane's subagents, on the right where a finished row shows its age.
             let n = statePane?.subagentCount ?? 0
             return RowDetail(text: first(tool) ?? "Working…", tone: .secondary,
-                             age: n > 0 ? "\(n) subagent\(n == 1 ? "" : "s")" : nil, isBranch: false)
-        case .done(let d): return RowDetail(text: first(d) ?? "Done", tone: .secondary, age: elapsed(now: now), isBranch: false)
-        case .failed(let d): return RowDetail(text: first(d) ?? "Failed", tone: .secondary, age: elapsed(now: now), isBranch: false)
+                             age: n > 0 ? "\(n) subagent\(n == 1 ? "" : "s")" : nil, isBranch: false, kind: .reply)
+        case .done(let d): return RowDetail(text: first(d) ?? "Done", tone: .secondary, age: elapsed(now: now), isBranch: false, kind: .reply)
+        case .failed(let d): return RowDetail(text: first(d) ?? "Failed", tone: .secondary, age: elapsed(now: now), isBranch: false, kind: .error)
         case .idle:
             if let n = first(notification) { return RowDetail(text: n, tone: .secondary, age: nil, isBranch: false) }
             if let d = disambiguator() {
@@ -784,6 +888,31 @@ public final class AppModel {
     }
 
     public var selected: Workspace? { workspaces.first { $0.id == selectedID } }
+
+    /// Groups whose members are hidden (the selected one stays visible). Saved in layout.json.
+    public var collapsedGroups: Set<String> = []
+    /// Group names in sidebar order.
+    public var groupNames: [String] {
+        var seen = Set<String>()
+        return workspaces.compactMap { $0.group }.filter { seen.insert($0).inserted }
+    }
+    public func isHidden(_ ws: Workspace) -> Bool {
+        ws.group.map(collapsedGroups.contains) == true && ws.id != selectedID && !selection.contains(ws.id)
+    }
+    public var visibleWorkspaces: [Workspace] { workspaces.filter { !isHidden($0) } }
+    /// What the sidebar draws, top to bottom: each group's header before its run, hidden rows left out.
+    var sidebarItems: [SidebarItem] {
+        var out: [SidebarItem] = []
+        var previous: String?
+        for ws in workspaces {
+            if let g = ws.group, g != previous {
+                out.append(.header(g, count: workspaces.filter { $0.group == g }.count, collapsed: collapsedGroups.contains(g)))
+            }
+            previous = ws.group
+            if !isHidden(ws) { out.append(.row(ws)) }
+        }
+        return out
+    }
     public var isMultiSelection: Bool { selection.count > 1 }
     /// The row draws a selection pill: the active row, or any row of a multi-selection.
     public func isInSelection(_ ws: Workspace) -> Bool {
@@ -823,18 +952,5 @@ public final class AppModel {
         return out
     }
 
-    /// `disambiguators()` for the sidebar, kept current off the view: recomputed after any title,
-    /// cwd, branch or row change it read (one observation, no polling) and only stored (so only
-    /// observed) when it differs. A busy shell retitling itself no longer re-evaluates the list.
-    public private(set) var rowDisambiguators: [String: String] = [:]
-
-    func trackDisambiguators() {
-        let names = withObservationTracking { disambiguators() } onChange: { [weak self] in
-            // Called before the change lands: look again once it has.
-            DispatchQueue.main.async { MainActor.assumeIsolated { self?.trackDisambiguators() } }
-        }
-        if names != rowDisambiguators { rowDisambiguators = names }
-    }
-
-    public init() { trackDisambiguators() }
+    public init() {}
 }

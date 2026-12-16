@@ -168,7 +168,11 @@ extension LmuxController {
     /// Close Other Tabs / to the Left / to the Right: the pinned ones stay. Idle shells close at once;
     /// when one of them runs something, one card on `anchor` asks first for all of them.
     public func requestCloseTabs(_ list: [Pane], anchor: Pane) {
-        let list = list.filter { !$0.pinned && $0 !== anchor }
+        var list = list.filter { !$0.pinned && $0 !== anchor }
+        // A dirty editor asks for itself.
+        let dirty = list.filter { $0.content?.hasUnsavedChanges == true }
+        list.removeAll { p in dirty.contains { $0 === p } }
+        defer { dirty.forEach(requestClosePane) }
         guard !list.isEmpty else { return }
         let busy = list.compactMap { p in runningProcess(p).map { (p, $0) } }
         guard !busy.isEmpty else { list.forEach(closePane); return }
@@ -211,8 +215,10 @@ extension LmuxController {
 
     /// Take `tab` out of its leaf without closing it (it moves): the leaf shows its next tab, or (its
     /// last tab) goes like a closed pane, or (the workspace's last pane) the workspace goes.
-    func detach(_ tab: Pane) {
-        guard let ws = tab.workspace, let leaf = ws.root.find(tab), let i = leaf.tabs.firstIndex(where: { $0 === tab }) else { return }
+    /// False (with a beep, as closing does) when `tab` is a pinned workspace's only pane: it stays.
+    func detach(_ tab: Pane) -> Bool {
+        guard let ws = tab.workspace, let leaf = ws.root.find(tab), let i = leaf.tabs.firstIndex(where: { $0 === tab }) else { return true }
+        if ws.pinned, ws.panes.count == 1 { NSSound.beep(); return false }
         // The zoom ends only if it was on this tab's pane (it goes, or shows another tab).
         if let z = ws.zoomedPane, ws.root.find(z) === leaf { ws.zoomedPane = nil }
         tab.surface.focusDidChange(false)
@@ -236,9 +242,10 @@ extension LmuxController {
             if model.hoveredRowID == ws.id { model.hoveredRowID = nil }
             if model.selectionAnchorID == ws.id { model.selectionAnchorID = nil }
             if model.selectedID == ws.id { model.selectedID = nil }
-            return
+            return true
         }
         ws.structureChanged()
+        return true
     }
 
     /// Show `ws` (or rebuild it if it's already shown) focused on `tab`, after a move.
@@ -259,8 +266,7 @@ extension LmuxController {
         }
         // Index first: the target leaf is looked up again after the detach (a collapse may move it).
         let at = index ?? leaf.tabs.count
-        detach(tab)
-        guard let dest = ws.root.find(target) else { return }
+        guard detach(tab), let dest = ws.root.find(target) else { return }
         insert(tab, into: dest, at: at, ws, select: true)
         settle(ws, on: tab)
     }
@@ -268,8 +274,7 @@ extension LmuxController {
     /// A tab dropped on an edge of the pane holding `target`: that pane splits, the tab on that side.
     public func moveTab(_ tab: Pane, splitting target: Pane, _ dir: SplitDirection) {
         guard target !== tab, let ws = target.workspace, ws.root.find(target) != nil else { return }
-        detach(tab)
-        guard let dest = ws.root.find(target) else { return }
+        guard detach(tab), let dest = ws.root.find(target) else { return }
         splitLeaf(dest, in: ws, dir, with: tab)
         settle(ws, on: tab)
     }
@@ -277,10 +282,9 @@ extension LmuxController {
     /// Move Tab to New Workspace: the tab becomes a workspace of its own, right after its old one.
     public func moveTabToNewWorkspace(_ tab: Pane) {
         guard let src = tab.workspace, src.panes.count > 1 else { return }
-        detach(tab)
+        guard detach(tab) else { return }
         let ws = Workspace(id: UUID().uuidString, accent: nextAccent(), root: SplitNode(pane: tab))
-        let i = model.workspaces.firstIndex { $0 === src }.map { $0 + 1 } ?? model.workspaces.count
-        model.workspaces.insert(ws, at: i)
+        insertWorkspace(ws, at: model.workspaces.firstIndex { $0 === src }.map { $0 + 1 })
         select(ws, focusing: tab)
         scheduleSave()
     }
@@ -346,7 +350,7 @@ extension LmuxController {
         add("Move to Right Pane", enabled: right != nil) { [weak self] in if let right { self?.moveTab(tab, into: right) } }
         menu.addItem(.separator())
         add("New Terminal Tab to Right", "t", .command) { [weak self] in self?.newTab(tab, after: tab) }
-        add("Fork Session", enabled: Self.forkCommand(tab) != nil) { [weak self] in self?.forkSession(tab) }
+        add("Fork Session", enabled: tab.content == nil && Self.forkCommand(tab) != nil) { [weak self] in self?.forkSession(tab) }
         menu.addItem(.separator())
         if ws.isSplit || ws.isZoomed {
             add(ws.isZoomed ? "Exit Zoom" : "Zoom Pane") { [weak self] in self?.toggleZoom(for: tab) }
@@ -491,7 +495,8 @@ public final class TabStripView: NSView {
     struct Item: Equatable {
         let id: String
         let title: String
-        let agent: Bool
+        let symbol: String
+        let toolTip: String?
         /// The badge: it needs you, or an alert nobody has seen.
         let badge: Bool
         let pinned: Bool
@@ -544,7 +549,7 @@ public final class TabStripView: NSView {
             let title = !header.isEmpty ? header : p.headerTitle.isEmpty ? "Terminal" : p.headerTitle
             let w = ceil((title as NSString).size(withAttributes: [.font: Self.font]).width)
             let full = Self.padX + Self.iconSize + Self.spacing + w + Self.spacing + Self.slot + Self.padX
-            return Item(id: p.id, title: title, agent: p.runsClaude,
+            return Item(id: p.id, title: title, symbol: p.content?.icon ?? (p.runsClaude ? "sparkle" : "terminal"), toolTip: p.content?.toolTip,
                         badge: (p.needsInput || p.unread > 0) && !(p === shown && p.isFocused), pinned: p.pinned,
                         width: min(Self.maxTabWidth, max(Self.minTabWidth, full)))
         }
@@ -675,7 +680,7 @@ public final class TabStripView: NSView {
             separator.setFill()
             NSRect(x: r.maxX - 1, y: 0, width: 1, height: r.height - (i + 1 == selected ? 1 : 0)).fill()
             let color = sel ? active : inactive
-            symbol(item.agent ? "sparkle" : "terminal", 10, color,
+            symbol(item.symbol, 10, color,
                    in: NSRect(x: r.minX + Self.padX, y: (r.height - Self.iconSize) / 2, width: Self.iconSize, height: Self.iconSize),
                    weight: .medium)
             let tx = r.minX + Self.padX + Self.iconSize + Self.spacing
@@ -735,6 +740,8 @@ public final class TabStripView: NSView {
         guard i != hovered || b != hoveredButton else { return }
         hovered = i
         hoveredButton = b
+        // lmux: an editor tab says which file on which host.
+        toolTip = i.flatMap { items.indices.contains($0) ? items[$0].toolTip : nil }
         needsDisplay = true
     }
 

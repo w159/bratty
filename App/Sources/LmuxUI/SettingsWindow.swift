@@ -70,6 +70,10 @@ public final class SettingsModel {
     /// The gallery shows the light or the dark themes.
     public var galleryDark = true
     public var sidebarMatch = false
+    /// The terminal colors lmux's config overrides (key or `palette.N`).
+    var terminalColors: [String: NSColor] = [:]
+    /// Terminal writes waiting for a color drag to pause (each one reloads every pane).
+    @ObservationIgnored private var pendingColors: [String: Task<Void, Never>] = [:]
     public var tabBarWithOneTab = true
     public var fontFamily = LmuxConfig.defaultFontFamily
     public var fallbacks: [String] = []
@@ -82,6 +86,8 @@ public final class SettingsModel {
     public var remindNotification = false
     public var warnBeforeQuit = true
     public var restoreScrollback = true
+    public var sshConnectionSharing = true
+    public var remoteFilesAutoOpen = true
     public var removeAction: LmuxSettings.RemoveAction = .ask
     public var allowExternalSend = false
     public var hooksInstalled = false
@@ -106,6 +112,7 @@ public final class SettingsModel {
         darkTheme = t.dark
         galleryDark = NSApp.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
         sidebarMatch = c.settings.sidebarMatchesTerminal
+        terminalColors = TerminalColors.current()
         tabBarWithOneTab = c.settings.tabBarWithOneTab
         let chain = LmuxConfig.fontFamilyChain()
         fontFamily = chain.first ?? (c.runtime.fontProfile == .korean ? LmuxConfig.defaultFontFamily : LmuxFonts.embedded)
@@ -118,6 +125,8 @@ public final class SettingsModel {
         remindNotification = c.settings.remindNotification
         warnBeforeQuit = c.settings.warnBeforeQuit
         restoreScrollback = c.settings.restoreScrollback
+        sshConnectionSharing = c.settings.sshConnectionSharing
+        remoteFilesAutoOpen = c.settings.remoteFilesAutoOpen
         removeAction = c.settings.removeAction
         allowExternalSend = c.defaults.bool(forKey: "allowExternalSend")
         refreshHooks()
@@ -191,8 +200,69 @@ public final class SettingsModel {
     func setRemindNotification(_ on: Bool) { remindNotification = on; controller?.settings.remindNotification = on }
     func setWarnBeforeQuit(_ on: Bool) { warnBeforeQuit = on; controller?.settings.warnBeforeQuit = on }
     func setRestoreScrollback(_ on: Bool) { restoreScrollback = on; controller?.settings.restoreScrollback = on }
+    func setSSHConnectionSharing(_ on: Bool) { sshConnectionSharing = on; controller?.settings.sshConnectionSharing = on }
+    func setRemoteFilesAutoOpen(_ on: Bool) { remoteFilesAutoOpen = on; controller?.settings.remoteFilesAutoOpen = on; controller?.syncRemoteFiles() }
     func setRemoveAction(_ a: LmuxSettings.RemoveAction) { removeAction = a; controller?.settings.removeAction = a }
     func setAllowExternalSend(_ on: Bool) { allowExternalSend = on; controller?.defaults.set(on, forKey: "allowExternalSend") }
+
+    static func hexString(_ c: NSColor) -> String {
+        let s = c.usingColorSpace(.sRGB) ?? .black
+        func byte(_ v: CGFloat) -> Int { Int((min(max(v, 0), 1) * 255).rounded()) }
+        return String(format: "#%02x%02x%02x", byte(s.redComponent), byte(s.greenComponent), byte(s.blueComponent))
+    }
+
+    func appColor(_ token: LmuxTokens.DynamicColor, dark: Bool) -> NSColor {
+        _ = T.ColorOverrides.shared.revision
+        return TerminalColors.color(token.resolved(dark: dark).hex)
+    }
+
+    func isOverridden(_ key: String, dark: Bool) -> Bool {
+        _ = T.ColorOverrides.shared.revision
+        let o = T.ColorOverrides.shared[key]
+        return (dark ? o?.dark : o?.light) != nil
+    }
+
+    func setAppColor(_ token: LmuxTokens.DynamicColor, dark: Bool, _ color: NSColor) {
+        // The picker also reports the color it was handed: that is not an override.
+        let hex = Self.hexString(color)
+        guard let key = token.key, hex != Self.hexString(appColor(token, dark: dark)) else { return }
+        controller?.setColorOverride(key, dark: dark, hex: hex)
+    }
+
+    func resetAppColor(_ key: String, dark: Bool) { controller?.setColorOverride(key, dark: dark, hex: nil) }
+
+    /// What the theme shows for a terminal key that isn't overridden (the shown gallery side).
+    func themeColor(_ key: String) -> NSColor {
+        let p = palette(galleryDark ? darkTheme : lightTheme)
+        let bg = p?.background ?? .textBackgroundColor, fg = p?.foreground ?? .textColor
+        switch key {
+        case "background", "selection-foreground": return bg
+        case "foreground", "cursor-color", "selection-background": return fg
+        default: return Int(key.dropFirst(8)).flatMap { p?.ansi[$0] } ?? .gray
+        }
+    }
+
+    func setTerminalColor(_ key: String, _ color: NSColor) {
+        let hex = Self.hexString(color)
+        guard hex != Self.hexString(terminalColors[key] ?? themeColor(key)) else { return }
+        terminalColors[key] = ThemePalette.color(hex)
+        pendingColors[key]?.cancel()
+        pendingColors[key] = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(250))
+            guard !Task.isCancelled else { return }
+            self?.controller?.setTerminalColor(key, hex: hex)
+        }
+    }
+
+    func resetTerminalColor(_ key: String) {
+        pendingColors[key]?.cancel()
+        terminalColors[key] = nil
+        controller?.setTerminalColor(key, hex: nil)
+    }
+
+    func resetAllColors() {
+        controller?.resetAllColors()
+    }
 
     var filteredFamilies: [String] {
         let q = fontQuery.trimmingCharacters(in: .whitespaces)
@@ -263,10 +333,11 @@ extension LmuxController {
 }
 
 enum SettingsTab: CaseIterable {
-    case appearance, font, notifications, general
+    case appearance, colors, font, notifications, general
     var title: String {
         switch self {
         case .appearance: return "Appearance"
+        case .colors: return "Colors"
         case .font: return "Font"
         case .notifications: return "Notifications"
         case .general: return "General"
@@ -275,6 +346,7 @@ enum SettingsTab: CaseIterable {
     var symbol: String {
         switch self {
         case .appearance: return "paintpalette"
+        case .colors: return "eyedropper"
         case .font: return "textformat"
         case .notifications: return "bell.badge"
         case .general: return "gearshape"
@@ -282,7 +354,7 @@ enum SettingsTab: CaseIterable {
     }
     var height: CGFloat {
         switch self {
-        case .appearance: return 650
+        case .appearance, .colors: return 650
         case .font: return 470
         case .notifications: return 330
         case .general: return 370
@@ -299,6 +371,7 @@ struct SettingsTabView: View {
         Group {
             switch tab {
             case .appearance: AppearanceTab(model: model)
+            case .colors: ColorsTab(model: model)
             case .font: FontTab(model: model)
             case .notifications: NotificationsTab(model: model)
             case .general: GeneralTab(model: model)
@@ -414,6 +487,100 @@ struct ThemeCard: View {
             }
         } else {
             Color.secondary.opacity(0.1)
+        }
+    }
+}
+
+// MARK: - Colors
+
+struct ColorsTab: View {
+    @Bindable var model: SettingsModel
+
+    private static let app: [(name: String, token: T.DynamicColor)] = [
+        ("Sidebar background", T.Colors.sidebarBackground), ("Row hover", T.Colors.rowHover),
+        ("Row selected", T.Colors.rowSelected), ("Text primary", T.Colors.textPrimary),
+        ("Text secondary", T.Colors.textSecondary), ("Text tertiary", T.Colors.textTertiary),
+        ("Accent", T.Colors.accent), ("Separator", T.Colors.separator),
+        ("Needs input", T.Colors.stateNeedsInput), ("Done", T.Colors.stateDone), ("Failed", T.Colors.stateFailed),
+    ] + zip(T.Colors.workspaceAccentNames, T.Colors.workspaceAccents).map { ("Workspace \($0.0)", $0.1) }
+
+    private static let terminal: [(name: String, key: String)] =
+        TerminalColors.named.map { ($0.name, $0.key) } + (0..<16).map { ("ANSI \($0)", "palette.\($0)") }
+
+    var body: some View {
+        let dark = model.galleryDark
+        Form {
+            Section {
+                Picker("Colors for", selection: $model.galleryDark) {
+                    Text("Light mode").tag(false)
+                    Text("Dark mode").tag(true)
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                ForEach(Self.app, id: \.name) { row in
+                    let key = row.token.key ?? ""
+                    ColorRow(name: row.name, color: model.appColor(row.token, dark: dark),
+                             overridden: model.isOverridden(key, dark: dark),
+                             set: { model.setAppColor(row.token, dark: dark, $0) },
+                             reset: { model.resetAppColor(key, dark: dark) })
+                }
+            } header: {
+                Text("App")
+            } footer: {
+                Text("Set per appearance. Translucent colors (rows, separator) keep their transparency. The sidebar color is not used while the sidebar matches the terminal.")
+                    .font(.system(size: 11)).foregroundStyle(.secondary)
+            }
+            Section {
+                ForEach(Self.terminal, id: \.key) { row in
+                    ColorRow(name: row.name, color: model.terminalColors[row.key] ?? model.themeColor(row.key),
+                             overridden: model.terminalColors[row.key] != nil,
+                             set: { model.setTerminalColor(row.key, $0) },
+                             reset: { model.resetTerminalColor(row.key) })
+                }
+            } header: {
+                Text("Terminal")
+            } footer: {
+                Text("A terminal color applies to both light and dark themes, and stays when you choose another theme.")
+                    .font(.system(size: 11)).foregroundStyle(.secondary)
+            }
+            Section {
+                HStack {
+                    Spacer()
+                    Button("Reset All Colors") { model.resetAllColors() }
+                        .help("Resets the app colors. Terminal colors reset row by row.")
+                }
+            } footer: {
+                Text("Reset All Colors resets the app colors only. Reset terminal colors row by row.")
+                    .font(.system(size: 11)).foregroundStyle(.secondary)
+            }
+        }
+    }
+}
+
+struct ColorRow: View {
+    let name: String
+    let color: NSColor
+    let overridden: Bool
+    let set: (NSColor) -> Void
+    let reset: () -> Void
+
+    var body: some View {
+        LabeledContent {
+            HStack(spacing: 8) {
+                if overridden {
+                    Text("Custom").font(.system(size: 11)).foregroundStyle(.secondary)
+                }
+                Button(action: reset) { Image(systemName: "arrow.uturn.backward") }
+                    .buttonStyle(.borderless)
+                    .disabled(!overridden)
+                    .help("Reset")
+                    .accessibilityLabel("Reset \(name)")
+                ColorPicker(name, selection: Binding(get: { Color(nsColor: color) }, set: { set(NSColor($0)) }),
+                            supportsOpacity: false)
+                    .labelsHidden()
+            }
+        } label: {
+            Text(name)
         }
     }
 }
@@ -555,6 +722,20 @@ struct GeneralTab: View {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Restore terminal output after relaunch")
                         Text("Shell panes show their last output again. Saved privately at quit, deleted once shown.")
+                            .font(.system(size: 11)).foregroundStyle(.secondary)
+                    }
+                }
+                Toggle(isOn: Binding(get: { model.sshConnectionSharing }, set: { model.setSSHConnectionSharing($0) })) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Share SSH connections")
+                        Text("ssh in a new pane keeps its login open, so lmux can browse that host’s files without asking again.")
+                            .font(.system(size: 11)).foregroundStyle(.secondary)
+                    }
+                }
+                Toggle(isOn: Binding(get: { model.remoteFilesAutoOpen }, set: { model.setRemoteFilesAutoOpen($0) })) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Show Remote Files for SSH sessions")
+                        Text("The file panel opens by itself while the focused pane runs ssh.")
                             .font(.system(size: 11)).foregroundStyle(.secondary)
                     }
                 }

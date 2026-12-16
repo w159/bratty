@@ -1,0 +1,31 @@
+# Changelog (w159/lmux fork)
+
+Changes made in this fork, newest first. Upstream history is in the git log.
+
+## Unreleased
+
+## 0.3.0 (2026-12-16)
+
+First release of the fork.
+
+- Remote file editor: double-click or Edit in Remote Files opens the file in a tab, saves back to the server, with a markdown preview.
+- Browser tab (WebKit) from the titlebar globe button or Option-Command-B.
+- Check for Updates: installs newer releases of `w159/lmux` after checking SHA-256, code signature and Developer ID team.
+- Version 0.3.0 in `App/scripts/bundle.sh`.
+
+- Settings: a Colors list sets app and terminal colors by hand (sidebar background included). Sidebar: right-click a workspace to set its color, pin it, or put it in a collapsible group.
+
+### 2026-12-16
+
+- Remote Files opens by itself for ssh panes, collapses to a rail, and its columns line up and resize.
+- The row menu shows colors as a 3 by 3 grid and icons as a 6 by 6 grid.
+
+- Sidebar rows: nine base colors and a custom color picker, an icon per row (SF Symbols), the folder as the default title, a last-activity line with glyphs, state glyphs, and a filled, ringed active row.
+- Panes default to `TERM=xterm-256color` so `ssh` sessions keep colors on hosts without Ghostty's terminfo entry.
+
+- Added `AGENTS.md` and `CLAUDE.md` with a strict fork-only git rule: commits, branches and
+  tags go only to `w159/lmux`; `sooftware/lmux` is read-only; no pull requests, issues or
+  comments on any other repository.
+- Local git guard for this checkout: the push URL of `upstream` is disabled,
+  `remote.pushDefault` is `origin`, and `gh` defaults to `w159/lmux`. The setup commands are in
+  `AGENTS.md` because git config does not travel with a clone.

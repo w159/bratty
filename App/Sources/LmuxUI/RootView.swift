@@ -182,7 +182,14 @@ final class RootView: FlippedView {
 
         let contentX = visible ? sw : clusterX + cw + 8
         header.frame = NSRect(x: contentX, y: 0, width: W - contentX, height: tb)
-        content.frame = NSRect(x: sw, y: tb, width: W - sw, height: H - tb)
+        // The remote file panel takes the trailing side; the terminal keeps at least 240pt.
+        var pw: CGFloat = 0
+        if let panel = controller?.remoteFilesPanel, !panel.isHidden {
+            pw = panel.isCollapsed ? RemoteFilesPanel.railWidth
+                : min(panel.width, max(RemoteFilesPanel.minWidth, W - sw - 240))
+            panel.frame = NSRect(x: W - pw, y: tb, width: pw, height: H - tb)
+        }
+        content.frame = NSRect(x: sw, y: tb, width: max(0, W - sw - pw), height: H - tb)
     }
 
     /// The titlebar buttons sit on the sidebar, or on the content header when it's hidden: they read
@@ -194,7 +201,7 @@ final class RootView: FlippedView {
     /// Content header (POLISH.md 5): chip · title · `⎇ branch · ~/path`, without repeats.
     func updateHeader() {
         guard let ws = model.selected else { return }
-        header.dotColor = T.Colors.workspaceAccents[ws.accent % T.Colors.workspaceAccents.count].nsColor
+        header.dotColor = ws.color
         let bg = ws.focusedPane?.surface.terminalBackground
         header.background = bg ?? T.Colors.windowBackground.nsColor
         header.zoomed = ws.isZoomed

@@ -1,5 +1,6 @@
 import AppKit
 import LmuxTerminal
+import LmuxTokens
 
 /// lmux's own app settings (not terminal keys, those live in `~/.config/lmux/config`), in
 /// `<state dir>/settings.plist` (so headless runs with a temp state dir never touch the real ones).
@@ -18,6 +19,7 @@ public final class LmuxSettings {
         values = data.flatMap {
             try? PropertyListSerialization.propertyList(from: $0, format: nil) as? [String: Any]
         } ?? [:]
+        loadColorOverrides()
         // Unreadable: kept aside (like layout.json) before the next change writes defaults over it.
         if let data, !data.isEmpty, values.isEmpty {
             let bad = url.path + ".bad-\(Int(Date().timeIntervalSince1970))"
@@ -56,6 +58,35 @@ public final class LmuxSettings {
         save()
     }
 
+    /// The user's app colors: token key -> ["light" / "dark": "#rrggbb"]. Entries that aren't a
+    /// 6-digit hex string are ignored.
+    public var colorOverrides: [String: [String: String]] {
+        get {
+            (get("colorOverrides") as? [String: Any] ?? [:]).compactMapValues { entry in
+                let sides = (entry as? [String: Any] ?? [:]).compactMapValues { v in
+                    (v as? String).flatMap { Self.hex($0) == nil ? nil : $0 }
+                }
+                return sides.isEmpty ? nil : sides
+            }
+        }
+        set {
+            put("colorOverrides", newValue.isEmpty ? nil : newValue)
+            loadColorOverrides()
+        }
+    }
+
+    static func hex(_ s: String) -> UInt32? {
+        let h = s.hasPrefix("#") ? s.dropFirst() : Substring(s)
+        guard h.count == 6, h.allSatisfy(\.isHexDigit) else { return nil }
+        return UInt32(h, radix: 16)
+    }
+
+    private func loadColorOverrides() {
+        LmuxTokens.ColorOverrides.shared.replace(colorOverrides.mapValues {
+            LmuxTokens.ColorOverride(light: $0["light"].flatMap(Self.hex), dark: $0["dark"].flatMap(Self.hex))
+        })
+    }
+
     public var appearance: Appearance {
         get { (get("appearance") as? String).flatMap(Appearance.init) ?? .system }
         set { put("appearance", newValue.rawValue) }
@@ -74,6 +105,17 @@ public final class LmuxSettings {
     public var restoreScrollback: Bool {
         get { get("restoreScrollback") as? Bool ?? true }
         set { put("restoreScrollback", newValue) }
+    }
+    /// ssh in a pane keeps its connection open for lmux's file tools (OpenSSH ControlMaster). Default on;
+    /// read when a pane is made, so a change applies to new panes.
+    public var sshConnectionSharing: Bool {
+        get { get("sshConnectionSharing") as? Bool ?? true }
+        set { put("sshConnectionSharing", newValue) }
+    }
+    /// The remote file panel shows by itself while the focused pane runs ssh. Default on.
+    public var remoteFilesAutoOpen: Bool {
+        get { get("remoteFilesAutoOpen") as? Bool ?? true }
+        set { put("remoteFilesAutoOpen", newValue) }
     }
     /// System notification sound: nil = none (lmux's default), "default", or a sound name.
     public var notificationSound: String? {

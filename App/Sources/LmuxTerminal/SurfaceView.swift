@@ -196,6 +196,12 @@ open class SurfaceView: NSView, NSTextInputClient {
         registerForDraggedTypes(Array(Self.dropTypes))
     }
 
+    /// lmux: a view with no terminal behind it (no libghostty surface, no process), for tabs that
+    /// show something else. Every surface call on it is a no-op.
+    public init(withoutTerminal: Void) {
+        super.init(frame: NSRect(x: 0, y: 0, width: 800, height: 600))
+    }
+
     // MARK: - Drag & drop (R18)
 
     public static let dropTypes: Set<NSPasteboard.PasteboardType> =
@@ -348,10 +354,12 @@ open class SurfaceView: NSView, NSTextInputClient {
     }
 
     /// lmux: the cursor's bottom edge in view points from the top (one read under the terminal lock).
-    public var cursorY: Double {
+    public var cursorY: Double { cursorPoint.y }
+
+    public var cursorPoint: CGPoint {
         var x = 0.0, y = 0.0, w = 0.0, h = 0.0
         if let surface { ghostty_surface_ime_point(surface, &x, &y, &w, &h) }
-        return y
+        return CGPoint(x: x, y: y)
     }
 
     /// lmux: the last value given to `setOcclusion` (surfaces start visible).
@@ -1230,17 +1238,23 @@ open class SurfaceView: NSView, NSTextInputClient {
     /// changes with output, not with a cursor blink, focus, selection or scrolling. libghostty keeps
     /// the terminal up to date while the pane is hidden, so this sees output no frame shows.
     public func activeTextHash() -> Int {
-        guard let surface else { return 0 }
+        guard surface != nil else { return 0 }
+        var h = Hasher()
+        h.combine(activeText())
+        return h.finalize()
+    }
+
+    /// lmux: the active screen's text (one screenful, no scrollback).
+    public func activeText() -> String {
+        guard let surface else { return "" }
         var text = ghostty_text_s()
         let sel = ghostty_selection_s(
             top_left: ghostty_point_s(tag: GHOSTTY_POINT_ACTIVE, coord: GHOSTTY_POINT_COORD_TOP_LEFT, x: 0, y: 0),
             bottom_right: ghostty_point_s(tag: GHOSTTY_POINT_ACTIVE, coord: GHOSTTY_POINT_COORD_BOTTOM_RIGHT, x: 0, y: 0),
             rectangle: false)
-        guard ghostty_surface_read_text(surface, sel, &text) else { return 0 }
+        guard ghostty_surface_read_text(surface, sel, &text) else { return "" }
         defer { ghostty_surface_free_text(surface, &text) }
-        var h = Hasher()
-        h.combine(String(cString: text.text))
-        return h.finalize()
+        return String(cString: text.text)
     }
 
     /// lmux: scrollback + screen as plain text, at most the last `rows` rows (the whole buffer when

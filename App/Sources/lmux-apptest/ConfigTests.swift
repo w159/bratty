@@ -141,7 +141,7 @@ func runSettings() async -> Int32 {
     c.openSettings()
     let sw = c.settingsWindow
     let tabs = (sw?.contentViewController as? NSTabViewController)?.tabViewItems.map(\.label) ?? []
-    r.check("⌘, builds the Settings window: Appearance, Font, Notifications, General", tabs == ["Appearance", "Font", "Notifications", "General"], "\(tabs)")
+    r.check("⌘, builds the Settings window: Appearance, Colors, Font, Notifications, General", tabs == ["Appearance", "Colors", "Font", "Notifications", "General"], "\(tabs)")
     r.check("…headless: never shown, never key", sw?.isVisible == false && sw?.isKeyWindow == false && !NSApp.isActive)
     r.check("Settings… in the app menu opens it (⌘,)", (NSApp.mainMenu?.items.first?.submenu?.items.first { $0.title == "Settings…" })?.action
             == #selector(LmuxController.openSettings))
@@ -215,6 +215,8 @@ func runSettings() async -> Int32 {
     m.setSidebarMatch(false)
     m.setWarnBeforeQuit(true); m.setUnreadRing(true); m.setDockBadge(false); m.setSound("Off")
     r.check("Appearance System gives the system's back", NSApp.appearance == nil && c.root.sidebarBackdrop.matchColor == nil)
+
+    checkColors(r, c, m, cfgURL)
 
     // ------------------------------------------------------------------ cmux import
     r.section = "cmux import"
@@ -292,8 +294,119 @@ func runSettings() async -> Int32 {
     r.check("cmux's files are byte-identical afterwards", files.map(sha) == before)
     r.check("…and the first-launch offer is done", !c.shouldOfferCmuxImport(src))
     await checkCmuxReal(r, c)
+    await checkSSH(r, c, cfgURL)
     c.setAppearance(.system)
     return finish(r, c)
+}
+
+@MainActor
+func checkColors(_ r: Report, _ c: LmuxController, _ m: SettingsModel, _ cfgURL: URL) {
+    r.section = "colors"
+    typealias C = LmuxTokens.Colors
+    func hex(_ color: () -> NSColor, dark: Bool) -> String {
+        var out = ""
+        NSAppearance(named: dark ? .darkAqua : .aqua)!.performAsCurrentDrawingAppearance { out = hexOf(color()) }
+        return out
+    }
+    func both(_ t: LmuxTokens.DynamicColor) -> [String] { [hex({ t.nsColor }, dark: false), hex({ t.nsColor }, dark: true)] }
+    func config() -> String { (try? String(contentsOf: cfgURL, encoding: .utf8)) ?? "" }
+    let settingsURL = paths.stateDir.appendingPathComponent("settings.plist")
+
+    c.settings.colorOverrides = [:]
+    r.check("[colors] no overrides: sidebarTint and textPrimary are the token values",
+            both(C.sidebarTint) == ["#eceff4", "#292e39"] && both(C.textPrimary) == ["#2e3440", "#eceff4"],
+            "\(both(C.sidebarTint)) \(both(C.textPrimary))")
+
+    c.setColorOverride("sidebar", dark: false, hex: "#102030")
+    r.check("[colors] a sidebar override changes sidebarTint and sidebarBackground for that appearance only",
+            both(C.sidebarTint) == ["#102030", "#292e39"] && both(C.sidebarBackground) == ["#102030", "#292e39"],
+            "\(both(C.sidebarTint)) \(both(C.sidebarBackground))")
+    c.applySidebarLook()
+    let tint = c.root.sidebarBackdrop.tint.color
+    r.check("[colors] …and the backdrop's tint after applySidebarLook()", hex({ tint }, dark: false) == "#102030"
+            && hex({ tint }, dark: true) == "#292e39", hex({ tint }, dark: false))
+    NSApp.appearance = NSAppearance(named: .aqua)
+    c.applySidebarLook()
+    r.check("[colors] a dark sidebar color under light mode gives the rows light text", c.root.sidebarHost.appearance?.name == .darkAqua)
+    NSApp.appearance = nil
+
+    _ = LmuxSettings(url: paths.stateDir.appendingPathComponent("none.plist"))
+    let relaunched = LmuxSettings(url: settingsURL)
+    r.check("[colors] the override survives a new read of settings.plist", relaunched.colorOverrides["sidebar"] == ["light": "#102030"]
+            && both(C.sidebarTint)[0] == "#102030")
+    c.setColorOverride("sidebar", dark: false, hex: nil)
+    r.check("[colors] reset restores the token value", both(C.sidebarTint) == ["#eceff4", "#292e39"]
+            && c.settings.colorOverrides.isEmpty && c.root.sidebarHost.appearance == nil)
+
+    c.setColorOverride("workspace.2", dark: true, hex: "#abcdef")
+    r.check("[colors] a workspace accent override changes workspaceAccents[2] only",
+            both(C.workspaceAccents[2]) == ["#8e5f87", "#abcdef"] && both(C.workspaceAccents[1])[1] == "#d08770")
+
+    m.setAppColor(C.textPrimary, dark: false, NSColor(srgbRed: 1, green: 0, blue: 0, alpha: 1))
+    m.chooseTheme(m.galleryDark ? m.darkTheme : m.lightTheme)
+    r.check("[colors] the picker sets a color, and choosing a theme keeps it", m.isOverridden("textPrimary", dark: false)
+            && both(C.textPrimary)[0] == "#ff0000")
+
+    try? Data().write(to: settingsURL.appendingPathExtension("bad"))
+    let broken: [String: Any] = ["colorOverrides": ["sidebar": ["light": "#zzz", "dark": 7], "accent": "no", "textPrimary": ["light": "#00ff00"]]]
+    let badURL = settingsURL.appendingPathExtension("bad")
+    try? PropertyListSerialization.data(fromPropertyList: broken, format: .xml, options: 0).write(to: badURL)
+    let bad = LmuxSettings(url: badURL)
+    r.check("[colors] malformed hex strings in the plist are ignored", bad.colorOverrides == ["textPrimary": ["light": "#00ff00"]]
+            && both(C.sidebarTint) == ["#eceff4", "#292e39"], "\(bad.colorOverrides)")
+
+    c.setTerminalColor("background", hex: "#123456")
+    r.check("[colors] a terminal background override lands in the config file and is live", config().contains("background = #123456")
+            && c.runtime.background.map(hexOf) == "#123456", config())
+    c.setTerminalColor("palette.1", hex: "#aa0000")
+    c.setTerminalColor("palette.2", hex: "#00aa00")
+    c.setTerminalColor("palette.1", hex: nil)
+    r.check("[colors] ANSI entries are set and reset one by one", !config().contains("palette = 1=") && config().contains("palette = 2=#00aa00"), config())
+    c.setTerminalColor("background", hex: nil)
+    r.check("[colors] …and reset removes it", !config().contains("background = #123456"), config())
+    m.resetAllColors()
+    r.check("[colors] Reset All Colors resets app colors and keeps the config file's terminal colors", c.settings.colorOverrides.isEmpty
+            && config().contains("palette = 2=#00aa00") && both(C.textPrimary) == ["#2e3440", "#eceff4"], config())
+    c.setTerminalColor("palette.2", hex: nil)
+}
+
+/// Remote hosts rarely know `xterm-ghostty`, and the sidebar's 1 s tick must be nearly free.
+@MainActor
+func checkSSH(_ r: Report, _ c: LmuxController, _ cfgURL: URL) async {
+    r.section = "ssh"
+    func paneTerm() async -> String {
+        let pane = c.newWorkspace().panes[0]
+        _ = await sinks.waitReady(pane.id)
+        let env = (try? String(contentsOf: sinks.dir.appendingPathComponent("\(pane.id).env"), encoding: .utf8)) ?? ""
+        return env.split(separator: "\n").first { $0.hasPrefix("TERM=") }.map { String($0.dropFirst(5)) } ?? "-"
+    }
+    let before = (try? String(contentsOf: cfgURL, encoding: .utf8)) ?? ""
+    let term = await paneTerm()
+    r.check("[ssh] a pane's TERM is one remote hosts know (xterm-256color)", term == "xterm-256color", term)
+    try? (before + "\nterm = xterm-ghostty\n").write(to: cfgURL, atomically: true, encoding: .utf8)
+    _ = c.runtime.reloadConfig()
+    let own = await paneTerm()
+    r.check("[ssh] a user's own term setting wins", own == "xterm-ghostty", own)
+    try? before.write(to: cfgURL, atomically: true, encoding: .utf8)
+    _ = c.runtime.reloadConfig()
+
+    while c.model.workspaces.count < 4 { _ = await paneTerm() }
+    await sleepMs(1500)  // the panes' output settles
+    c.refreshRows()
+    var reads = c.rowReads
+    c.refreshRows()
+    r.check("[ssh] a tick with unchanged panes reads no screen", c.rowReads == reads, "\(c.rowReads - reads) reads")
+    let clock = ContinuousClock()
+    var costs: [Double] = []
+    reads = c.rowReads
+    for _ in 0..<20 {
+        let d = clock.measure { c.refreshRows() }
+        costs.append(Double(d.components.attoseconds) / 1e15 + Double(d.components.seconds) * 1000)
+    }
+    let median = costs.sorted()[costs.count / 2]
+    let n = c.model.workspaces.count
+    print("INFO  [ssh] tick with \(n) workspaces: median \(String(format: "%.3f", median)) ms, \(c.rowReads - reads) screen reads in 20 ticks")
+    r.check("[ssh] one tick with 4+ idle workspaces costs under 2 ms", median < 2, "\(median) ms, \(n) workspaces")
 }
 
 /// `--settings-shots D`: each Settings tab and the cmux import sheet, light and dark, offscreen.

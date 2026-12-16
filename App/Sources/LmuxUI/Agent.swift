@@ -130,9 +130,11 @@ extension LmuxController {
         case .userPromptSubmit:
             pane.promptAt = ProcessInfo.processInfo.systemUptime
             promptSubmitted(pane, prompt: e.prompt)
+            if let l = e.prompt.flatMap(Self.rowLine) { pane.lastLine = l }
             attended(pane)
         case .stop where !e.isSubagent:
             pane.lastReply = e.lastAssistantMessage
+            if let l = e.lastAssistantMessage.flatMap(Self.rowLine) { pane.lastLine = l }
             pane.lastReplyAt = ProcessInfo.processInfo.systemUptime
             scheduleTitleRefresh(pane)
             history.scheduleRefresh()
@@ -277,6 +279,7 @@ extension LmuxController {
         forgetCodexReport(pane)
         pane.claudeSessionID = nil
         pane.lastReply = nil
+        pane.lastLine = nil
         pane.claudePID = nil
         pane.resumeCommand = nil
         pane.resumeEnvironment = [:]

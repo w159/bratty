@@ -92,6 +92,10 @@ public enum LmuxConfig {
         // ⇧⌘J is lmux's "next pane that needs input"; Ghostty's default binds it to
         // write_screen_file:paste. Unbound here, before the user's config, so a user binding still wins.
         before.append("keybind = super+shift+j=unbind")
+        // Remote hosts rarely have the xterm-ghostty terminfo: ssh there lost all colors and line
+        // editing. Ghostty's ssh-env / ssh-terminfo features need a `ghostty` binary next to the app's
+        // executable, which lmux does not ship. User value wins.
+        if !userSets("term") { before.append("term = xterm-256color") }
         before += hangulRanges.map { "font-codepoint-map = \($0)=\(defaultFontFamily)" }
         var after: [String] = []
         if fontProfile == .korean && !userSets("font-family") {

@@ -177,7 +177,7 @@ public final class PaneView: FlippedView {
         super.init(frame: NSRect(x: 0, y: 0, width: 400, height: 300))
         header.isHidden = true
         addSubview(header)
-        addSubview(pane.surface)
+        addSubview(pane.content?.view ?? pane.surface)
         addSubview(scroller)
         addSubview(overlay)
         addSubview(ring)
@@ -194,7 +194,8 @@ public final class PaneView: FlippedView {
         header.frame = NSRect(x: 0, y: 0, width: bounds.width, height: header.isHidden ? 0 : hh)
         tabStrip?.frame = NSRect(x: 0, y: 0, width: bounds.width, height: hh)
         let sf = NSRect(x: 0, y: hh, width: bounds.width, height: max(0, bounds.height - hh))
-        pane?.surface.frame = sf
+        (pane?.content?.view ?? pane?.surface)?.frame = sf
+        scroller.isHidden = pane?.content != nil
         scroller.frame = sf
         overlay.frame = sf
         ring.frame = bounds
