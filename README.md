@@ -73,13 +73,7 @@ The full list is in [docs/features.md](docs/features.md). Changes made in this f
 
 Download [lmux-arm64.dmg](https://github.com/w159/lmux/releases/latest/download/lmux-arm64.dmg), open it and drag lmux.app to Applications. Older versions and the zip are on [Releases](https://github.com/w159/lmux/releases). It needs macOS 14 or later on Apple silicon.
 
-Releases are signed with a Developer ID but are not notarized, so run this once after copying the app:
-
-```sh
-xattr -dr com.apple.quarantine /Applications/lmux.app
-```
-
-From then on, **lmux, Check for Updates...** installs newer releases.
+Releases are signed with a Developer ID and notarized by Apple. After the first install, **lmux, Check for Updates...** installs newer releases.
 
 To build from source, run `scripts/bootstrap.sh` once and then `App/scripts/bundle.sh`. Details are in [App/README.md](App/README.md).
 

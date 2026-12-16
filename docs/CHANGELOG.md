@@ -4,6 +4,10 @@ Changes made in this fork, newest first. Upstream history is in the git log.
 
 ## Unreleased
 
+## 0.3.2 (2026-12-16)
+
+- Releases are notarized and stapled, so macOS opens a downloaded lmux without the `xattr` step.
+
 ## 0.3.1 (2026-12-16)
 
 - App icon: dark purple by default; Settings has an App Icon grid with six icons that sets the Dock icon while lmux runs.
