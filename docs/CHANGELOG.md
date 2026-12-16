@@ -4,6 +4,8 @@ Changes made in this fork, newest first. Upstream history is in the git log.
 
 ## Unreleased
 
+- README: download, release and star links point at `w159/lmux`; Homebrew instructions and the language bar are gone; the twelve translated READMEs are removed; the network FAQ answer matches the app.
+
 ## 0.3.0 (2026-12-16)
 
 First release of the fork.

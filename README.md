@@ -12,7 +12,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/sooftware/lmux/releases/latest/download/lmux-arm64.dmg">
+  <a href="https://github.com/w159/lmux/releases/latest/download/lmux-arm64.dmg">
     <picture>
       <source media="(prefers-color-scheme: dark)" srcset="assets/download-macos-dark.svg">
       <img src="assets/download-macos.svg" alt="Download app for macOS" width="146" height="60">
@@ -21,18 +21,14 @@
 </p>
 
 <p align="center">
-  English | <a href="README.ko.md">한국어</a> | <a href="README.zh-CN.md">简体中文</a> | <a href="README.zh-TW.md">繁體中文</a> | <a href="README.ja.md">日本語</a> | <a href="README.es.md">Español</a> | <a href="README.de.md">Deutsch</a> | <a href="README.fr.md">Français</a> | <a href="README.it.md">Italiano</a> | <a href="README.pt-BR.md">Português (Brasil)</a> | <a href="README.ru.md">Русский</a> | <a href="README.tr.md">Türkçe</a> | <a href="README.vi.md">Tiếng Việt</a>
-</p>
-
-<p align="center">
   <img src="https://img.shields.io/badge/macOS-14%2B-2E3440?logo=apple&logoColor=white" alt="macOS 14+">
   <img src="https://img.shields.io/badge/built%20on-libghostty-5E81AC" alt="built on libghostty">
-  <a href="https://github.com/sooftware/lmux/releases/latest"><img src="https://img.shields.io/github/v/release/sooftware/lmux?label=release&color=88C0D0" alt="latest release"></a>
+  <a href="https://github.com/w159/lmux/releases/latest"><img src="https://img.shields.io/github/v/release/w159/lmux?label=release&color=88C0D0" alt="latest release"></a>
   <img src="https://img.shields.io/badge/license-MIT-A3BE8C" alt="MIT">
 </p>
 
 <p align="center">
-  <code>brew install --cask sooftware/tap/lmux</code> · macOS 14+, Apple silicon
+  macOS 14+, Apple silicon
 </p>
 
 <p align="center">
@@ -75,7 +71,7 @@ Terminal apps these days ship with a browser, SSH workspaces, even PR badges. Wi
   One click brings over your theme, fonts, shortcuts and even your open workspaces and splits, with their Claude and Codex sessions resumed. It works like a new browser importing your bookmarks from Chrome. If you change your mind, Undo Import puts it all back.
 
 - **Korean input that just works.**<br>
-  I'm a Korean developer, so this one's personal. No dropped or mangled syllables while you type, and Hangul takes up exactly two cells. Japanese and Chinese (Pinyin, Zhuyin) [got the same treatment](https://lmux.dev/docs/korean-input/#chinese-and-japanese-input): the caret shows inside the text you're composing, arrow keys stay with the IME, and `⌃C` is still Ctrl+C. [한국어로 보기 →](https://lmux.dev/docs/ko/)
+  I'm a Korean developer, so this one's personal. No dropped or mangled syllables while you type, and Hangul takes up exactly two cells. Japanese and Chinese (Pinyin, Zhuyin) [got the same treatment](docs/src/korean-input.md#chinese-and-japanese-input): the caret shows inside the text you're composing, arrow keys stay with the IME, and `⌃C` is still Ctrl+C.
 
 It also has tabs in every pane, session titles from Claude Code, 26 themes and copy-as-markdown. See **[all features](docs/features.md)** for the rest.
 
@@ -83,24 +79,26 @@ It also has tabs in every pane, session titles from Claude Code, 26 themes and c
 
 ### Download
 
-<a href="https://github.com/sooftware/lmux/releases/latest/download/lmux-arm64.dmg">
+<a href="https://github.com/w159/lmux/releases/latest/download/lmux-arm64.dmg">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="assets/download-macos-dark.svg">
     <img src="assets/download-macos.svg" alt="Download app for macOS" width="146" height="60">
   </picture>
 </a>
 
-Open the .dmg and drag lmux.app to Applications. The zip and older versions are on [GitHub Releases](https://github.com/sooftware/lmux/releases).
+Open the .dmg and drag lmux.app to Applications. The zip and older versions are on [GitHub Releases](https://github.com/w159/lmux/releases).
 
-### Homebrew
+This build is signed with a Developer ID but is not notarized, so run this once after copying it to Applications:
 
 ```sh
-brew install --cask sooftware/tap/lmux
+xattr -dr com.apple.quarantine /Applications/lmux.app
 ```
+
+After that, **lmux, Check for Updates...** installs newer releases from this repository.
 
 macOS 14+ on Apple silicon. To build from source, see [App/README.md](App/README.md).
 
-Docs: [lmux.dev/docs](https://lmux.dev/docs/)
+Docs: [all features](docs/features.md) and the pages under [docs/src](docs/src/).
 
 ## Usage
 
@@ -181,7 +179,7 @@ Anything from typo fixes to whole modules is welcome, as long as it fits the rul
 ## FAQ
 
 **Is this a cmux fork?**
-> No. It's the same idea with a smaller scope, written from scratch and MIT licensed. There's no cmux code in this repo. Here's [how lmux and cmux differ](https://lmux.dev/docs/vs-cmux/).
+> No. It's the same idea with a smaller scope, written from scratch and MIT licensed. There's no cmux code in this repo. Here's [how lmux and cmux differ](docs/src/vs-cmux.md).
 
 **Why not Ghostty and tmux?**
 > That's what I used before cmux, and it's a fine setup. But it can't give you a sidebar that knows which agent is waiting on you, a prompt you can take back, or Claude and Codex sessions that resume by themselves after a relaunch. lmux is basically libghostty plus those three things.
@@ -193,9 +191,9 @@ Anything from typo fixes to whole modules is welcome, as long as it fits the rul
 > Any CLI runs in it. Resume, History and the hover actions are built for Claude Code and Codex, the two I live in, but any agent gets status and notifications by reporting its state the way Codex does, with one escape sequence (OSC 7501): `printf '\e]7501;state=blocked:app=my-agent\e\\'`, printed by `my-agent` itself ([how](docs/agents.md#any-agent-osc-7501)). Linux and Windows, no. lmux is native AppKit on libghostty, and a port would be a different app.
 
 **Does it phone home?**
-> No. lmux makes no network calls at all. No telemetry, no crash reports, not even an update check (Homebrew does that). Everything it writes to disk, and how to remove it, is listed in [one paragraph on the features page](docs/features.md#what-does-lmux-write-to-disk-and-how-do-i-remove-it).
+> No. There is no telemetry, no crash reporting and no background update check. lmux uses the network only when you ask it to: **Check for Updates...** reads this repository's latest release on GitHub, a browser tab loads the pages you open, and Remote Files talks to the host you are already connected to over ssh. Everything it writes to disk, and how to remove it, is listed in [one paragraph on the features page](docs/features.md#what-does-lmux-write-to-disk-and-how-do-i-remove-it).
 
-More questions: [FAQ](https://lmux.dev/docs/faq/)
+More questions: [FAQ](docs/src/faq.md)
 
 ## Acknowledgements
 
@@ -205,7 +203,7 @@ More questions: [FAQ](https://lmux.dev/docs/faq/)
 
 <p align="center">
   If lmux ever let you take back a prompt you sent to the wrong pane, a star helps other people find the project.<br><br>
-  <a href="https://github.com/sooftware/lmux"><img src="https://img.shields.io/github/stars/sooftware/lmux?style=social" alt="Star lmux on GitHub"></a>
+  <a href="https://github.com/w159/lmux"><img src="https://img.shields.io/github/stars/w159/lmux?style=social" alt="Star lmux on GitHub"></a>
 </p>
 
 <sub>MIT. Not affiliated with cmux, Ghostty, Anthropic or OpenAI; their names are used only to describe what lmux works with. Third-party licenses are in <a href="App/THIRD_PARTY_NOTICES.md">THIRD_PARTY_NOTICES</a>, also shipped inside lmux.app.</sub>
