@@ -15,7 +15,7 @@ final class ColorView: NSView {
     required init?(coder: NSCoder) { fatalError() }
     override func draw(_ dirtyRect: NSRect) {
         color.setFill()
-        bounds.intersection(dirtyRect).fill()  // views don't clip to bounds on macOS 14+
+        bounds.intersection(dirtyRect).fill()  // views don't clip to bounds on macOS 26 or later
     }
 }
 

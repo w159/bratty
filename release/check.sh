@@ -93,20 +93,31 @@ if [[ $STAPLE_STATUS -ne 0 ]]; then
 fi
 
 echo ""
-echo "== lipo -info (architectures) =="
+echo "== lipo -info (architectures; lmux is Apple silicon only, so exactly arm64) =="
+# Fails the whole check unless lipo reports exactly "arm64" for the file.
+require_arm64_only() {
+  local archs
+  archs="$(lipo -archs "$1")"
+  echo "$1: $archs"
+  if [[ "$archs" != "arm64" ]]; then
+    echo "error: $1 is [$archs], expected exactly arm64" >&2
+    exit 1
+  fi
+}
 EXECUTABLE="$APP_PATH/Contents/MacOS/lmux"
-if [[ -f "$EXECUTABLE" ]]; then
-  echo "Contents/MacOS/lmux:"
-  lipo -info "$EXECUTABLE"
-else
-  echo "warning: $EXECUTABLE not found" >&2
-fi
+# A release without its executable fails (a missing file is not "no wrong architecture").
+require_file() {
+  [[ -f "$1" ]] || { echo "error: $1 not found" >&2; exit 1; }
+}
+require_file "$EXECUTABLE"
+require_arm64_only "$EXECUTABLE"
 for name in lmux lmux-hook; do
   bin="$APP_PATH/Contents/Resources/bin/$name"
-  if [[ -f "$bin" ]]; then
-    echo "Contents/Resources/bin/$name:"
-    lipo -info "$bin"
-  fi
+  [[ ! -f "$bin" ]] || require_arm64_only "$bin"
+done
+# The GhosttyKit static library, when this checkout has it built.
+for lib in "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"/App/Frameworks/GhosttyKit.xcframework/*/*.a; do
+  [[ ! -f "$lib" ]] || require_arm64_only "$lib"
 done
 
 if [[ "$TARGET" == *.dmg ]]; then

@@ -94,14 +94,14 @@ func runZoomClearReorder() async -> Int32 {
     guard let p2 = c.split(p1, .right) else { r.check("split", false); return finish(r, c) }
     _ = await waitFor(5) { p2.surface.foregroundPID > 0 }
     r.check("split right: two panes, the new one focused", ws.panes.count == 2 && ws.focusedPane === p2)
-    c.validateMenuItem(c.splitZoomMenuItem!)
+    _ = c.validateMenuItem(c.splitZoomMenuItem!)
     r.check("menu starts \"Zoom Split\"", c.splitZoomMenuItem?.title == "Zoom Split", c.splitZoomMenuItem?.title ?? "nil")
 
     c.toggleSplitZoom()
     r.check("⌘-method zooms the focused pane", ws.zoomedPane === p2 && ws.isZoomed)
     r.check("…the other pane is out of the window and stops rendering", p1.surface.window == nil && !p1.surface.occlusionVisible)
     r.check("…the zoomed pane renders", p2.surface.window != nil && p2.surface.occlusionVisible)
-    c.validateMenuItem(c.splitZoomMenuItem!)
+    _ = c.validateMenuItem(c.splitZoomMenuItem!)
     r.check("menu flips to \"Unzoom Split\"", c.splitZoomMenuItem?.title == "Unzoom Split", c.splitZoomMenuItem?.title ?? "nil")
     c.menuToggleSplitZoom(nil)
     r.check("the menu action unzooms back", !ws.isZoomed && p1.surface.window != nil && p2.surface.window != nil)

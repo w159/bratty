@@ -14,7 +14,7 @@ Walk the person through it step by step. Ask before changing any file, show them
 
 ## Requirements
 
-- macOS 14 (Sonoma) or later, Apple silicon. Check with `sw_vers -productVersion` and `uname -m` (must print `arm64`).
+- macOS 26 or later, Apple silicon. Check with `sw_vers -productVersion` and `uname -m` (must print `arm64`).
 - Not for Linux or Windows.
 
 ## Install

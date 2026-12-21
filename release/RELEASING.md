@@ -8,6 +8,7 @@ or local paths in it.
 
 ## 0. Prerequisites (one-time)
 
+- [ ] **An Apple silicon Mac on macOS 26 or later** with a full Xcode (Swift 6.2 tools or newer). lmux ships arm64 only; `release/check.sh` fails on any other architecture.
 - [ ] **Apple Developer Program membership** ($99/yr) — https://developer.apple.com/programs/
       Required for a Developer ID (and for notarization). Without it you can
       only ad-hoc sign, which Gatekeeper blocks for everyone else (see

@@ -336,7 +336,40 @@ open class SurfaceView: NSView, NSTextInputClient {
         guard self.focused != focused else { return }
         self.focused = focused
         ghostty_surface_set_focus(surface, focused)
+        applyDrawInterval()
         onFocusChange?(focused)
+    }
+
+    /// lmux: power state of the app, set by the controller: every pane draws at most once a second.
+    public var relaxedDraw = false {
+        didSet { if relaxedDraw != oldValue { applyDrawInterval() } }
+    }
+
+    /// lmux: the least time between two frames: none for the focused pane of an app with power to
+    /// spare, 250 ms for another visible pane, 1 s while relaxed. The last state is always drawn.
+    public var drawInterval: UInt32 { relaxedDraw ? 1000 : (focused ? 0 : 250) }
+    private var drawBoost: DispatchWorkItem?
+
+    private func applyDrawInterval() {
+        guard let surface, drawBoost == nil else { return }  // a boost restores it when it ends
+        ghostty_surface_set_draw_interval(surface, drawInterval)
+    }
+
+    /// lmux: typing, pasting or a key sent to a throttled pane draws at once (and for the next
+    /// second, so the echo of a burst of keys does too), then the cap comes back.
+    private func inputBoost() {
+        guard let surface, drawInterval > 0 else { return }
+        if drawBoost == nil { ghostty_surface_set_draw_interval(surface, 0) }
+        drawBoost?.cancel()
+        let end = DispatchWorkItem { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.drawBoost = nil
+                self.applyDrawInterval()
+            }
+        }
+        drawBoost = end
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1, execute: end)
     }
 
     /// lmux: tell libghostty whether the surface is visible (hidden workspaces
@@ -373,6 +406,7 @@ open class SurfaceView: NSView, NSTextInputClient {
     /// "\n" presses Return. Used by `lmux send`.
     public func sendText(_ text: String) {
         guard let surface else { return }
+        inputBoost()
         var chunk = ""
         func flush() {
             guard !chunk.isEmpty else { return }
@@ -543,6 +577,7 @@ open class SurfaceView: NSView, NSTextInputClient {
 
     open override func mouseDown(with event: NSEvent) {
         guard let surface = self.surface, !inputHeld else { return }
+        inputBoost()
         let mods = Ghostty.ghosttyMods(event.modifierFlags)
         ghostty_surface_mouse_button(surface, GHOSTTY_MOUSE_PRESS, GHOSTTY_MOUSE_LEFT, mods)
     }
@@ -550,6 +585,7 @@ open class SurfaceView: NSView, NSTextInputClient {
     open override func mouseUp(with event: NSEvent) {
         prevPressureStage = 0
         guard let surface = self.surface, !inputHeld else { return }
+        inputBoost()
         let mods = Ghostty.ghosttyMods(event.modifierFlags)
         ghostty_surface_mouse_button(surface, GHOSTTY_MOUSE_RELEASE, GHOSTTY_MOUSE_LEFT, mods)
         ghostty_surface_mouse_pressure(surface, 0, 0)
@@ -557,12 +593,14 @@ open class SurfaceView: NSView, NSTextInputClient {
 
     open override func otherMouseDown(with event: NSEvent) {
         guard let surface = self.surface, event.buttonNumber == 2, !inputHeld else { return }
+        inputBoost()
         let mods = Ghostty.ghosttyMods(event.modifierFlags)
         ghostty_surface_mouse_button(surface, GHOSTTY_MOUSE_PRESS, GHOSTTY_MOUSE_MIDDLE, mods)
     }
 
     open override func otherMouseUp(with event: NSEvent) {
         guard let surface = self.surface, event.buttonNumber == 2, !inputHeld else { return }
+        inputBoost()
         let mods = Ghostty.ghosttyMods(event.modifierFlags)
         ghostty_surface_mouse_button(surface, GHOSTTY_MOUSE_RELEASE, GHOSTTY_MOUSE_MIDDLE, mods)
     }
@@ -570,6 +608,7 @@ open class SurfaceView: NSView, NSTextInputClient {
     open override func rightMouseDown(with event: NSEvent) {
         if inputHeld { return }
         guard let surface = self.surface else { return super.rightMouseDown(with: event) }
+        inputBoost()
         let mods = Ghostty.ghosttyMods(event.modifierFlags)
         if ghostty_surface_mouse_button(surface, GHOSTTY_MOUSE_PRESS, GHOSTTY_MOUSE_RIGHT, mods) { return }
         super.rightMouseDown(with: event)
@@ -578,6 +617,7 @@ open class SurfaceView: NSView, NSTextInputClient {
     open override func rightMouseUp(with event: NSEvent) {
         if inputHeld { return }
         guard let surface = self.surface else { return super.rightMouseUp(with: event) }
+        inputBoost()
         let mods = Ghostty.ghosttyMods(event.modifierFlags)
         if ghostty_surface_mouse_button(surface, GHOSTTY_MOUSE_RELEASE, GHOSTTY_MOUSE_RIGHT, mods) { return }
         super.rightMouseUp(with: event)
@@ -605,6 +645,9 @@ open class SurfaceView: NSView, NSTextInputClient {
         onMouseMove?(pos)
         if hoverURL != nil { onLinkHover?(hoverURL, pos) }
         if inputHeld { return }
+        // A drag (selection) or a program that asked for mouse reports draws at once; plain hover
+        // does not, or the cap would lift whenever the pointer crosses a pane.
+        if NSEvent.pressedMouseButtons != 0 || ghostty_surface_mouse_captured(surface) { inputBoost() }
         ghostty_surface_mouse_pos(surface, pos.x, frame.height - pos.y, Ghostty.ghosttyMods(event.modifierFlags))
     }
 
@@ -614,6 +657,7 @@ open class SurfaceView: NSView, NSTextInputClient {
 
     open override func scrollWheel(with event: NSEvent) {
         guard let surface, !inputHeld else { return }
+        inputBoost()
         var x = event.scrollingDeltaX
         var y = event.scrollingDeltaY
         let precision = event.hasPreciseScrollingDeltas
@@ -655,6 +699,7 @@ open class SurfaceView: NSView, NSTextInputClient {
     open override func keyDown(with event: NSEvent) {
         Self.keyDownProbe?()
         hadUserInput = true
+        inputBoost()
         if inputHeld { NSSound.beep(); return }
         // lmux: overlays (confirm cards) see the key first.
         if let k = keyInterceptor, k(event) { return }
@@ -1089,6 +1134,7 @@ open class SurfaceView: NSView, NSTextInputClient {
         text: String
     ) -> Bool {
         guard let surface = self.surface else { return false }
+        inputBoost()
 
         var key_ev = ghostty_input_key_s()
         key_ev.action = action
@@ -1125,6 +1171,7 @@ open class SurfaceView: NSView, NSTextInputClient {
     /// with control for Ctrl-C, ↑ 0x7E with shift), encoded by libghostty like a real key press.
     public func sendKey(keyCode: UInt32, codepoint: UInt32, text: String? = nil, control: Bool = false, shift: Bool = false) {
         guard let surface else { return }
+        inputBoost()
         var ev = ghostty_input_key_s()
         ev.action = GHOSTTY_ACTION_PRESS
         ev.keycode = keyCode
@@ -1149,6 +1196,7 @@ open class SurfaceView: NSView, NSTextInputClient {
         hadUserInput = true
         let len = text.utf8CString.count
         guard len > 0 else { return }
+        inputBoost()
         text.withCString { ptr in ghostty_surface_text(surface, ptr, UInt(len - 1)) }
     }
 
@@ -1283,13 +1331,16 @@ open class SurfaceView: NSView, NSTextInputClient {
         guard let surface else { return false }
         var tty = ""
         let end = Date().addingTimeInterval(timeout)
+        // Backs off 1 ms -> 50 ms (libghostty offers no event for "the pty is open").
+        var wait: useconds_t = 1_000
         while tty.isEmpty {
             let s = ghostty_surface_tty_name(surface)
             if let p = s.ptr, s.len > 0 { tty = String(decoding: UnsafeRawBufferPointer(start: p, count: Int(s.len)), as: UTF8.self) }
             ghostty_string_free(s)
             if tty.isEmpty {
                 guard Date() < end else { return false }
-                usleep(500)
+                usleep(wait)
+                wait = min(wait * 2, 50_000)
             }
         }
         if !tty.hasPrefix("/") { tty = "/dev/" + tty }
@@ -1298,7 +1349,8 @@ open class SurfaceView: NSView, NSTextInputClient {
         // Off the main thread: a write blocks until libghostty's IO thread drains the pty, which
         // may itself wait for the main thread (its mailbox).
         let bytes = Array(text.utf8)
-        DispatchQueue.global(qos: .userInitiated).async {
+        // .utility: nobody waits on this write (the call has returned true already).
+        DispatchQueue.global(qos: .utility).async {
             defer { Darwin.close(fd) }
             bytes.withUnsafeBytes { buf in
                 var off = 0

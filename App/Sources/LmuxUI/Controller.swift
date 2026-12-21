@@ -125,6 +125,12 @@ public final class LmuxController: NSObject, NSWindowDelegate {
     var rowTick: DispatchSourceTimer?
     /// Tests: screen reads made for the sidebar rows' line 2.
     var rowReads = 0
+    /// Process lookups by the row tick, and the foreground group each pane had at the last one.
+    var rowLookups = 0
+    /// What a pane looked like at its last process lookup: a changed foreground group, title or cwd
+    /// means the job may have changed (`exec vim` keeps the group but retitles the pane).
+    struct RowKey: Equatable { var group: pid_t; var title: String; var cwd: String? }
+    private var rowGroups: [String: RowKey] = [:]
     /// What each row's pane looked like at its last read.
     private var rowPrints: [String: [Double]] = [:]
     /// Observer that presents a deferred sheet once the window is key (see presentWhenWindowIsUp).
@@ -198,6 +204,12 @@ public final class LmuxController: NSObject, NSWindowDelegate {
     var attentionDelay: TimeInterval?
     var attentionClock: (() -> Date)?
     var reduceMotionOverride: Bool?
+    /// Tests: what the power state reads (app active, Low Power Mode, thermal state).
+    var appActiveOverride: Bool?
+    var lowPowerOverride: Bool?
+    var thermalOverride: ProcessInfo.ThermalState?
+    /// Seconds between row ticks, as last scheduled (tests).
+    var rowTickInterval: TimeInterval = 1
     var settingsModel: SettingsModel?
     /// The cmux import sheet's model (headless: built, never shown) and the window frame it applied.
     var cmuxImportModel: CmuxImportModel?
@@ -282,6 +294,7 @@ public final class LmuxController: NSObject, NSWindowDelegate {
                                                queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.applySecureInput() }
         }
+        observePower()
         if !headless { secureKeyboardEntry = UserDefaults.standard.bool(forKey: "secureKeyboardEntry") }
         // lmux's own settings (Settings window, cmux import). System appearance leaves NSApp's alone.
         if settings.appearance != .system { applyAppearance() }
@@ -338,7 +351,6 @@ public final class LmuxController: NSObject, NSWindowDelegate {
             // A compact (empty) toolbar gives a ~38-40pt titlebar with the
             // traffic lights vertically centered in it.
             let tb = NSToolbar(identifier: "lmux.titlebar")
-            tb.showsBaselineSeparator = false
             w.toolbar = tb
             w.toolbarStyle = .unifiedCompact
         }
@@ -443,6 +455,7 @@ public final class LmuxController: NSObject, NSWindowDelegate {
     func syncOcclusion() {
         updatePulseMotion()
         syncRowTick()
+        syncDrawPower()
         updateAttention()  // (seen again: the selected row is being looked at)
         let shown = windowShown, keeps = windowKeepsFrames
         for ws in model.workspaces {
@@ -456,14 +469,25 @@ public final class LmuxController: NSObject, NSWindowDelegate {
         }
     }
 
-    private func syncRowTick() {
+    /// Relaxed (background, Low Power Mode, hot): every pane draws at most once a second.
+    func syncDrawPower() {
+        let relaxed = powerState.relaxed
+        for ws in model.workspaces { for p in ws.terminalPanes { p.surface.relaxedDraw = relaxed } }
+    }
+
+    func syncRowTick() {
         guard windowShown else { rowTick?.cancel(); rowTick = nil; return }
-        guard rowTick == nil else { return }
-        let t = DispatchSource.makeTimerSource(queue: .main)
-        t.schedule(deadline: .now() + 1, repeating: 1, leeway: .milliseconds(200))
-        t.setEventHandler { [weak self] in MainActor.assumeIsolated { self?.refreshRows() } }
-        t.resume()
-        rowTick = t
+        // Relaxed (Low Power Mode, hot, app in the background): every 5 s, 1 s leeway.
+        let relaxed = powerState.relaxed
+        let every: TimeInterval = relaxed ? 5 : 1
+        if rowTick == nil {
+            let t = DispatchSource.makeTimerSource(queue: .main)
+            t.setEventHandler { [weak self] in MainActor.assumeIsolated { self?.refreshRows() } }
+            t.resume()
+            rowTick = t
+        } else if rowTickInterval == every { return }
+        rowTickInterval = every
+        rowTick?.schedule(deadline: .now() + every, repeating: every, leeway: relaxed ? .seconds(1) : .milliseconds(200))
     }
 
     /// Spinner and line 2 for plain shells: there is no output signal for a hidden pane, so look.
@@ -477,9 +501,16 @@ public final class LmuxController: NSObject, NSWindowDelegate {
         guard windowShown, model.sidebarVisible else { return }
         for ws in model.workspaces where !model.isHidden(ws) {
             for p in ws.terminalPanes {
-                let busy = !p.runsClaude && p.programApp == nil
-                    && runningProcess(p).map { !["claude", "codex"].contains($0) } ?? false
-                if p.shellBusy != busy { p.shellBusy = busy }
+                // The same foreground group, title and cwd as last tick is the same job: no process lookup.
+                let fg = p.surface.foregroundPID
+                let key = RowKey(group: fg, title: p.title, cwd: p.cwd)
+                if fg > 0, rowGroups[p.id] == key {} else {
+                    rowGroups[p.id] = key
+                    rowLookups += 1
+                    let busy = !p.runsClaude && p.programApp == nil
+                        && runningProcess(p).map { !["claude", "codex"].contains($0) } ?? false
+                    if p.shellBusy != busy { p.shellBusy = busy }
+                }
             }
             guard let p = ws.primary, p.content == nil else { continue }
             // An agent's row is written by its hooks; forget the print so its exit reads afresh.
@@ -615,6 +646,7 @@ public final class LmuxController: NSObject, NSWindowDelegate {
                                   environment: env, initialInput: initialInput)
         let surface = SurfaceView(app: runtime.app!, options: opts)
         surface.focusDidChange(false)
+        surface.relaxedDraw = powerState.relaxed  // (the one place a pane gets its surface)
         let pane = Pane(id: id, surface: surface)
         pane.cwd = validCwd
         if let c = validCwd { pane.branch = GitBranch.read(cwd: c) }

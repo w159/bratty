@@ -123,6 +123,13 @@ func runUpdater() async -> Int32 {
     let release = parsed ?? noZip
     var env = world(root, payload: empty)
     r.check("a newer release is offered", (try? await Updater.check(env)) == .available(release))
+    env.architecture = "arm64"
+    r.check("arm64 proceeds", (try? await Updater.check(env)) == .available(release))
+    env.architecture = "x86_64"
+    r.check("x86_64 refuses to check", await failure { _ = try await Updater.check(env) } == .unsupportedArchitecture)
+    r.check("x86_64 refuses to install",
+            await failure { try await Updater.install(release, env) } == .unsupportedArchitecture)
+    env.architecture = "arm64"
     env.version = "0.3.1"
     r.check("the same release is up to date", (try? await Updater.check(env)) == .upToDate("0.3.1"))
     for (status, expected) in [(404, Updater.Failure.noReleases), (403, .rateLimited), (429, .rateLimited)] {

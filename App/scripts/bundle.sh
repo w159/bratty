@@ -23,7 +23,7 @@ swift build -c "$CONFIG" --product lmux-cli
 BINDIR="$(swift build -c "$CONFIG" --show-bin-path)"
 BIN="$BINDIR/lmux"
 # AppKit keeps old behavior for a binary linked against an old SDK (⌘-drag in the sidebar breaks).
-# A toolchain without a full Xcode can record SDK 14.0 here whatever SDK it compiled with.
+# A toolchain without a full Xcode can record SDK 26.0 here whatever SDK it compiled with.
 SDK="$(otool -l "$BIN" | awk '/LC_BUILD_VERSION/ { b = 1 } b && $1 == "sdk" { print $2; exit }')"
 if [ "${SDK%%.*}" -lt 26 ] 2>/dev/null || [ -z "$SDK" ]; then
   echo "error: lmux was built against SDK ${SDK:-unknown}; set DEVELOPER_DIR to a full Xcode (26 or later)" >&2
@@ -86,13 +86,13 @@ cat > "$OUT/Contents/Info.plist" <<'PLIST'
 			<key>LSItemContentTypes</key><array><string>public.folder</string></array>
 		</dict>
 	</array>
-	<key>LSMinimumSystemVersion</key><string>14.0</string>
+	<key>LSMinimumSystemVersion</key><string>26.0</string>
+	<key>LSRequiresNativeExecution</key><true/>
 	<key>NSHumanReadableCopyright</key><string>Copyright © 2026 Soohwan Kim. MIT License.</string>
 	<key>NSHighResolutionCapable</key><true/>
 	<key>NSPrincipalClass</key><string>NSApplication</string>
 	<!-- Browser tabs: http://localhost dev servers load; App Transport Security stays on otherwise. -->
 	<key>NSAppTransportSecurity</key><dict><key>NSAllowsLocalNetworking</key><true/></dict>
-	<key>NSSupportsAutomaticGraphicsSwitching</key><true/>
 	<!-- TCC prompts for programs running in a pane are attributed to lmux; without these keys macOS
 	     denies (or kills) them silently. Same set and wording as Ghostty's macOS app. -->
 	<key>NSAppleEventsUsageDescription</key><string>A program running in lmux would like to use AppleScript.</string>

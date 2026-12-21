@@ -103,16 +103,18 @@ extension LmuxController {
     /// login item or `open -g`) is never shown: wait until the window is visible and key.
     func presentWhenWindowIsUp(_ body: @escaping (LmuxController) -> Void) {
         if window.isVisible, window.isKeyWindow { body(self); return }
-        var token: NSObjectProtocol?
-        token = NotificationCenter.default.addObserver(forName: NSWindow.didBecomeKeyNotification, object: window, queue: .main) {
+        // The closure reads the token back from `pendingSheetObserver` (it is main-actor state; a
+        // captured local would be a non-Sendable capture in a @Sendable closure).
+        if let old = pendingSheetObserver { NotificationCenter.default.removeObserver(old) }  // at most one
+        pendingSheetObserver = NotificationCenter.default.addObserver(forName: NSWindow.didBecomeKeyNotification, object: window, queue: .main) {
             [weak self] _ in
             MainActor.assumeIsolated {
-                if let token { NotificationCenter.default.removeObserver(token) }
                 guard let self else { return }
+                if let token = self.pendingSheetObserver { NotificationCenter.default.removeObserver(token) }
+                self.pendingSheetObserver = nil
                 body(self)
             }
         }
-        pendingSheetObserver = token
     }
 
     func presentMoveToApplications() {
@@ -324,25 +326,18 @@ struct HooksSheetView: View {
     }
 
     private var bodyText: Text {
+        // (Text + Text is deprecated in macOS 26: the path Text goes in as an interpolation.)
+        let path = Text(shownPath).font(.system(size: 11.5, design: .monospaced))
         if update {
-            return Text("The hooks in ") + Text(shownPath).font(.system(size: 11.5, design: .monospaced))
-                + Text(" run an lmux-hook from another copy of lmux, so the sidebar can’t show what \(agent.displayName) is doing. "
-                       + "Updating changes only that path; everything else in the file stays the same.")
+            return Text("The hooks in \(path) run an lmux-hook from another copy of lmux, so the sidebar can’t show what \(agent.displayName) is doing. Updating changes only that path; everything else in the file stays the same.")
         }
         if !install {
-            return Text("This is the exact change to ") + Text(shownPath).font(.system(size: 11.5, design: .monospaced))
-                + Text(". Everything else in the file stays byte for byte the same.")
+            return Text("This is the exact change to \(path). Everything else in the file stays byte for byte the same.")
         }
         if agent == .codex {
-            return Text("lmux adds a few hooks to ") + Text(shownPath).font(.system(size: 11.5, design: .monospaced))
-                + Text(" so the sidebar can show when Codex is running, done, or waiting on you. Codex asks once to trust "
-                       + "new hooks: choose “Trust all and continue” the next time it starts. "
-                       + "Uninstalling the hooks restores the file byte for byte.")
+            return Text("lmux adds a few hooks to \(path) so the sidebar can show when Codex is running, done, or waiting on you. Codex asks once to trust new hooks: choose “Trust all and continue” the next time it starts. Uninstalling the hooks restores the file byte for byte.")
         }
-        return Text("lmux adds a few hooks to ") + Text(shownPath).font(.system(size: 11.5, design: .monospaced))
-            + Text(" so the sidebar can show when Claude is running, done, or waiting on you. Claude runs exactly as before. "
-                   + "The first time an agent in another pane needs you, lmux sends a macOS notification, and macOS will ask you to allow it. "
-                   + "Uninstalling the hooks restores the file byte for byte.")
+        return Text("lmux adds a few hooks to \(path) so the sidebar can show when Claude is running, done, or waiting on you. Claude runs exactly as before. The first time an agent in another pane needs you, lmux sends a macOS notification, and macOS will ask you to allow it. Uninstalling the hooks restores the file byte for byte.")
     }
 
     private func tint(_ line: Substring) -> Color {

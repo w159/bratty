@@ -29,11 +29,9 @@ GHOSTTY_COMMIT="$(tr -d '[:space:]' < "$ROOT/GHOSTTY_COMMIT")"
 GHOSTTY_DIR="$ROOT/vendor/ghostty"
 
 ZIG_VERSION="0.17.0"
-case "$(uname -m)" in
-  arm64)  ZIG_ARCH="aarch64"; ZIG_SHA256="b607e9b9234790a008116ae5bdb71c6243b84b9fb42a53a9e70fde41c06c536a" ;;
-  x86_64) ZIG_ARCH="x86_64";  ZIG_SHA256="4f9a1c5269aa17ebda5e6d3c2b89d6cbf36f7d2b22a0306e9ab98f25f95529c6" ;;
-  *) echo "error: unsupported architecture $(uname -m)" >&2; exit 1 ;;
-esac
+# lmux is Apple silicon only, so there is no x86_64 Zig branch.
+[[ "$(uname -m)" == "arm64" ]] || { echo "error: lmux builds on Apple silicon (arm64) only; this machine is $(uname -m)" >&2; exit 1; }
+ZIG_ARCH="aarch64"; ZIG_SHA256="b607e9b9234790a008116ae5bdb71c6243b84b9fb42a53a9e70fde41c06c536a"
 ZIG_TARBALL="zig-$ZIG_ARCH-macos-$ZIG_VERSION.tar.xz"
 ZIG_URL="https://ziglang.org/download/$ZIG_VERSION/$ZIG_TARBALL"
 ZIG_DIR="$ROOT/.tools/zig"

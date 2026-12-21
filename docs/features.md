@@ -6,6 +6,7 @@ Everything lmux does, in one page. For the short version, see the [README](../RE
 
 - A 25 MB app on libghostty. Native Swift, no browser engine, no Electron, about ten settings.
 - Windows that are hidden, minimized or covered stop drawing. Nothing animates unless it means something, and what does animate runs on Core Animation, off the main thread.
+- A pane that isn't the focused one redraws at most 4 times a second, and while lmux is in the background, in Low Power Mode or running hot every pane redraws at most once a second (the sidebar rows refresh every 5 s, with no animations). The last state always lands, and typing, scrolling or clicking in a pane lifts its cap at once.
 - CI fails any change that pushes idle CPU over budget, both with idle shells and with agents running. Busy cases have budgets too: agents working in hidden panes, hook events, spinner titles, restoring 120 workspaces and History's first index.
 - Numbers and methodology: [scripts/BENCH.md](../scripts/BENCH.md).
 
@@ -146,6 +147,8 @@ The hooks go in `~/.codex/hooks.json` (or `$CODEX_HOME/hooks.json`), and Codex a
 - **Clear Browsing Data…** removes all cookies and site data. Browser tabs are not restored after a relaunch.
 
 ## Updates
+
+lmux runs on Apple silicon with macOS 26 or later; on any other architecture it neither offers nor installs an update.
 
 - **lmux, Check for Updates…** looks at the latest release of `w159/lmux` on GitHub. lmux contacts the network only when you choose it; there is no background check.
 - Before installing, lmux checks the download's SHA-256, its code signature, and that it is signed by the same Developer ID team as the running app and is a newer version. A build without a Developer ID signature (a local dev build) cannot update itself and offers the release page instead.

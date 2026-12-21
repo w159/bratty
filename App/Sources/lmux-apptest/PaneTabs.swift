@@ -112,7 +112,7 @@ func runPaneTabs() async -> Int32 {
                 "strip \(luma(one?.background)) terminal \(luma(t1.surface.terminalBackground))")
     }
     c.setAppearance(.system)
-    c.validateMenuItem(c.closePaneMenuItem!)
+    _ = c.validateMenuItem(c.closePaneMenuItem!)
     r.check("…⌘W says Close Pane", c.closePaneMenuItem?.title == "Close Pane", c.closePaneMenuItem?.title ?? "-")
 
     await cmd("t", window: w)
@@ -134,7 +134,7 @@ func runPaneTabs() async -> Int32 {
     r.check("…the terminal sits under the strip", t2.surface.frame.minY == TabStripView.height
             && t2.surface.frame.height == t2.view.bounds.height - TabStripView.height, "\(t2.surface.frame)")
     r.check("…still one leaf: not a split", !ws.isSplit && ws.visiblePanes.count == 1)
-    c.validateMenuItem(c.closePaneMenuItem!)
+    _ = c.validateMenuItem(c.closePaneMenuItem!)
     r.check("…⌘W says Close Tab", c.closePaneMenuItem?.title == "Close Tab", c.closePaneMenuItem?.title ?? "-")
 
     await ctrlTab(window: w)

@@ -178,6 +178,14 @@ func runAttention() async -> Int32 {
     c.syncOcclusion()
     await sleepMs(150)
     r.check("…and back when it's seen again", pulsingViews(c) == 1)
+    c.appActiveOverride = false
+    c.powerChanged()
+    await sleepMs(150)
+    r.check("lmux in the background (window still visible): the animation is removed", pulsingViews(c) == 0 && !c.model.pulseMotion)
+    c.appActiveOverride = nil
+    c.powerChanged()
+    await sleepMs(150)
+    r.check("…and back when lmux is active again", pulsingViews(c) == 1)
     // Selected while the window can't be seen: still unattended, cleared the moment it's seen.
     c.windowShownOverride = false
     c.syncOcclusion()

@@ -149,6 +149,8 @@ final class Delegate: NSObject, NSApplicationDelegate {
                 code = await runStatusExtras()
             } else if args.contains("--attention") {
                 code = await runAttention()
+            } else if args.contains("--power") {
+                code = await runPower()
             } else if args.contains("--settings") {
                 code = await runSettings()
             } else if args.contains("--icon-build") {
@@ -220,7 +222,7 @@ let modeNames = """
     --codex-real-restore --codex-restore --command-finished --compat --context-fill --contrast --contrast-cost --contrast-matrix --e2e --e2e-bench \
     --e2e-hover --e2e-running --editor-shots --esc-idle --feedback-shots --gpu-idle --hero --icon-build --icon-shots \
     --latency --new-workspace-dir --new-workspace-dir-restore --newuser --pane-tabs --pane-tabs-restore --parity \
-    --polish-shots --readme --readme-light --real-window --regressions --remote-files-shots --restore --rewind \
+    --polish-shots --power --readme --readme-light --real-window --regressions --remote-files-shots --restore --rewind \
     --row-shots --screenshots --scrollback --scrollback-restore --security --settings --settings-shots --sidebar \
     --ssh-editor --ssh-files --ssh-files-ui --ssh-follow --status-extras --status-extras-shots --titlebar --updater \
     --zoom-clear-reorder (no flag: the main pass)

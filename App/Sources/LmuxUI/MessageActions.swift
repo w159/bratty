@@ -752,6 +752,7 @@ extension LmuxController {
                 t.countdown = "\(Int(left.rounded(.up)))s"
             }
         }
+        u.timer?.tolerance = 0.25
         pendingUndo = u
     }
 

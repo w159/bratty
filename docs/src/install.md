@@ -1,6 +1,6 @@
 # Install
 
-lmux, a light terminal for Claude Code and Codex, runs on macOS 14 (Sonoma) or later, on Apple silicon. It's one app, with the `lmux` command line tool inside it.
+lmux, a light terminal for Claude Code and Codex, runs on macOS 26 or later, on Apple silicon. It's one app, with the `lmux` command line tool inside it.
 
 ## Homebrew
 

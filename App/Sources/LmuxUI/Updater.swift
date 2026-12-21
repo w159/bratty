@@ -42,10 +42,11 @@ enum Updater {
     enum Failure: LocalizedError, Equatable {
         case network(String), rateLimited, noReleases, badResponse, noAsset(String), refusedURL(String), tooLarge
         case checksum, contents, signature(String), bundleID(String), team, sameVersion, olderVersion
-        case noTeam, translocated, readOnly, notWritable, install(String), stranded(String)
+        case noTeam, translocated, readOnly, notWritable, install(String), stranded(String), unsupportedArchitecture
 
         var errorDescription: String? {
             switch self {
+            case .unsupportedArchitecture: "lmux updates are for Apple silicon (arm64) only; this Mac cannot update."
             case .network(let why): "Could not reach GitHub. \(why)"
             case .rateLimited: "GitHub's rate limit was reached. Try again later."
             case .noReleases: "There are no releases yet."
@@ -85,6 +86,14 @@ enum Updater {
         var team: (URL) -> String?
         var makeWorkDirectory: () throws -> URL
         var move: (URL, URL) throws -> Void = { try FileManager.default.moveItem(at: $0, to: $1) }
+        /// The host architecture; injectable so tests can cover a non-arm64 host.
+        var architecture: String = {
+            #if arch(arm64)
+            "arm64"
+            #else
+            "x86_64"
+            #endif
+        }()
     }
 
     static func live() -> Environment {
@@ -147,6 +156,7 @@ enum Updater {
     }
 
     static func check(_ env: Environment) async throws -> Outcome {
+        guard env.architecture == "arm64" else { throw Failure.unsupportedArchitecture }
         let (file, status) = try await fetch(latestRequest(), 5 << 20, env)
         defer { try? FileManager.default.removeItem(at: file) }
         switch status {
@@ -177,6 +187,7 @@ enum Updater {
 
     /// Why this copy of lmux can't update itself; asked before anything is downloaded.
     static func preflight(_ env: Environment) throws {
+        guard env.architecture == "arm64" else { throw Failure.unsupportedArchitecture }
         guard env.runningTeam().flatMap(requirement(team:)) != nil else { throw Failure.noTeam }
         if env.bundle.path.contains("/AppTranslocation/") { throw Failure.translocated }
         if (try? env.bundle.resourceValues(forKeys: [.volumeIsReadOnlyKey]))?.volumeIsReadOnly == true {

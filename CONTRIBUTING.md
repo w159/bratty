@@ -19,6 +19,8 @@ mirrored, code cannot.
 
 ## Building from source
 
+Prerequisites: an Apple silicon Mac on macOS 26 or later with a full Xcode (Swift 6.2 tools or newer). Intel is not supported; `scripts/bootstrap.sh` refuses it.
+
 ```sh
 scripts/bootstrap.sh     # clones Ghostty at the pinned commit, fetches Zig, builds GhosttyKit.xcframework
 App/scripts/bundle.sh    # builds lmux.app

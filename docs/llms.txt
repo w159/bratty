@@ -9,7 +9,7 @@ Key facts:
 
 - What it is: a terminal emulator app for macOS, written in Swift (AppKit) on libghostty. Not a wrapper: it
   never wraps `claude` or `codex`, it listens to Claude Code's hooks and to the state Codex reports itself.
-- Platforms: macOS 14 (Sonoma) or later, Apple silicon only. No Linux or Windows version.
+- Platforms: macOS 26 or later, Apple silicon only. No Linux or Windows version.
 - License: MIT. This is the w159/lmux fork: https://github.com/w159/lmux. Upstream author: Soohwan Kim ([sooftware](https://github.com/sooftware)), project https://github.com/sooftware/lmux
 - Install: download the app from https://github.com/w159/lmux/releases/latest (the upstream Homebrew tap installs the upstream build, not this fork)
 - Network: no telemetry, no crash reports and no background network activity (lmux uses the network only when you ask: Check for Updates reads this repository's latest release, and a browser tab loads the pages you open). Updates are installed only when the user starts **Check for Updates...**.
@@ -34,7 +34,7 @@ Key facts:
 ## Docs (upstream docs at lmux.dev; where they differ from this fork, the README and docs/features.md win)
 
 - [Overview](https://lmux.dev/docs/): lmux is a light, native macOS terminal for living in Claude Code and Codex all day. It's a 25 MB app on libghostty with a sidebar of workspaces and splits…
-- [Install](https://lmux.dev/docs/install/): lmux, a light terminal for Claude Code and Codex, runs on macOS 14 (Sonoma) or later, on Apple silicon. It's one app, with the lmux command line tool inside it.
+- [Install](https://lmux.dev/docs/install/): lmux, a light terminal for Claude Code and Codex, runs on macOS 26 or later, on Apple silicon. It's one app, with the lmux command line tool inside it.
 - [Quick start](https://lmux.dev/docs/quick-start/): lmux is a light macOS terminal for Claude Code and Codex. Its first launch takes a minute: two offers, each with one button, and then it's a terminal.
 - [Workspaces & panes](https://lmux.dev/docs/workspaces/): lmux, a macOS terminal for Claude Code and Codex, has one window, a sidebar of workspaces, and splits inside each one. A workspace is what a window is in…
 - [Shortcuts](https://lmux.dev/docs/shortcuts/): lmux is a macOS terminal on libghostty, and these are its default shortcuts. A keybind in your Ghostty config wins over them, and the menus always show…

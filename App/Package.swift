@@ -1,4 +1,4 @@
-// swift-tools-version: 6.0
+// swift-tools-version: 6.2
 import PackageDescription
 
 // libghostty is a static library that pulls in these system frameworks.
@@ -21,7 +21,7 @@ let ghosttyLinker: [LinkerSetting] = [
 
 let package = Package(
     name: "lmux",
-    platforms: [.macOS(.v14)],
+    platforms: [.macOS(.v26)],
     products: [
         .executable(name: "lmux", targets: ["lmux"]),
         .executable(name: "lmux-cli", targets: ["lmux-cli"]),
@@ -43,7 +43,7 @@ let package = Package(
             linkerSettings: ghosttyLinker
         ),
         // Design tokens (design/Tokens.swift is a symlink to this file).
-        .target(name: "LmuxTokens", swiftSettings: [.swiftLanguageMode(.v5)]),
+        .target(name: "LmuxTokens", swiftSettings: [.swiftLanguageMode(.v6)]),
         // Window, sidebar, workspaces/splits, agent awareness, persistence, CLI socket.
         .target(
             name: "LmuxUI",
@@ -56,10 +56,10 @@ let package = Package(
         .executableTarget(
             name: "lmux",
             dependencies: ["LmuxUI", "LmuxTerminal", "GhosttyKit"],
-            swiftSettings: [.swiftLanguageMode(.v5)]
+            swiftSettings: [.swiftLanguageMode(.v6)]
         ),
         // `lmux` command-line client (bundled as Contents/Resources/bin/lmux).
-        .executableTarget(name: "lmux-cli", swiftSettings: [.swiftLanguageMode(.v5)]),
+        .executableTarget(name: "lmux-cli", swiftSettings: [.swiftLanguageMode(.v6)]),
         // Headless app test harness (workspaces, splits, focus, persistence, hooks, CLI).
         .executableTarget(
             name: "lmux-apptest",

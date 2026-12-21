@@ -49,9 +49,6 @@ func usage() -> Never {
     exit(2)
 }
 
-/// `fail`'s exit status (`lmux wait` keeps 1 and 2 for timeout and target gone).
-var failStatus: Int32 = 1
-
 func fail(_ msg: String) -> Never {
     FileHandle.standardError.write(Data("lmux: \(msg)\n".utf8))
     exit(failStatus)

@@ -2,12 +2,12 @@ cask "lmux" do
   version "0.0.1" # filled in by release/update-cask.sh
   sha256 "0000000000000000000000000000000000000000000000000000000000000000" # filled in by release/update-cask.sh
 
-  url "https://github.com/sooftware/lmux/releases/download/v#{version}/lmux-#{version}-arm64.zip"
+  url "https://github.com/w159/lmux/releases/download/v#{version}/lmux-#{version}-arm64.zip"
   name "lmux"
   desc "Lightweight terminal with workspaces and Claude Code/Codex agent status"
   homepage "https://lmux.dev/"
 
-  depends_on macos: ">= :sonoma"
+  depends_on macos: ">= :tahoe"
   depends_on arch: :arm64
 
   app "lmux.app"

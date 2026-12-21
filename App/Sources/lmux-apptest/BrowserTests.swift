@@ -255,7 +255,7 @@ func runBrowser() async -> Int32 {
     c.menuClearBrowsingData(nil)
     r.check("Clear Browsing Data asks first", asked == 1)
     // (A second tab: nothing here holds its web view, as `web` does the first's.)
-    weak var released: WKWebView? = browser(c.contentPanes.first)?.webView
+    weak let released: WKWebView? = browser(c.contentPanes.first)?.webView
     r.check("the second tab has a web view", released != nil)
     released?.loadHTMLString(page, baseURL: nil)
     await sleepMs(500)

@@ -7,6 +7,7 @@
 
 import AppKit
 import GhosttyKit
+import os
 import UniformTypeIdentifiers
 
 /// Owns the `ghostty_app_t` and implements the libghostty runtime callbacks.
@@ -116,18 +117,30 @@ public final class GhosttyRuntime {
         if let config { ghostty_config_free(config) }
     }
 
+    /// Ticks run (tests).
+    public private(set) var ticks = 0
+
     public func tick() {
+        ticks += 1
         guard let app else { return }
         ghostty_app_tick(app)
     }
 
     // MARK: Callbacks
 
-    static func wakeup(_ userdata: UnsafeMutableRawPointer?) {
+    public static func wakeup(_ userdata: UnsafeMutableRawPointer?) {
         let state = Unmanaged<GhosttyRuntime>.fromOpaque(userdata!).takeUnretainedValue()
-        // Wakeup can be called from any thread so we schedule the tick on main.
-        DispatchQueue.main.async { state.tick() }
+        // Wakeup can be called from any thread so we schedule the tick on main. A burst queues one
+        // tick: the flag clears before the tick runs, so a wakeup during it queues the next.
+        guard state.tickPending.withLock({ let was = $0; $0 = true; return !was }) else { return }
+        DispatchQueue.main.async {
+            state.tickPending.withLock { $0 = false }
+            state.tick()
+        }
     }
+
+    /// A tick is queued on main and has not started.
+    public let tickPending = OSAllocatedUnfairLock(initialState: false)
 
     private static func runtime(_ app: ghostty_app_t) -> GhosttyRuntime? {
         guard let ud = ghostty_app_userdata(app) else { return nil }

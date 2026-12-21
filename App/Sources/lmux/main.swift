@@ -1,3 +1,7 @@
+#if !arch(arm64)
+#error("lmux supports Apple silicon only")
+#endif
+
 // lmux: one window, a sidebar of workspaces, each a split tree of Ghostty surfaces.
 //
 // LMUX_HEADLESS=1: never show anything or take focus —

@@ -22,7 +22,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/macOS-14%2B-2E3440?logo=apple&logoColor=white" alt="macOS 14+">
+  <img src="https://img.shields.io/badge/macOS-26%2B-2E3440?logo=apple&logoColor=white" alt="macOS 26+">
   <img src="https://img.shields.io/badge/built%20on-libghostty-5E81AC" alt="built on libghostty">
   <a href="https://github.com/w159/lmux/releases/latest"><img src="https://img.shields.io/github/v/release/w159/lmux?label=release&color=88C0D0" alt="latest release"></a>
   <img src="https://img.shields.io/badge/license-MIT-A3BE8C" alt="MIT">
@@ -71,7 +71,7 @@ The full list is in [docs/features.md](docs/features.md). Changes made in this f
 
 ## Installation
 
-Download [lmux-arm64.dmg](https://github.com/w159/lmux/releases/latest/download/lmux-arm64.dmg), open it and drag lmux.app to Applications. Older versions and the zip are on [Releases](https://github.com/w159/lmux/releases). It needs macOS 14 or later on Apple silicon.
+Download [lmux-arm64.dmg](https://github.com/w159/lmux/releases/latest/download/lmux-arm64.dmg), open it and drag lmux.app to Applications. Older versions and the zip are on [Releases](https://github.com/w159/lmux/releases). It needs macOS 26 or later on Apple silicon (Intel Macs are not supported).
 
 Releases are signed with a Developer ID and notarized by Apple. After the first install, **lmux, Check for Updates...** installs newer releases.
 

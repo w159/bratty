@@ -55,6 +55,7 @@ Checks:
 
 - `scripts/test-local.sh --quick`: Core tests, bundle, `apptest --quick`, imetest, docs; headless.
 - One apptest mode: `App/scripts/apptest.sh --agents` (any `--<mode>` listed in the header of `App/Sources/lmux-apptest/main.swift`). An unknown flag exits 2 and lists the modes.
+- Prerequisites: Apple silicon Mac, macOS 26 or later (Intel is refused).
 - `swift build` needs a full Xcode, not the Command Line Tools: set `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer` (`scripts/test-local.sh` finds it if unset).
 - A CLI change updates `docs/agents.md` and `skills/lmux/SKILL.md` in the same change.
 

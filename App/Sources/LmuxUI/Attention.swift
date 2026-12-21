@@ -193,8 +193,41 @@ extension LmuxController {
     func updatePulseMotion() {
         let reduce = reduceMotionOverride ?? T.Motion.reduceMotion
         if model.reduceMotion != reduce { model.reduceMotion = reduce }
-        let on = windowShown && model.sidebarVisible && !reduce && !NSApp.isHidden
+        let on = powerState.animate && model.sidebarVisible && !reduce && !NSApp.isHidden
         if model.pulseMotion != on { model.pulseMotion = on }
+    }
+
+    /// One source of truth for what may run: `animate` (Core Animation loops, in view of the user
+    /// and with power to spare), `relaxed` (slow the polling). Headless reads "active, no pressure"
+    /// unless a test override says otherwise.
+    var powerState: (animate: Bool, relaxed: Bool) {
+        let active = appActiveOverride ?? (headless || NSApp.isActive)
+        let low = lowPowerOverride ?? (!headless && ProcessInfo.processInfo.isLowPowerModeEnabled)
+        let hot = (thermalOverride ?? (headless ? .nominal : ProcessInfo.processInfo.thermalState)).rawValue
+            >= ProcessInfo.ThermalState.serious.rawValue
+        return (windowShown && active && !low && !hot, low || hot || !active)
+    }
+
+    /// The power inputs changed: animations and the row tick follow.
+    func powerChanged() {
+        updatePulseMotion()
+        syncRowTick()
+        syncDrawPower()
+    }
+
+    func observePower() {
+        let nc = NotificationCenter.default
+        for name in [NSApplication.didBecomeActiveNotification, NSApplication.didResignActiveNotification,
+                     .NSProcessInfoPowerStateDidChange, ProcessInfo.thermalStateDidChangeNotification] {
+            nc.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.powerChanged() }
+            }
+        }
+        // Reduce Motion is a system setting on the workspace's center: the pulse follows it.
+        NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.powerChanged() }
+        }
     }
 
     /// "waiting 7 minutes" for VoiceOver.

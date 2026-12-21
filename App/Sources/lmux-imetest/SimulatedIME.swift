@@ -441,7 +441,8 @@ final class SimulatedCJKIMEView: RecordingSurfaceView {
         case KC.delete:
             if !syllable.isEmpty { syllable.removeLast() } else if let l = last { zhuyin.remove(at: l); if zc != nil { zc = l } }
             if zhuyin.isEmpty && syllable.isEmpty { reset(); mark("") } else { show() }
-        case KC.left, KC.right where syllable.isEmpty:
+        case KC.left,
+             KC.right where syllable.isEmpty:  // (the where is on the right arrow only)
             let at = max(0, min(zhuyin.count, (zc ?? zhuyin.count) + (e.keyCode == KC.left ? -1 : 1)))
             zc = at == zhuyin.count ? nil : at
             show()

@@ -334,7 +334,7 @@ func runSidebar() async -> Int32 {
     r.check("⌘-click adds a row; it becomes the active workspace", sel() == "AC" && c.model.selected === ws[2], sel())
     r.check("…announced to VoiceOver", c.lastSelectionAnnouncement == "2 workspaces selected", c.lastSelectionAnnouncement ?? "nil")
     r.check("Close titles follow the selection", c.closeTitle(count: c.model.selectedWorkspaces.count) == "Close 2 Workspaces"
-            && (c.closePaneMenuItem.map { c.validateMenuItem($0); return $0.title } ?? "") == "Close 2 Workspaces")
+            && (c.closePaneMenuItem.map { _ = c.validateMenuItem($0); return $0.title } ?? "") == "Close 2 Workspaces")
     await click(host, at: rowPoint(c, 3), modifiers: .command)
     await click(host, at: rowPoint(c, 0), modifiers: .command)
     r.check("⌘-click on a selected row removes it", sel() == "CD" && c.model.selected === ws[3], sel())

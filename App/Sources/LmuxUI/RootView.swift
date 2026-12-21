@@ -131,7 +131,7 @@ final class RootView: FlippedView {
         lightsObservers.forEach(NotificationCenter.default.removeObserver)
         lightsObservers = []
         guard on, let w = window, let close = w.standardWindowButton(.closeButton) else { return }
-        let relayout: () -> Void = { DispatchQueue.main.async { [weak self] in self?.needsLayout = true } }
+        let relayout: () -> Void = { [weak self] in DispatchQueue.main.async { self?.needsLayout = true } }
         var v: NSView? = close
         while let x = v {
             lightsObservations += [x.observe(\.isHidden) { _, _ in relayout() }, x.observe(\.alphaValue) { _, _ in relayout() },
@@ -259,12 +259,18 @@ final class SidebarBackdrop: NSView {
             forName: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.update() }
         }
+        // Low Power Mode drops the blur too (Reduce Transparency already does).
+        NotificationCenter.default.addObserver(
+            forName: .NSProcessInfoPowerStateDidChange, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.update() }
+        }
         update()
     }
     required init?(coder: NSCoder) { fatalError() }
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
-    var isOpaqueFallback: Bool { forceOpaque || NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency }
+    var isOpaqueFallback: Bool { forceOpaque || NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
+        || ProcessInfo.processInfo.isLowPowerModeEnabled }
 
     private func update() {
         if let c = matchColor {

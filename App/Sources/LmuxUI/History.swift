@@ -557,7 +557,7 @@ struct HistoryRow: View {
                         .accessibilityLabel("Codex session")
                 }
                 if selected || hover {
-                    (Text("Resume ") + Text(Image(systemName: "return")))
+                    Text("Resume \(Text(Image(systemName: "return")))")
                         .font(.system(size: 11, weight: .medium))
                         .foregroundStyle(T.Colors.accent.color)
                 } else {
