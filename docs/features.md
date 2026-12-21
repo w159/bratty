@@ -135,9 +135,15 @@ The hooks go in `~/.codex/hooks.json` (or `$CODEX_HOME/hooks.json`), and Codex a
 - Double-click a file in Remote Files, or right-click it and choose **Edit**, to open it in a new tab next to the terminal tab. Opening a file that is already open selects its tab.
 - `⌘S` saves back to the server. The upload goes to a temporary name and is renamed over the original, so a failed save leaves the server's copy as it was. The file keeps its line endings (LF or CRLF) and its mode.
 - If the file changed on the server since you opened it, lmux asks whether to overwrite, reload or cancel. Closing a tab with unsaved changes asks Save, Discard or Cancel. A dot before the tab title marks unsaved changes.
-- Markdown files (`.md`, `.markdown`, `.mdx`) get an **Edit / Split / Preview** switch. The preview never loads anything from the network; images show as their alt text.
-- The editor refuses files over 5 MB and files that are not UTF-8 text, and offers Download instead.
+- Markdown files (`.md`, `.markdown`, `.mdx`) get an **Edit / Split / Preview** switch. The preview never loads anything from the network. An image whose target is a path on the same host (relative to the file's folder, or absolute) is fetched over the same connection and shown, scaled to the text width, up to 12 per document. Any other target (`http`, `https`, `data`, `file`, anything with `://`), and an image that is missing or cannot be decoded, shows as its alt text.
+- The editor refuses text files over 5 MB and files that are neither UTF-8 text nor an image, and offers Download instead.
+- **Image preview.** Opening a PNG, JPEG, GIF, HEIC, TIFF or other bitmap image shows it read-only in the tab (no Save), scaled down to fit and never past its own size. lmux decides by decoding the bytes, not the extension. Limits: 25 MB per image (over that the tab says so, with the size), decoded at 4096 pixels on the longest side at most, first frame only for animated files. SVG and PDF are not previewed.
 - Editor tabs are not restored after a relaunch. The working copy lives in lmux's private state directory and is deleted when the tab closes.
+
+## Images in the terminal
+
+- The terminal draws images sent with the **Kitty graphics protocol**, and keeps them across the idle GPU release (`lmux-apptest --images` checks both and the query answer).
+- iTerm2 inline images (OSC 1337) and Sixel are not supported. Tell a tool to use kitty output, for example `chafa -f kitty` or `kitten icat`.
 
 ## Browser tab
 

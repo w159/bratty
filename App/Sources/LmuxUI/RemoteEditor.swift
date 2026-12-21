@@ -1,6 +1,8 @@
 import AppKit
+import ImageIO
 import LmuxTerminal
 import LmuxTokens
+import UniformTypeIdentifiers
 
 private typealias T = LmuxTokens
 
@@ -8,13 +10,48 @@ private typealias T = LmuxTokens
 enum EditorConflict { case overwrite, reload, cancel }
 enum EditorCloseChoice { case save, discard, cancel }
 
+/// Bitmap images from a remote host. The bytes are untrusted: the cap and the thumbnail size bound the memory.
+enum RemoteImage {
+    static let maxBytes = 25 * 1024 * 1024
+    static let maxPixels = 4096
+
+    /// By name only, to skip downloading a big file that cannot be one; `thumbnail` decides.
+    static func looksLikeImage(_ name: String) -> Bool {
+        guard let t = UTType(filenameExtension: (name as NSString).pathExtension.lowercased()) else { return false }
+        return t.conforms(to: .image) && !t.conforms(to: .svg)
+    }
+
+    static func decode(_ data: Data) async -> CGImage? { await Task.detached { thumbnail(data) }.value }
+
+    /// The first frame of a bitmap image, at most `maxPixels` on a side and never larger than the file's own size;
+    /// nil for anything else (text, SVG, PDF, damage).
+    static func thumbnail(_ data: Data) -> CGImage? {
+        guard data.count <= maxBytes,
+              let source = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary),
+              let id = CGImageSourceGetType(source), let type = UTType(id as String),
+              type.conforms(to: .image), !type.conforms(to: .svg), CGImageSourceGetCount(source) > 0 else { return nil }
+        let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any]
+        let longest = max(props?[kCGImagePropertyPixelWidth] as? Int ?? 0, props?[kCGImagePropertyPixelHeight] as? Int ?? 0)
+        // The thumbnail size also scales small images up, so it is capped at the real size.
+        let limit = longest > 0 ? min(longest, maxPixels) : maxPixels
+        return CGImageSourceCreateThumbnailAtIndex(source, 0, [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceShouldCacheImmediately: true,
+            kCGImageSourceThumbnailMaxPixelSize: limit,
+        ] as CFDictionary)
+    }
+
+    static func sizeText(_ bytes: Int64) -> String { ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file) }
+}
+
 /// A remote text file in a content tab: downloaded to a private temp file, edited here, saved back
 /// through the atomic Replace upload.
 @MainActor
 final class RemoteEditor: NSObject, PaneContent, NSTextViewDelegate {
     static let maxBytes = 5 * 1024 * 1024
 
-    enum State: Equatable { case loading, loaded, refused(String) }
+    enum State: Equatable { case loading, loaded, image, refused(String) }
 
     let fileSystem: any RemoteFileSystem
     let path: String
@@ -53,6 +90,11 @@ final class RemoteEditor: NSObject, PaneContent, NSTextViewDelegate {
     private var remote: RemoteEntry?
     private var loadTask: Task<Void, Never>?
     private var previewWork: DispatchWorkItem?
+    // Images of a markdown preview, by absolute remote path. A path is tried once; at most `maxImageAttempts` per editor.
+    private var previewImages: [String: NSImage] = [:]
+    private var imageTasks: [String: Task<Void, Never>] = [:]
+    private var imageTried: Set<String> = []
+    private static let maxImageAttempts = 48
 
     private let root: EditorRootView
     let textView: NSTextView
@@ -61,6 +103,8 @@ final class RemoteEditor: NSObject, PaneContent, NSTextViewDelegate {
     private let previewScroll: NSScrollView
 
     var name: String { (path as NSString).lastPathComponent }
+    /// The picture shown for an image file.
+    var shownImage: NSImage? { root.imageView.image }
     var directory: String { RemoteFilesPanel.parent(path) }
     var temporaryDirectory: URL { temporary }
     var isMarkdown: Bool { ["md", "markdown", "mdx"].contains((path as NSString).pathExtension.lowercased()) }
@@ -123,7 +167,7 @@ final class RemoteEditor: NSObject, PaneContent, NSTextViewDelegate {
         root.modes.action = #selector(modeClicked(_:))
         root.download.target = self
         root.download.action = #selector(downloadClicked(_:))
-        root.modes.isHidden = !isMarkdown
+        root.modesAvailable = isMarkdown
         root.onSave = { [weak self] in self?.save() }
         setWrap(true)
         show(.loading)
@@ -139,28 +183,49 @@ final class RemoteEditor: NSObject, PaneContent, NSTextViewDelegate {
     func load() {
         show(.loading)
         loadTask?.cancel()
-        loadTask = Task { [weak self, fileSystem, path, directory, name, temporary] in
+        loadTask = Task { [weak self] in
+            guard let self else { return }
             do {
-                let entry = try await fileSystem.list(directory).first { $0.name == name }
-                guard let entry else { throw RemoteFSError.failed("“\(name)” is no longer there.") }
-                guard entry.size <= Self.maxBytes else { return self?.refuse("This file is too large to edit (over 5 MB).") ?? () }
-                let local = temporary.appendingPathComponent(name)
-                let fm = FileManager.default
-                for dir in [temporary.deletingLastPathComponent(), temporary] {
-                    try fm.createDirectory(at: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-                    try fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: dir.path)
+                let name = self.name
+                let (data, entry) = try await self.fetch(self.path, as: name, keep: true) { entry in
+                    if entry.size > Int64(RemoteImage.maxBytes) {
+                        throw RemoteFSError.failed("This file is too large to open (\(RemoteImage.sizeText(entry.size))). The limit is 25 MB for an image and 5 MB for text.")
+                    }
+                    if entry.size > Int64(Self.maxBytes), !RemoteImage.looksLikeImage(name) {
+                        throw RemoteFSError.failed("This file is too large to edit (over 5 MB).")
+                    }
                 }
-                try Data().write(to: local)
-                try fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: local.path)
-                try await fileSystem.download(path, to: local)
-                try fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: local.path)
-                let data = try Data(contentsOf: local)
                 try Task.checkCancellation()
-                self?.loaded(data, entry)
+                let image = await RemoteImage.decode(data)  // off the main thread
+                try Task.checkCancellation()
+                self.loaded(data, entry, image)
             } catch {
-                if !Task.isCancelled { self?.refuse(RemoteFilesPanel.text(error)) }
+                if !Task.isCancelled { self.refuse(RemoteFilesPanel.text(error)) }
             }
         }
+    }
+
+    /// Download `path` through the file system to a private temp file and read it. `accept` may throw to refuse
+    /// the file before its bytes move. `keep`: the editor's own file stays for saving; others are deleted.
+    private func fetch(_ path: String, as localName: String, keep: Bool,
+                       accept: (RemoteEntry) throws -> Void) async throws -> (Data, RemoteEntry) {
+        let fileSystem = self.fileSystem, temporary = self.temporary
+        let name = (path as NSString).lastPathComponent
+        let entry = try await fileSystem.list(RemoteFilesPanel.parent(path)).first { $0.name == name }
+        guard let entry else { throw RemoteFSError.failed("“\(name)” is no longer there.") }
+        try accept(entry)
+        let local = temporary.appendingPathComponent(localName)
+        let fm = FileManager.default
+        for dir in [temporary.deletingLastPathComponent(), temporary] {
+            try fm.createDirectory(at: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+            try fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: dir.path)
+        }
+        try Data().write(to: local)
+        try fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: local.path)
+        defer { if !keep { try? fm.removeItem(at: local) } }
+        try await fileSystem.download(path, to: local)
+        try fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: local.path)
+        return (try await Task.detached { try Data(contentsOf: local) }.value, entry)
     }
 
     private func refuse(_ message: String) {
@@ -168,12 +233,19 @@ final class RemoteEditor: NSObject, PaneContent, NSTextViewDelegate {
         onChange()
     }
 
-    private func loaded(_ data: Data, _ entry: RemoteEntry) {
+    private func loaded(_ data: Data, _ entry: RemoteEntry, _ image: CGImage?) {
+        if let image {
+            remote = entry
+            errorText = nil
+            root.imageView.image = NSImage(cgImage: image, size: NSSize(width: image.width, height: image.height))
+            show(.image)
+            return onChange()
+        }
         guard data.count <= Self.maxBytes else { return refuse("This file is too large to edit (over 5 MB).") }
         let hasBOM = data.starts(with: [0xEF, 0xBB, 0xBF])
         let body = hasBOM ? data.dropFirst(3) : data[...]
         guard !body.contains(0), var text = String(bytes: body, encoding: .utf8) else {
-            return refuse("This is not a UTF-8 text file.")
+            return refuse("This is not a text file or a supported image.")
         }
         bom = hasBOM
         // ponytail: a file mixing endings is saved in one style; per-line endings if it ever matters.
@@ -230,8 +302,32 @@ final class RemoteEditor: NSObject, PaneContent, NSTextViewDelegate {
 
     private func renderPreview() {
         guard isMarkdown else { return }
-        preview.textStorage?.setAttributedString(
-            MarkdownPreview.render(textView.string, size: max(size, 13), color: T.Colors.textPrimary.nsColor))
+        // The text width less the inset and the line padding; a window not yet laid out gets a default.
+        let width = previewScroll.contentSize.width - 2 * preview.textContainerInset.width - 10
+        let shown = MarkdownPreview.render(textView.string, size: max(size, 13), color: T.Colors.textPrimary.nsColor,
+                                           directory: directory, images: previewImages, width: width > 50 ? width : 600)
+        preview.textStorage?.setAttributedString(shown)
+        guard root.mode != .edit else { return }
+        shown.enumerateAttribute(MarkdownPreview.imagePath, in: NSRange(location: 0, length: shown.length)) { value, _, _ in
+            if let path = value as? String { loadPreviewImage(path) }
+        }
+    }
+
+    /// Fetch one image for the preview, then render again. A missing or undecodable image stays its alt text.
+    private func loadPreviewImage(_ path: String) {
+        guard state == .loaded, !imageTried.contains(path), imageTried.count < Self.maxImageAttempts else { return }
+        imageTried.insert(path)
+        imageTasks[path] = Task { [weak self] in
+            guard let self else { return }
+            let limit = Int64(RemoteImage.maxBytes)
+            if let (data, _) = try? await self.fetch(path, as: UUID().uuidString, keep: false, accept: {
+                if $0.size > limit { throw RemoteFSError.failed("too large") }
+            }), let image = await RemoteImage.decode(data), !Task.isCancelled {
+                self.previewImages[path] = NSImage(cgImage: image, size: NSSize(width: image.width, height: image.height))
+                self.renderPreview()
+            }
+            self.imageTasks[path] = nil
+        }
     }
 
     func textView(_ textView: NSTextView, clickedOnLink link: Any, at charIndex: Int) -> Bool {
@@ -338,6 +434,7 @@ final class RemoteEditor: NSObject, PaneContent, NSTextViewDelegate {
     func didClose() {
         loadTask?.cancel()
         previewWork?.cancel()
+        imageTasks.values.forEach { $0.cancel() }
         try? FileManager.default.removeItem(at: temporary)
     }
 
@@ -365,6 +462,10 @@ final class EditorRootView: FlippedView, NSSplitViewDelegate {
     let modes = NSSegmentedControl(labels: ["Edit", "Split", "Preview"], trackingMode: .selectOne, target: nil, action: nil)
     let message = NSTextField(wrappingLabelWithString: "")
     let download = NSButton(title: "Download", target: nil, action: nil)
+    /// An image file: shown scaled down to fit, never past its own size.
+    let imageView = NSImageView()
+    /// The Edit / Split / Preview switch applies (a markdown file).
+    var modesAvailable = false
     private let split = NSSplitView()
     private let editor: NSScrollView
     private let preview: NSScrollView
@@ -388,6 +489,11 @@ final class EditorRootView: FlippedView, NSSplitViewDelegate {
         notice.font = .systemFont(ofSize: 11)
         notice.lineBreakMode = .byTruncatingTail
         message.alignment = .center
+        imageView.imageScaling = .scaleProportionallyDown
+        imageView.imageAlignment = .alignCenter
+        imageView.isEditable = false
+        imageView.animates = false
+        imageView.isHidden = true
         for b in [save, download] { b.bezelStyle = .rounded; b.controlSize = .small }
         wrap.controlSize = .small
         modes.controlSize = .small
@@ -397,7 +503,7 @@ final class EditorRootView: FlippedView, NSSplitViewDelegate {
         split.delegate = self
         split.addArrangedSubview(editor)
         split.addArrangedSubview(preview)
-        for v in [split, pathLabel, error, notice, save, wrap, modes, message, download] { addSubview(v) }
+        for v in [split, imageView, pathLabel, error, notice, save, wrap, modes, message, download] { addSubview(v) }
         arrange()
     }
     required init?(coder: NSCoder) { fatalError() }
@@ -408,12 +514,15 @@ final class EditorRootView: FlippedView, NSSplitViewDelegate {
         let text: String
         switch state {
         case .loading: text = "Loading..."
-        case .loaded: text = ""
+        case .loaded, .image: text = ""
         case .refused(let why): text = why
         }
         message.stringValue = text
-        message.isHidden = state == .loaded
+        message.isHidden = state == .loaded || state == .image
         split.isHidden = state != .loaded
+        imageView.isHidden = state != .image
+        for v in [save, wrap] { v.isHidden = state == .image }
+        modes.isHidden = state == .image || !modesAvailable
         if case .refused = state { download.isHidden = false } else { download.isHidden = true }
         needsLayout = true
     }
@@ -445,6 +554,7 @@ final class EditorRootView: FlippedView, NSSplitViewDelegate {
         notice.frame = NSRect(x: x - noticeWidth, y: (h - 14) / 2, width: noticeWidth, height: 14)
         pathLabel.frame = NSRect(x: 10, y: (h - 14) / 2, width: max(0, x - noticeWidth - 18), height: 14)
         split.frame = NSRect(x: 0, y: h, width: w, height: max(0, bounds.height - h))
+        imageView.frame = split.frame.insetBy(dx: 12, dy: 12)
         if mode == .split, arrangedWidth != w { split.adjustSubviews(); split.setPosition(w / 2, ofDividerAt: 0); arrangedWidth = w }
         message.frame = NSRect(x: 20, y: bounds.height / 2 - 30, width: max(0, w - 40), height: 34)
         download.sizeToFit()

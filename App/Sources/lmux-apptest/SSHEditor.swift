@@ -1,5 +1,7 @@
 import AppKit
+import ImageIO
 import LmuxTerminal
+import UniformTypeIdentifiers
 @testable import LmuxUI
 
 // `lmux-apptest --ssh-editor`: the remote file editor tab against an in-memory file system, and
@@ -12,6 +14,13 @@ private final class EditorFS: RemoteFileSystem, @unchecked Sendable {
     private var failPut = false
     private var holdPut = false
     private var held = false
+    private var listCalls: [String] = []
+    private var downloadCalls: [String] = []
+
+    /// Every directory listed and file downloaded since the last `forgetCalls`.
+    var listed: [String] { lock.withLock { listCalls } }
+    var downloaded: [String] { lock.withLock { downloadCalls } }
+    func forgetCalls() { lock.withLock { listCalls = []; downloadCalls = [] } }
 
     /// An upload in flight: `put` waits while this is on.
     func holdUploads(_ on: Bool) { lock.withLock { holdPut = on; if !on { held = false } } }
@@ -29,14 +38,15 @@ private final class EditorFS: RemoteFileSystem, @unchecked Sendable {
     func home() async throws -> String { "/home/me" }
     func list(_ path: String) async throws -> [RemoteEntry] {
         lock.withLock {
-            files.filter { ($0.key as NSString).deletingLastPathComponent == path }.map {
+            listCalls.append(path)
+            return files.filter { ($0.key as NSString).deletingLastPathComponent == path }.map {
                 RemoteEntry(name: ($0.key as NSString).lastPathComponent, isDirectory: false, isSymlink: false,
                             size: Int64($0.value.data.count), modified: $0.value.modified, permissions: "-rw-r--r--")
             }.sorted { $0.name < $1.name }
         }
     }
     func download(_ remotePath: String, to localURL: URL) async throws {
-        guard let data = lock.withLock({ files[remotePath]?.data }) else { throw RemoteFSError.failed("No such file") }
+        guard let data = lock.withLock({ downloadCalls.append(remotePath); return files[remotePath]?.data }) else { throw RemoteFSError.failed("No such file") }
         try data.write(to: localURL)
     }
     func put(_ localURL: URL, toPath path: String) async throws {
@@ -64,6 +74,31 @@ private func open(_ c: LmuxController, _ fs: EditorFS, _ name: String) async -> 
     guard let tab = c.contentPanes.first(where: { editor($0)?.name == name }), let e = editor(tab) else { return nil }
     _ = await waitFor { e.state != .loading }
     return (tab, e)
+}
+
+/// A solid red PNG made in code.
+private func testPNG(width: Int, height: Int) -> Data {
+    let ctx = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+                        space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+    ctx.setFillColor(red: 1, green: 0, blue: 0, alpha: 1)
+    ctx.fill(CGRect(x: 0, y: 0, width: width, height: height))
+    let out = NSMutableData()
+    let dest = CGImageDestinationCreateWithData(out, UTType.png.identifier as CFString, 1, nil)!
+    CGImageDestinationAddImage(dest, ctx.makeImage()!, nil)
+    CGImageDestinationFinalize(dest)
+    return out as Data
+}
+
+/// The images attached to an editor's markdown preview.
+@MainActor
+private func attachments(_ e: RemoteEditor) -> [NSTextAttachment] {
+    var found: [NSTextAttachment] = []
+    if let s = e.preview.textStorage {
+        s.enumerateAttribute(.attachment, in: NSRange(location: 0, length: s.length)) { v, _, _ in
+            if let a = v as? NSTextAttachment { found.append(a) }
+        }
+    }
+    return found
 }
 
 @MainActor
@@ -241,7 +276,7 @@ func runSSHEditor() async -> Int32 {
     fs.set("big.log", big)
     fs.set("latin1.txt", Data([0x63, 0x61, 0x66, 0xE9]))
     fs.set("nul.bin", Data([0x61, 0x00, 0x62]))
-    for (name, why) in [("big.log", "too large"), ("latin1.txt", "UTF-8"), ("nul.bin", "UTF-8")] {
+    for (name, why) in [("big.log", "too large"), ("latin1.txt", "supported image"), ("nul.bin", "supported image")] {
         guard let (tab, e) = await open(c, fs, name) else { r.check("\(name) opens a tab", false); continue }
         var refused = ""
         if case .refused(let m) = e.state { refused = m }
@@ -342,12 +377,119 @@ func runSSHEditor() async -> Int32 {
     r.check("…an image is its alt text, nothing attached", text.contains("[a diagram]") && !shown.containsAttachments)
     r.check("…a table is aligned monospaced columns", text.contains("A  │  B") && text.contains("1  │  2"), shown.string)
     fs.set("notes.md", "# Notes\n")
-    if let (_, m) = await open(c, fs, "notes.md") {
+    if let (tab, m) = await open(c, fs, "notes.md") {
         m.setMode(.split)
         type(m, "## Added\n\n")
         let updated = await waitFor { m.preview.string.contains("Added") && !m.preview.string.contains("##") }
         r.check("the preview follows the typing", updated, m.preview.string.debugDescription)
+        m.confirmClose = { $0(.discard) }  // typed into, so closing asks; discard it
+        c.requestCloseTab(tab)
     } else { r.check("a markdown file opens", false) }
+
+    // Images: decoded, not guessed from the name; capped; read-only.
+    let png = testPNG(width: 40, height: 20)
+    fs.set("pic.png", png)
+    fs.set("photo.txt", png)  // the name says text, the bytes say image
+    fs.set("wide.png", testPNG(width: 5000, height: 4))
+    fs.set("random.png", Data((0 ..< 256).map { UInt8(truncatingIfNeeded: $0 &* 73 &+ 41) }))
+    fs.set("mid.png", Data(repeating: 97, count: RemoteEditor.maxBytes + 1))
+    fs.set("huge.png", Data(repeating: 0, count: RemoteImage.maxBytes + 1))
+    if let (tab, e) = await open(c, fs, "pic.png") {
+        let root = e.view as? EditorRootView
+        r.check("a PNG opens as a picture, not text", e.state == .image && e.shownImage?.size == NSSize(width: 40, height: 20)
+                && e.textView.string.isEmpty, "\(e.state) \(String(describing: e.shownImage?.size))")
+        r.check("the picture view is titled by the file, with no Save, wrap or mode switch",
+                tab.headerTitle == "pic.png" && root?.imageView.isHidden == false && root?.save.isHidden == true
+                && root?.wrap.isHidden == true && root?.modes.isHidden == true && !e.hasUnsavedChanges)
+        r.check("the picture view only scales down", root?.imageView.imageScaling == .scaleProportionallyDown)
+        c.requestCloseTab(tab)
+        r.check("the picture tab closes without asking", !c.contentPanes.contains(where: { $0 === tab }))
+    } else { r.check("pic.png opens", false) }
+    if let (tab, e) = await open(c, fs, "photo.txt") {
+        r.check("an image is told by its bytes: photo.txt is a picture", e.state == .image, "\(e.state)")
+        c.requestCloseTab(tab)
+    } else { r.check("photo.txt opens", false) }
+    if let (tab, e) = await open(c, fs, "wide.png") {
+        let w = e.shownImage?.size.width ?? 0
+        r.check("a 5000 pixel wide image is decoded at 4096 at most", w > 4000 && w <= 4096, "\(w)")
+        c.requestCloseTab(tab)
+    } else { r.check("wide.png opens", false) }
+    for (name, why) in [("random.png", "not a text file or a supported image"), ("mid.png", "too large to edit"), ("huge.png", "MB")] {
+        guard let (tab, e) = await open(c, fs, name) else { r.check("\(name) opens a tab", false); continue }
+        var refused = ""
+        if case .refused(let m) = e.state { refused = m }
+        r.check("\(name) is refused: \(why)", refused.contains(why) && e.shownImage == nil, refused)
+        if name == "huge.png" { r.check("huge.png: the message says too large, with the size and the limit", refused.contains("too large") && refused.contains("25 MB"), refused) }
+        c.requestCloseTab(tab)
+    }
+
+    // Markdown images: the same host only, at most 12, nothing fetched for a URL.
+    /// Files downloaded for the preview: everything but the document itself, which `open` fetches.
+    func fetched(_ name: String) -> [String] { fs.downloaded.filter { $0 != "/home/me/\(name)" } }
+    func markdown(_ name: String, _ body: String) async -> (Pane, RemoteEditor)? {
+        fs.set(name, body)
+        fs.forgetCalls()
+        guard let (tab, e) = await open(c, fs, name) else { return nil }
+        e.setMode(.preview)
+        return (tab, e)
+    }
+    if let (tab, e) = await markdown("doc.md", "# Doc\n\n![sibling](pic.png)\n") {
+        let got = await waitFor { attachments(e).count == 1 }
+        r.check("markdown: a sibling image is one attachment, text first", got && !e.preview.string.contains("[sibling]"),
+                "\(attachments(e).count) \(e.preview.string.debugDescription)")
+        r.check("markdown: a sibling image is fetched from the file's own folder", fetched("doc.md") == ["/home/me/pic.png"], "\(fs.downloaded)")
+        r.check("markdown: the image's temp copy is deleted", (try? fm.contentsOfDirectory(atPath: e.temporaryDirectory.path)) == ["doc.md"],
+                "\((try? fm.contentsOfDirectory(atPath: e.temporaryDirectory.path)) ?? [])")
+        c.requestCloseTab(tab)
+    } else { r.check("doc.md opens", false) }
+    if let (tab, e) = await markdown("scaled.md", "![wide](wide.png)\n") {
+        _ = await waitFor { attachments(e).count == 1 }
+        let width = attachments(e).first?.bounds.width ?? 0
+        // The text width: the pane less the text inset and the line padding (5 each side).
+        let room = (e.preview.enclosingScrollView?.contentSize.width ?? 0) - 2 * e.preview.textContainerInset.width - 10
+        r.check("markdown: a wide image is scaled down to the text width", width > 0 && room > 50 && width <= room + 0.5, "\(width) of \(room)")
+        c.requestCloseTab(tab)
+    } else { r.check("scaled.md opens", false) }
+    if let (tab, e) = await markdown("abs.md", "![abs](/home/me/pic.png)\n![up](../me/./pic.png)\n") {
+        let got = await waitFor { attachments(e).count == 2 }
+        r.check("an absolute path and a normalized relative one both resolve", got && fetched("abs.md") == ["/home/me/pic.png"],
+                "\(attachments(e).count) \(fs.downloaded)")
+        c.requestCloseTab(tab)
+    } else { r.check("abs.md opens", false) }
+    if let (tab, e) = await markdown("urls.md", """
+        ![web](https://example.com/x.png)
+
+        ![data](data:image/png;base64,AAAA)
+
+        ![file](file:///home/me/pic.png)
+
+        ![up](../../etc/x)
+
+        ![ctl](pic%00.png)
+
+        ![ctl2](pic%0A.png)
+
+        ![gone](missing.png)
+        """) {
+        await sleepMs(500)
+        let text = e.preview.string
+        r.check("a URL target stays its alt text and nothing is fetched or listed for it",
+                ["[web]", "[data]", "[file]"].allSatisfy { text.contains($0) } && attachments(e).isEmpty
+                && fetched("urls.md").isEmpty && !fs.listed.contains { $0.contains("example") || $0.contains("data") }, "\(fs.downloaded) \(fs.listed)")
+        r.check("a control character in the path fetches nothing", text.contains("[ctl]") && text.contains("[ctl2]")
+                && !fs.listed.contains { $0.contains("pic") }, "\(fs.listed)")
+        r.check("a ../../etc/x target is normalized to /etc/x: only that folder is listed, nothing downloaded",
+                fs.listed.filter { $0 == "/etc" }.count == 1 && fetched("urls.md").isEmpty, "\(fs.listed) \(fs.downloaded)")
+        r.check("a missing image falls back to its alt text", text.contains("[gone]") && text.contains("[up]"), text.debugDescription)
+        c.requestCloseTab(tab)
+    } else { r.check("urls.md opens", false) }
+    if let (tab, e) = await markdown("many.md", (1 ... 14).map { "![n\($0)](pic.png)" }.joined(separator: "\n\n")) {
+        _ = await waitFor { attachments(e).count == 12 }
+        await sleepMs(200)
+        r.check("markdown: at most 12 images per document", attachments(e).count == 12 && e.preview.string.contains("[n13]"),
+                "\(attachments(e).count)")
+        c.requestCloseTab(tab)
+    } else { r.check("many.md opens", false) }
 
     // A workspace with nothing but an editor tab.
     c.newWorkspace()

@@ -1,10 +1,39 @@
 import AppKit
 
-// Markdown to `NSAttributedString` through Foundation's parser. Nothing is loaded: images become
-// their alt text, and only http, https and mailto links are clickable.
+// Markdown to `NSAttributedString` through Foundation's parser. This code opens no connection: an
+// image whose target has a URL scheme (http, https, data, file, "://") stays its alt text, so a remote
+// file cannot make lmux contact anyone, and only http, https and mailto links are clickable. An image
+// whose target is a path on the same remote host is a candidate: it carries `imagePath` until the
+// caller has fetched it (through the editor's own file system) and passes it back in `images`.
 
 enum MarkdownPreview {
-    static func render(_ markdown: String, size: CGFloat, color: NSColor) -> NSAttributedString {
+    /// On an image's alt text: the absolute remote path to fetch.
+    static let imagePath = NSAttributedString.Key("lmuxImagePath")
+    static let maxImages = 12
+
+    /// The absolute remote path for an image target, or nil when the target is not a plain path on the
+    /// same host (a URL scheme, a control character, nothing left after normalizing).
+    static func resolveImage(_ target: String, in directory: String) -> String? {
+        let decoded = target.removingPercentEncoding ?? target
+        for t in [target, decoded] {
+            if t.isEmpty || t.hasPrefix("//") || t.contains("://") || t.lowercased().hasPrefix("data:") { return nil }
+            // A scheme is a word before the first colon, ahead of any slash.
+            if let colon = t.firstIndex(of: ":"), !t[..<colon].contains("/") { return nil }
+            if t.unicodeScalars.contains(where: { $0.properties.generalCategory == .control }) { return nil }
+        }
+        var parts: [Substring] = decoded.hasPrefix("/") ? [] : directory.split(separator: "/", omittingEmptySubsequences: true)
+        for part in decoded.split(separator: "/", omittingEmptySubsequences: true) {
+            if part == "." { continue }
+            if part == ".." { _ = parts.popLast(); continue }  // at the root it stays the root
+            guard RemoteFilesPanel.isValidName(String(part)) else { return nil }
+            parts.append(part)
+        }
+        return parts.isEmpty ? nil : "/" + parts.joined(separator: "/")
+    }
+
+    /// `images`: fetched pictures by absolute path; `width`: the text width an image is scaled down to.
+    static func render(_ markdown: String, size: CGFloat, color: NSColor, directory: String = "/",
+                       images: [String: NSImage] = [:], width: CGFloat = 600) -> NSAttributedString {
         let body = NSFont.systemFont(ofSize: size)
         func plain(_ s: String) -> NSAttributedString {
             NSAttributedString(string: s, attributes: [.font: body, .foregroundColor: color])
@@ -29,9 +58,24 @@ enum MarkdownPreview {
             }
         }
 
+        var imageCount = 0
         func inline(_ run: AttributedString.Runs.Run, font: NSFont) -> NSAttributedString {
             var text = String(parsed[run.range].characters)
-            if run.imageURL != nil { text = "[\(text.isEmpty ? "image" : text)]" }
+            var path: String?
+            if let url = run.imageURL {
+                text = "[\(text.isEmpty ? "image" : text)]"
+                if imageCount < maxImages, let p = resolveImage(url.relativeString, in: directory) {
+                    imageCount += 1
+                    if let image = images[p] {
+                        let scale = min(1, width / max(image.size.width, 1))
+                        let attachment = NSTextAttachment()
+                        attachment.image = image
+                        attachment.bounds = CGRect(x: 0, y: 0, width: image.size.width * scale, height: image.size.height * scale)
+                        return NSAttributedString(attachment: attachment)
+                    }
+                    path = p
+                }
+            }
             let intent = run.inlinePresentationIntent ?? []
             var f = font
             if intent.contains(.code) { f = .monospacedSystemFont(ofSize: font.pointSize - 1, weight: .regular) }
@@ -43,6 +87,7 @@ enum MarkdownPreview {
             if run.imageURL == nil, let url = run.link, ["http", "https", "mailto"].contains(url.scheme?.lowercased() ?? "") {
                 a[.link] = url
             }
+            if let path { a[imagePath] = path }
             return NSAttributedString(string: text, attributes: a)
         }
 

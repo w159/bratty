@@ -31,6 +31,7 @@
 //                                --codex-restore checks the saved Codex pane comes back with codex resume
 //   lmux-apptest --agents        any program's own status (OSC 7501 app=), lmux wait, lmux list --json
 //   lmux-apptest --gpu-idle      idle surfaces release / rebuild GPU resources (scripts/ghostty.patch) under stress
+//   lmux-apptest --images        a Kitty graphics image draws in a pane, answers the query, survives the idle release
 //   lmux-apptest --codex-real    the real Codex CLI against a mock model (App/scripts/codexreal.sh), then --codex-real-restore
 //   lmux-apptest --scrollback    plain shell panes save their output at quit; --scrollback-restore shows it again
 //   lmux-apptest --security      pane tokens, external send, typed commands, transcript paths, links, socket caps
@@ -88,6 +89,8 @@ final class Delegate: NSObject, NSApplicationDelegate {
                 code = await runScrollback()
             } else if args.contains("--gpu-idle") {
                 code = await runGpuIdle()
+            } else if args.contains("--images") {
+                code = await runImages()
             } else if args.contains("--codex-real-restore") {
                 code = await runCodexRealRestore()
             } else if args.contains("--codex-real") {
@@ -220,7 +223,7 @@ final class Delegate: NSObject, NSApplicationDelegate {
 let modeNames = """
     --agents --attention --bell --bell-shots --big --browser --browser-shots --cmux-real --codex --codex-real \
     --codex-real-restore --codex-restore --command-finished --compat --context-fill --contrast --contrast-cost --contrast-matrix --e2e --e2e-bench \
-    --e2e-hover --e2e-running --editor-shots --esc-idle --feedback-shots --gpu-idle --hero --icon-build --icon-shots \
+    --e2e-hover --e2e-running --editor-shots --esc-idle --feedback-shots --gpu-idle --hero --icon-build --icon-shots --images \
     --latency --new-workspace-dir --new-workspace-dir-restore --newuser --pane-tabs --pane-tabs-restore --parity \
     --polish-shots --power --readme --readme-light --real-window --regressions --remote-files-shots --restore --rewind \
     --row-shots --screenshots --scrollback --scrollback-restore --security --settings --settings-shots --sidebar \
