@@ -59,6 +59,7 @@ Every pane has a tab bar, and each tab is its own terminal. It looks and works l
 - Running, needs you, done or failed, straight from Claude Code's hooks, and for Codex from what Codex itself reports in its terminal (plus its hooks for the session).
 - Stopping Codex yourself (Esc) just sets the row back to idle, no alert.
 - With Codex, lmux notifies only when Codex is really waiting for you (an approval it asks you for) and when a turn ends. Auto-approved commands, `--yolo` runs and subagents never ping you.
+- A Claude Code row shows its context size after the time on the right (for example "142k ctx"), taken from the latest request in its transcript.
 - A ring on the pane and a badge on the row when an agent needs you. `⇧⌘J` jumps to it.
 - Stop Claude Code with Esc or `⌃C` and its row goes idle within about a second: no alert, no notification, no done ✓. Claude sends no hook when it's interrupted, so lmux takes one look at what Claude just wrote to its transcript when you press the key (nothing polls). Esc that only closed a menu leaves the row running.
 - One notification per event (plus an optional reminder if you turn it on), never one per subagent. The bell keeps the last 50.
@@ -163,6 +164,8 @@ Panes start with `TERM=xterm-256color`, which remote hosts know, so `ssh` sessio
 Your `~/.config/ghostty/config` is read; Settings saves to `~/.config/lmux/config`, which wins for the keys it sets.
 
 **Allow other apps to send input to lmux** (Settings → General, off by default) lets scripts like Raycast or Hammerspoon use `lmux send`, `lmux new-workspace --cmd` and `lmux new-tab --cmd` from outside lmux. Leave it off unless you need it; from inside a pane they always work.
+
+**Allow agents to type into other panes** (Settings → General, off by default) lets an agent in one pane use `lmux send`, `split`, `close`, `focus` and `rename` on a different pane; each agent's own pane always works.
 
 ### App icon
 

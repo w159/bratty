@@ -306,8 +306,9 @@ enum Updater {
 
     // MARK: Install and relaunch
 
-    static func offerText(running: String) -> String {
-        "You have \(running). The download is checked against the release's SHA-256 and this copy's "
+    static func offerText(running: String, agents: Int = 0) -> String {
+        let warn = agents > 0 ? "\(agents) agent\(agents == 1 ? " is" : "s are") running and will be interrupted. " : ""
+        return warn + "You have \(running). The download is checked against the release's SHA-256 and this copy's "
             + "Developer ID team. Notarization is not checked."
     }
 
@@ -420,7 +421,10 @@ extension LmuxController {
     private func offer(_ release: Updater.Release, _ env: Updater.Environment) async throws {
         var blocked: String?
         do { try Updater.preflight(env) } catch { blocked = error.localizedDescription }
-        let buttons = (blocked == nil ? ["Install and Relaunch"] : []) + ["View Release", "Later"]
+        let running = model.workspaces.flatMap(\.panes).filter { $0.agent.state == .running }.count
+        // The first button is the default: with agents running, a stray Return must not restart lmux.
+        let buttons = running > 0 && blocked == nil ? ["Later", "Install and Relaunch", "View Release"]
+            : (blocked == nil ? ["Install and Relaunch"] : []) + ["View Release", "Later"]
         // Plain text: the notes are never rendered, and their links are not clickable.
         let scroll = NSTextView.scrollableTextView()
         scroll.frame = NSRect(x: 0, y: 0, width: 360, height: 180)
@@ -429,7 +433,7 @@ extension LmuxController {
             text.string = String(release.notes.prefix(1500))
         }
         let pick = await updateAlert("lmux \(release.version) is available",
-                                     blocked ?? Updater.offerText(running: env.version), buttons, accessory: scroll)
+                                     blocked ?? Updater.offerText(running: env.version, agents: running), buttons, accessory: scroll)
         switch buttons[pick] {
         case "View Release": NSWorkspace.shared.open(release.page)
         case "Install and Relaunch": try await installAndRelaunch(release, env)

@@ -1,6 +1,7 @@
 import AppKit
 import Foundation
 import LmuxHooks
+import LmuxTranscript
 
 /// The `lmux` CLI socket. One JSON request line per connection, one JSON
 /// response line back:
@@ -9,10 +10,20 @@ import LmuxHooks
 ///   {"cmd":"send","pane":"<id>","text":"ls\n","token":"..","paste":true} -> {"ok":true,"state":"idle"}
 ///     (paste: the text goes in as one paste; a trailing newline is cut off it and Return pressed once after)
 ///   {"cmd":"list","pane":"<id>"} -> {"ok":true,"workspaces":[..]} (that pane's row only; no such pane is an error)
-///     (token = the caller's LMUX_PANE_NONCE; inside a pane, only that pane may be the target;
-///      without a valid token only when the user turned on `allowExternalSend`, which also
-///      gates `new-workspace` with a command)
+///     (list answers any same-user process, metadata only. token = the caller's LMUX_PANE_NONCE;
+///      send: inside a pane, only that pane may be the target (allowCrossPaneSend lifts it); without a
+///      valid token only with `allowExternalSend`, which also gates `new-workspace` and `new-tab` with a command)
 ///   {"cmd":"notify","text":"..","title":"..","pane":"<id>"}     -> {"ok":true}
+///   {"cmd":"read","pane":"<id>","lines":50} -> {"ok":true,"lines":[..],"total":N} (the pane's last lines, plain text)
+///   {"cmd":"turns","pane":"<id>","all":false} / {"cmd":"reply","pane":"<id>","turn":N} / {"cmd":"history","query":"..","limit":10}
+///     (the transcript index and History: answered later like `wait`. read, turns, reply and history need a
+///      valid pane token, else `allowExternalSend`, like `send`; a token holder reads any pane.
+///      `wait` answers the state to anyone; its reply text follows the same rule, else "replyWithheld":true)
+///   {"cmd":"split","pane":"<id>","dir":"right","command":"..","background":true} -> {"ok":true,"workspace":"..","pane":".."}
+///   {"cmd":"close","pane":"<id>","force":true} / {"cmd":"focus","pane":"<id>"} / {"cmd":"rename","pane":"<id>","title":".."}
+///     (split, close, focus, rename: no valid token needs allowExternalSend; a token holder acting on
+///      a pane other than its own needs allowCrossPaneSend; close refuses a pane whose agent is
+///      running or needs input unless force)
 ///   {"cmd":"wait","target":"<pane or workspace id>","until":"done"} -> {"ok":true,"state":"done",..}
 ///     (answered when the target gets there: the connection stays open until then, see Wait.swift;
 ///      the client keeps it open both ways: an EOF, even a half-close after the request, ends the
@@ -239,7 +250,7 @@ public final class ControlServer {
                 var pid: pid_t = 0
                 var len = socklen_t(MemoryLayout<pid_t>.size)
                 obj["_peerpid"] = getsockopt(fd, SOL_LOCAL, LOCAL_PEERPID, &pid, &len) == 0 ? Int(pid) : 0
-                if obj["cmd"] as? String == "wait", let handleWait {
+                if ["wait", "turns", "reply", "history"].contains(obj["cmd"] as? String ?? ""), let handleWait {
                     clients[fd] = nil
                     guard waiting.count < maxWaiting else {
                         return Self.respond(fd, ["ok": false, "error": "too many waits"]) { src.cancel() }
@@ -273,13 +284,76 @@ public final class ControlServer {
 }
 
 extension LmuxController {
+    /// `turns`, `reply` and `history`: they await the transcript index or the History index, so they
+    /// answer later (the `wait` path). Returns a cancel for a client that left first.
+    func startRead(_ req: [String: Any], reply: @escaping ([String: Any]) -> Void) -> () -> Void {
+        let cmd = req["cmd"] as? String ?? ""
+        if let denied = readDenied(req) { reply(denied); return {} }
+        var target: Pane?
+        if cmd != "history" {
+            let id = req["pane"] as? String ?? ""
+            guard let p = pane(id: id) else { reply(["ok": false, "error": "no such pane: \(id)"]); return {} }
+            target = p
+        }
+        let task = Task { @MainActor [weak self] in
+            guard let self else { return }
+            if let p = target {
+                let turns = await loadTurns(p)
+                if cmd == "turns" {
+                    let shown = req["all"] as? Bool == true ? turns : Array(turns.suffix(50))
+                    return reply(["ok": true, "total": turns.count, "turns": shown.map { t in
+                        ["index": t.index, "uuid": t.uuid, "hasReply": t.hasReply,
+                         "prompt": String(t.prompt.prefix(80)).replacingOccurrences(of: "\n", with: " ")] as [String: Any]
+                    }])
+                }
+                // Not copyOriginal: no clipboard, no toast. Codex's last reply is what its Stop reported.
+                var text: String?
+                var turn: TranscriptIndex.Turn?
+                if let i = req["turn"] as? Int {
+                    guard let t = turns.first(where: { $0.index == i }) else { return reply(["ok": false, "error": "no such turn: \(i)"]) }
+                    turn = t
+                } else if p.runsCodex, let last = p.lastReply, !last.isEmpty {
+                    text = last
+                } else {
+                    turn = turns.last { $0.hasReply }
+                }
+                if text == nil { text = await replyText(p, turn) }
+                guard let text else { return reply(["ok": false, "error": "no reply yet"]) }
+                return reply(["ok": true, "turn": turn?.index ?? turns.last?.index ?? 0, "reply": text])
+            }
+            guard let q = (req["query"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !q.isEmpty else {
+                return reply(["ok": false, "error": "history needs a query"])
+            }
+            let limit = min(max(req["limit"] as? Int ?? 10, 1), 50)
+            // One request at a time: the panel's own model runs the search, and its field is put back after.
+            guard !historyBusy else { return reply(["ok": false, "error": "history search busy, retry"]) }
+            historyBusy = true
+            let before = history.query
+            defer { historyBusy = false; history.query = before }
+            if !history.started { await history.refresh() }
+            await history.search(q)
+            var seen = Set<String>()
+            let hits = history.hits.filter { seen.insert($0.session.id).inserted }.prefix(limit).map { h in
+                ["id": h.session.id, "agent": h.session.agent.rawValue, "cwd": h.session.cwd ?? "",
+                 "updated": h.session.updatedAt.map { ISO8601DateFormatter().string(from: $0) } ?? "",
+                 "snippet": String(h.snippet.prefix(120))] as [String: Any]
+            }
+            reply(["ok": true, "hits": Array(hits)])
+        }
+        return { task.cancel() }
+    }
+}
+
+extension LmuxController {
     /// False only when another lmux already serves this socket.
     func startControlServer() -> Bool {
         let server = ControlServer(path: paths.controlSocket) { [weak self] req in
             MainActor.assumeIsolated { self?.handleControl(req) ?? ["ok": false, "error": "app is gone"] }
         }
         server.handleWait = { [weak self] req, reply in
-            MainActor.assumeIsolated { self?.startWait(req, reply: reply) ?? {} }
+            MainActor.assumeIsolated {
+                (req["cmd"] as? String == "wait" ? self?.startWait(req, reply: reply) : self?.startRead(req, reply: reply)) ?? {}
+            }
         }
         do {
             try server.start()
@@ -293,8 +367,31 @@ extension LmuxController {
         return true
     }
 
-    static let externalSendOff = "typing into lmux from outside a pane is off (Settings > General > "
-        + "Allow other apps to send input to lmux, or defaults write dev.lmux.app allowExternalSend -bool true)"
+    static func externalOff(_ what: String) -> String {
+        "\(what) from outside a pane is off (Settings > General > "
+            + "Allow other apps to send input to lmux, or defaults write dev.lmux.app allowExternalSend -bool true)"
+    }
+    static let externalSendOff = externalOff("typing into lmux")
+    static let crossPaneOff = "acting on another pane from inside lmux is off (defaults write dev.lmux.app allowCrossPaneSend -bool true)"
+
+    /// `read`, `turns`, `reply`, `history`: pane text and conversations. The caller rule `send` has:
+    /// a valid pane token, else only with `allowExternalSend`. A token holder may read any pane.
+    func readDenied(_ req: [String: Any]) -> [String: Any]? {
+        pane(token: req["token"] as? String) == nil && !allowExternalSend
+            ? ["ok": false, "error": Self.externalOff("reading pane text and history")] : nil
+    }
+
+    /// `close`, `focus`, `rename`: `send`'s gates for acting on a pane (outside lmux only with
+    /// `allowExternalSend`; another pane's token holder only with `allowCrossPaneSend`).
+    func actDenied(_ req: [String: Any], on p: Pane) -> [String: Any]? {
+        if pane(token: req["token"] as? String) == nil, !allowExternalSend {
+            return ["ok": false, "error": Self.externalOff("acting on a pane")]
+        }
+        if let caller = callerPane(token: req["token"] as? String, peerPID: req["_peerpid"] as? Int), caller !== p, !allowCrossPaneSend {
+            return ["ok": false, "error": Self.crossPaneOff]
+        }
+        return nil
+    }
 
     public func handleControl(_ req: [String: Any]) -> [String: Any] {
         switch req["cmd"] as? String {
@@ -337,6 +434,14 @@ extension LmuxController {
                                              "focused": ws.focusedPane === p, "claude": p.runsClaude,
                                              "agent": p.agentName ?? "", "session": p.claudeSessionID ?? "",
                                              "workspaceTitle": ws.title]
+                     // Keys appear only when known: context fill and model (Claude transcript), the last
+                     // finished command.
+                     if let t = p.contextTokens { e["contextTokens"] = t }
+                     if let m = p.model { e["model"] = m }
+                     if let x = p.lastCommandExit, let at = p.lastCommandFinishedAt {
+                         e["exit"] = x
+                         e["exitAgeSeconds"] = max(0, Int(Date().timeIntervalSince(at)))
+                     }
                      // One of several tabs of a pane: its place (1-based) and whether it's the one shown.
                      let tabs = ws.root.find(p)?.tabs.filter { $0.content == nil } ?? []
                      if let leaf = ws.root.find(p), leaf.hasTabs, let i = tabs.firstIndex(where: { $0 === p }) {
@@ -347,6 +452,55 @@ extension LmuxController {
                      return e
                  }] as [String: Any]
             }]
+        case "split":
+            let named = req["pane"] as? String
+            guard let target = named.map({ self.pane(id: $0) }) ?? pane(token: req["token"] as? String) ?? model.selected?.focusedPane else {
+                return ["ok": false, "error": "no such pane: \(named ?? "")"]
+            }
+            let dirs: [String: SplitDirection] = ["right": .right, "down": .down, "left": .left, "up": .up]
+            guard let dir = dirs[req["dir"] as? String ?? "right"] else {
+                return ["ok": false, "error": "--dir is right, down, left or up"]
+            }
+            // Like close/focus/rename: outside a pane only with allowExternalSend, another pane's only with allowCrossPaneSend.
+            if let denied = actDenied(req, on: target) { return denied }
+            let command = req["command"] as? String
+            guard let made = split(target, dir, followSSH: false, command: command) else {
+                return ["ok": false, "error": "no such pane: \(target.id)"]
+            }
+            if req["background"] as? Bool == true, let ws = target.workspace {  // (the user's focus stays where it was)
+                if ws === model.selected { focus(target) } else { ws.focusedPane = target }
+            }
+            return ["ok": true, "workspace": made.workspace?.id ?? "", "pane": made.id]
+        case "close", "focus", "rename":
+            guard let id = req["pane"] as? String, let p = pane(id: id) else {
+                return ["ok": false, "error": "no such pane: \(req["pane"] as? String ?? "")"]
+            }
+            if let denied = actDenied(req, on: p) { return denied }
+            switch req["cmd"] as? String {
+            case "close":
+                // closePane has no confirmation of its own: a pane whose agent is working is closed only on purpose.
+                if ["running", "needs input"].contains(p.display.stateName), req["force"] as? Bool != true {
+                    return ["ok": false, "error": "pane \(id) has an agent that is \(p.display.stateName); lmux close \(id) --force closes it anyway"]
+                }
+                closePane(p)
+            case "focus": focus(p)
+            default:
+                guard let title = req["title"] as? String else { return ["ok": false, "error": "rename needs a title"] }
+                renamePane(p, to: title)
+            }
+            return ["ok": true]
+        case "read":
+            if let denied = readDenied(req) { return denied }
+            guard let id = req["pane"] as? String, let p = pane(id: id) else {
+                return ["ok": false, "error": "no such pane: \(req["pane"] as? String ?? "")"]
+            }
+            let n = min(max(req["lines"] as? Int ?? 50, 1), Scrollback.maxLines)
+            // The reader and filter saved scrollback uses: no escape sequences, trailing blank lines gone.
+            // Only the rows asked for plus one screen (its blank rows below the cursor are trimmed away).
+            let screen = p.surface.scrollbar.map { Int($0.len) } ?? Scrollback.maxLines
+            let text = Scrollback.trim(Scrollback.sanitize(p.surface.screenText(rows: min(n + screen, Scrollback.maxLines))))
+            let all = text.isEmpty ? [] : text.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+            return ["ok": true, "lines": Array(all.suffix(n)), "total": all.count]
         case "activate":
             activationRequests += 1
             reopenWindow()

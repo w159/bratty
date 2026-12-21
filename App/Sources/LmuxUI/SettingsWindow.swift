@@ -92,6 +92,7 @@ public final class SettingsModel {
     public var sshFollowNewTabs = true
     public var removeAction: LmuxSettings.RemoveAction = .ask
     public var allowExternalSend = false
+    public var allowCrossPaneSend = false
     public var hooksInstalled = false
     /// Codex CLI: found on this Mac, lmux's hooks installed, and whether Codex trusted them.
     public var codexFound = false
@@ -133,6 +134,7 @@ public final class SettingsModel {
         sshFollowNewTabs = c.settings.sshFollowNewTabs
         removeAction = c.settings.removeAction
         allowExternalSend = c.defaults.bool(forKey: "allowExternalSend")
+        allowCrossPaneSend = c.defaults.bool(forKey: "allowCrossPaneSend")
         refreshHooks()
         cmuxFound = CmuxSources.current.exists
     }
@@ -214,6 +216,7 @@ public final class SettingsModel {
     func setSSHFollowNewTabs(_ on: Bool) { sshFollowNewTabs = on; controller?.settings.sshFollowNewTabs = on }
     func setRemoveAction(_ a: LmuxSettings.RemoveAction) { removeAction = a; controller?.settings.removeAction = a }
     func setAllowExternalSend(_ on: Bool) { allowExternalSend = on; controller?.defaults.set(on, forKey: "allowExternalSend") }
+    func setAllowCrossPaneSend(_ on: Bool) { allowCrossPaneSend = on; controller?.defaults.set(on, forKey: "allowCrossPaneSend") }
 
     static func hexString(_ c: NSColor) -> String {
         let s = c.usingColorSpace(.sRGB) ?? .black
@@ -767,6 +770,13 @@ struct GeneralTab: View {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Allow other apps to send input to lmux")
                         Text("Lets scripts like Raycast or Hammerspoon use `lmux send`. Leave off unless you need it.")
+                            .font(.system(size: 11)).foregroundStyle(.secondary)
+                    }
+                }
+                Toggle(isOn: Binding(get: { model.allowCrossPaneSend }, set: { model.setAllowCrossPaneSend($0) })) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Allow agents to type into other panes")
+                        Text("When on, any agent in any pane can type into every other pane, including panes running other agents or a shell. Leave off unless you need it.")
                             .font(.system(size: 11)).foregroundStyle(.secondary)
                     }
                 }

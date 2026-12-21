@@ -41,6 +41,23 @@ git config remote.pushDefault origin
 gh repo set-default w159/lmux
 ```
 
+## Working on this repo
+
+Modules (`docs/architecture.md`):
+
+- `Core/LmuxHooks` (`lmux-hook`): Claude Code hook events to one state per pane; hook install and uninstall.
+- `Core/LmuxTranscript`: incremental Claude Code session reader; extracts a reply's markdown.
+- `Core/LmuxSessions`: session index with full-text search, archive, resume.
+- `App/LmuxTerminal`: libghostty glue, one `SurfaceView` per pane, config loading and reload.
+- `App/LmuxUI`: window, sidebar, splits, History, bell list, Settings, control socket (SwiftUI only outside the terminal path).
+
+Checks:
+
+- `scripts/test-local.sh --quick`: Core tests, bundle, `apptest --quick`, imetest, docs; headless.
+- One apptest mode: `App/scripts/apptest.sh --agents` (any `--<mode>` listed in the header of `App/Sources/lmux-apptest/main.swift`). An unknown flag exits 2 and lists the modes.
+- `swift build` needs a full Xcode, not the Command Line Tools: set `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer` (`scripts/test-local.sh` finds it if unset).
+- A CLI change updates `docs/agents.md` and `skills/lmux/SKILL.md` in the same change.
+
 ## Project notes
 
 - Build: `scripts/bootstrap.sh` once (Ghostty, Zig, GhosttyKit.xcframework), then

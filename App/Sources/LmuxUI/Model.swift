@@ -169,6 +169,22 @@ public final class Pane: Identifiable {
     /// becomes it in place, same group.
     @ObservationIgnored var programArgvWatch: DispatchSourceProcess?
     @ObservationIgnored var programIgnoredLogged: pid_t = 0
+    /// The last shell command that ended here (OSC 133 D through libghostty): exit code (nil if the
+    /// shell did not say), how long it ran in seconds (nil if unknown), and when it ended.
+    public var lastCommandExit: Int?
+    public var lastCommandDuration: TimeInterval?
+    public var lastCommandFinishedAt: Date?
+    /// Size of the latest main-thread request in the Claude transcript (input + cache tokens) and its
+    /// model; nil until a transcript is read, after a compaction, and for Codex. Set by `apply(_:path:to:)`.
+    public var contextTokens: Int?
+    public var model: String?
+
+    /// "142k ctx" (rounded down to the thousand), "850 ctx" under 1000; nil when unknown. No percentage:
+    /// lmux has no table of context window sizes.
+    public static func contextLabel(_ tokens: Int?) -> String? {
+        guard let t = tokens, t > 0 else { return nil }
+        return t >= 1000 ? "\(t / 1000)k ctx" : "\(t) ctx"
+    }
     /// Title of the Claude session in this pane (R16: Claude's own, or a manual name), persisted.
     public var titleState = TitleState()
     /// Session the title state belongs to (a new session starts a new auto title).
@@ -710,15 +726,20 @@ public final class Workspace: Identifiable {
             }
             return line.isEmpty ? nil : line
         }
+        // Context size ("142k ctx") after the other right-hand part, when the transcript said it.
+        func withContext(_ age: String?) -> String? {
+            let parts = [age, Pane.contextLabel(statePane?.contextTokens)].compactMap { $0 }
+            return parts.isEmpty ? nil : parts.joined(separator: " · ")
+        }
         switch rowState {
         case .needsInput(let d): return RowDetail(text: first(d) ?? "Needs input", tone: .needsInput, age: nil, isBranch: false, kind: .question)
         case .running(let tool):
             // The running pane's subagents, on the right where a finished row shows its age.
             let n = statePane?.subagentCount ?? 0
             return RowDetail(text: first(tool) ?? "Working…", tone: .secondary,
-                             age: n > 0 ? "\(n) subagent\(n == 1 ? "" : "s")" : nil, isBranch: false, kind: .reply)
-        case .done(let d): return RowDetail(text: first(d) ?? "Done", tone: .secondary, age: elapsed(now: now), isBranch: false, kind: .reply)
-        case .failed(let d): return RowDetail(text: first(d) ?? "Failed", tone: .secondary, age: elapsed(now: now), isBranch: false, kind: .error)
+                             age: withContext(n > 0 ? "\(n) subagent\(n == 1 ? "" : "s")" : nil), isBranch: false, kind: .reply)
+        case .done(let d): return RowDetail(text: first(d) ?? "Done", tone: .secondary, age: withContext(elapsed(now: now)), isBranch: false, kind: .reply)
+        case .failed(let d): return RowDetail(text: first(d) ?? "Failed", tone: .secondary, age: withContext(elapsed(now: now)), isBranch: false, kind: .error)
         case .idle:
             if let n = first(notification) { return RowDetail(text: n, tone: .secondary, age: nil, isBranch: false) }
             if let d = disambiguator() {

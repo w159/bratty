@@ -85,7 +85,55 @@ func runSecurity() async -> Int32 {
     r.check("new-workspace --cmd from outside is refused by default", cmd.status != 0 && c.model.workspaces.count == n0, cmd.err)
     let plain = await runProcess(cli, ["new-workspace"], env: cliEnv)
     r.check("…a plain new-workspace still works", plain.status == 0 && c.model.workspaces.count == n0 + 1, plain.err)
+    // read, turns, reply and history search return pane text and conversations: the same caller rule as send.
+    let tokEnv = cliEnv.merging(["LMUX_PANE_NONCE": tok2]) { $1 }
+    for (name, args) in [("read", ["read", p2.id]), ("turns", ["turns", p2.id]), ("reply", ["reply", p2.id]),
+                         ("history search", ["history", "search", "x"])] {
+        let no = await runProcess(cli, args, env: cliEnv)
+        r.check("[access] \(name) from outside a pane is refused and names allowExternalSend",
+                no.status != 0 && no.out.isEmpty && no.err.contains("allowExternalSend"), "\(no.status) " + no.out + no.err)
+        let yes = await runProcess(cli, args, env: tokEnv)
+        r.check("[access] \(name) with a valid pane token is served", !yes.err.contains("allowExternalSend")
+                && !yes.err.contains("outside"), "\(yes.status) " + yes.err)
+    }
+    let cross = await runProcess(cli, ["read", p1.id], env: tokEnv)
+    r.check("[access] a token holder reads another pane (cross-pane reads stay allowed)", cross.status == 0, cross.err)
+    // close, focus and rename act on a pane: refused from outside by default, and they change nothing.
+    let t2 = p2.headerTitle
+    let paneCount = c.model.workspaces.flatMap(\.panes).count
+    for args in [["close", p2.id], ["focus", p2.id], ["rename", p2.id, "pwned"], ["split", "--pane", p2.id, "--cmd", "echo pwned"],
+                 ["split", "--pane", p2.id]] {
+        let no = await runProcess(cli, args, env: cliEnv)
+        r.check("[access] \(args[0]) from outside a pane is refused", no.status != 0 && no.err.contains("allowExternalSend"),
+                "\(no.status) " + no.err)
+    }
+    r.check("[access] …and nothing changed", c.model.workspaces.flatMap(\.panes).count == paneCount && p2.headerTitle == t2
+            && c.pane(id: p2.id) != nil)
+    // split follows the same act rule: another pane's token holder is refused (allowCrossPaneSend), its own pane is served.
+    for args in [["split", "--pane", p1.id], ["split", "--pane", p1.id, "--cmd", "echo pwned"]] {
+        let x = await runProcess(cli, args, env: tokEnv)
+        r.check("[access] \(args.contains("--cmd") ? "split --cmd" : "split") of another pane from inside lmux is refused (allowCrossPaneSend)",
+                x.status != 0 && x.err.contains("allowCrossPaneSend") && c.model.workspaces.flatMap(\.panes).count == paneCount, "\(x.status) " + x.err)
+    }
+    let ownSplit = await runProcess(cli, ["split", "--pane", p2.id, "--background"], env: tokEnv)
+    r.check("[access] split of the caller's own pane is served", ownSplit.status == 0
+            && c.model.workspaces.flatMap(\.panes).count == paneCount + 1, "\(ownSplit.status) " + ownSplit.err)
+    if let made = ownSplit.out.split(separator: " ").last.map({ String($0).trimmingCharacters(in: .whitespacesAndNewlines) }),
+       let mp = c.pane(id: made) { c.closePane(mp) }
+    // wait answers the state to anyone but keeps the reply text for callers `read` would serve.
+    func waitJSON(_ env: [String: String]) async -> [String: Any] {
+        let w = await runProcess(cli, ["wait", p2.id, "--json", "--timeout", "0"], env: env)
+        return (try? JSONSerialization.jsonObject(with: Data(w.out.utf8))) as? [String: Any] ?? [:]
+    }
+    let wOut = await waitJSON(cliEnv), wTok = await waitJSON(tokEnv)
+    r.check("[access] wait from outside a pane: the state, no reply, replyWithheld true", wOut["state"] != nil
+            && wOut["reply"] == nil && wOut["replyWithheld"] as? Bool == true, "\(Array(wOut.keys).sorted())")
+    r.check("[access] wait with a valid pane token: the reply is there", wTok["reply"] != nil && wTok["replyWithheld"] == nil,
+            "\(Array(wTok.keys).sorted())")
     c.allowExternalSendAtLaunch = true
+    let wExt = await waitJSON(cliEnv)
+    r.check("[access] wait from outside with allowExternalSend: the reply is there", wExt["reply"] != nil && wExt["replyWithheld"] == nil,
+            "\(Array(wExt.keys).sorted())")
     let optIn = await runProcess(cli, ["send", "--pane", p2.id, "optedin"], env: cliEnv)
     let optArrived = await sinks.wait(p2.id, contains: "optedin")
     r.check("…and LMUX_ALLOW_EXTERNAL_SEND=1 (or allowExternalSend) opts in", optIn.status == 0 && optArrived, optIn.err)

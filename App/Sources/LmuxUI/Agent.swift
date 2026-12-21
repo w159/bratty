@@ -94,7 +94,7 @@ extension LmuxController {
     func processHook(_ pane: Pane, _ e: HookEvent) {
         noteAgentActivity(pane)
         // The header's mode badge follows the main agent's `permission_mode` (every event has it).
-        if !e.isSubagent, let m = e.permissionMode, Self.permissionModes.contains(m), pane.permissionMode != m {
+        if !e.isSubagent, let m = e.permissionMode, !m.isEmpty, pane.permissionMode != m {
             pane.permissionMode = m
         }
         // Remember the session for `claude --resume` / `codex resume` on restore.
@@ -828,9 +828,6 @@ extension LmuxController {
         if pgid == fg { return false }
         return e.claudeAncestorGroups.contains(fg) ? true : nil
     }
-
-    /// `permission_mode` values (Claude Code 2.1; Codex sends default / bypassPermissions / dontAsk).
-    static let permissionModes: Set<String> = ["default", "plan", "acceptEdits", "auto", "bypassPermissions", "dontAsk"]
 
     static func describe(_ r: NeedsInputReason) -> String {
         switch r {

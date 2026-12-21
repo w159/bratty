@@ -16,10 +16,11 @@ First run `[ -n "$LMUX_PANE_ID" ]`. If it is empty you are not in lmux: say so a
 - `lmux new-tab [--pane ID] [--cmd CMD] [--background]`: a local-shell tab, same output.
 - `lmux list --json --pane ID`: only that pane's row. Use it, not a full `list`, to check one pane.
   Fields: `id`, `state` (`idle`, `running`, `needs input`, `done`, `failed`), `agent`, `session`,
-  `cwd`, `title`, `workspaceTitle`, `focused`, `claude`, `tab`, `tabs`, `tabShown`. JSON is compact;
-  `--pretty` indents.
-- `lmux wait ID [--until settled|done|needs-you|idle|any] [--timeout SECS] [--json] [--max-chars N]`.
+  `cwd`, `title`, `workspaceTitle`, `focused`, `claude`, `tab`, `tabs`, `tabShown`; when known also
+  `contextTokens`, `model`, `exit`, `exitAgeSeconds`. JSON is compact; `--pretty` indents.
+- `lmux wait ID [--until settled|done|needs-you|idle|any|finished] [--timeout SECS] [--json] [--max-chars N]`.
   Default `settled` is anything but running, counted only after the last Return typed there.
+  `finished` (a pane): a shell command ended; prints `finished exit N`, CLI exit still 0.
   Exit 0 got there, 1 timeout, 2 target gone, 3 error. Pass `--max-chars 2000` so a long reply
   does not fill your context; the cut text ends with `...[cut, M chars total]` (JSON: `replyChars`).
   Without `--timeout`, `$LMUX_WAIT_TIMEOUT` or 3600 seconds applies.
@@ -27,6 +28,17 @@ First run `[ -n "$LMUX_PANE_ID" ]`. If it is empty you are not in lmux: say so a
   multi-line text, so newlines do not submit; a trailing newline presses Return once.
   `--json` prints `{"ok":true,"state":"..."}`.
 - `lmux notify [--title T] TEXT`: one per 5 s per pane, bursts coalesce.
+- Reading (prefer these over asking the other agent to print things; all take `--json`):
+  `lmux read PANE --lines 40` (last N lines of the screen, default 50, max 2000),
+  `lmux turns PANE` (last 50 turns: index, uuid, prompt head, hasReply; `--all` for more),
+  `lmux reply PANE [--turn N] --max-chars 2000` (a reply, default the last; no clipboard),
+  `lmux history search QUERY --limit 5` (past sessions: id, agent, cwd, updated, snippet). Unknown pane: exit 3.
+  These work from inside a pane (your token); outside one they need `allowExternalSend`. `wait` drops
+  the reply from callers outside lmux the same way (`"replyWithheld":true`).
+- Layout: `lmux split [--pane ID] [--dir right|down|left|up] [--cmd CMD] [--background]` prints `pane <id>`;
+  `lmux focus PANE`, `lmux rename PANE TITLE`, `lmux close PANE [--force]` (`--force` if its agent runs
+  or needs input). Any of these on another pane needs `allowCrossPaneSend`; outside lmux, `allowExternalSend`.
+  `$LMUX_WORKSPACE_ID` is your workspace.
 
 ## Hand a task to another agent
 

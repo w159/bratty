@@ -72,6 +72,8 @@ public enum WaitUntil: String, Sendable, CaseIterable {
     case needsYou = "needs-you"
     /// The state changes from what it was when the wait began.
     case any
+    /// A shell command finished (a pane only); `fresh` is then about that, not about the state.
+    case finished
 
     /// `fresh`: the state came after the last input lmux typed into the target (`lmux send`,
     /// `new-workspace --cmd`), so it isn't the turn before that input. `changed`: it differs from
@@ -79,6 +81,7 @@ public enum WaitUntil: String, Sendable, CaseIterable {
     public func reached(_ state: String, fresh: Bool, changed: Bool) -> Bool {
         switch self {
         case .any: return changed
+        case .finished: return fresh
         case .settled: return fresh && state != "running"
         case .idle: return fresh && state == "idle"
         case .done: return fresh && (state == "done" || state == "failed")

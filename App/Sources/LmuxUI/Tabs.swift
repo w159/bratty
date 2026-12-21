@@ -45,7 +45,7 @@ extension LmuxController {
         let cwd = (LmuxConfig.splitInherits() ? from.cwd : nil) ?? LmuxConfig.workingDirectory()
         var input = command.map { $0.hasSuffix("\n") ? $0 : $0 + "\n" }
         if followSSH, command == nil, program == nil { input = sshFollowInput(from: from) }
-        let tab = makePane(cwd: cwd, initialInput: input, command: program)
+        let tab = makePane(cwd: cwd, initialInput: input, command: program, workspaceID: ws.id)
         let at = (leaf.tabs.firstIndex { $0 === from } ?? leaf.tabs.count - 1) + 1
         insert(tab, into: leaf, at: at, ws, select: select)
         return tab
@@ -65,7 +65,7 @@ extension LmuxController {
     @discardableResult
     public func forkSession(_ pane: Pane) -> Pane? {
         guard let command = Self.forkCommand(pane), let ws = pane.workspace, let leaf = ws.root.find(pane) else { return nil }
-        let tab = makePane(cwd: pane.cwd, initialInput: command, extraEnvironment: pane.resumeEnvironment)
+        let tab = makePane(cwd: pane.cwd, initialInput: command, extraEnvironment: pane.resumeEnvironment, workspaceID: ws.id)
         insert(tab, into: leaf, at: (leaf.tabs.firstIndex { $0 === pane } ?? leaf.tabs.count - 1) + 1, ws, select: true)
         return tab
     }

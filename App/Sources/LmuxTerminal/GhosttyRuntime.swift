@@ -196,6 +196,15 @@ public final class GhosttyRuntime {
             DispatchQueue.main.async { view.onProgramStatus?(status) }
             return true
 
+        case GHOSTTY_ACTION_COMMAND_FINISHED:
+            guard let view else { return false }
+            let v = action.action.command_finished
+            // exit_code is -1 when the shell sent none; duration is in nanoseconds.
+            let code = v.exit_code < 0 ? nil : Int(v.exit_code)
+            let secs = TimeInterval(v.duration) / 1_000_000_000
+            DispatchQueue.main.async { view.onCommandFinished?(code, secs) }
+            return true
+
         case GHOSTTY_ACTION_CELL_SIZE:
             guard let view else { return false }
             let v = action.action.cell_size

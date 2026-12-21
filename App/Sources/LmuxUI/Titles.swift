@@ -95,6 +95,9 @@ extension LmuxController {
             let snap = codex ? await self.transcripts.codexSnapshot(pane: pane.id, path: path, withTitle: true)
                              : await self.transcripts.snapshot(pane: pane.id, path: path)
             guard let snap else { return }
+            // (the context size also moves at a turn end, not only when the turn list loads)
+            pane.contextTokens = snap.contextTokens
+            pane.model = snap.model
             var s = state
             s.apply(customTitle: snap.customTitle, aiTitle: snap.aiTitle)
             // A rename (or another session) while the file was read wins.

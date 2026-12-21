@@ -89,6 +89,8 @@ open class SurfaceView: NSView, NSTextInputClient {
         }
     }
     public var onProgramStatus: ((ProgramStatus) -> Void)?
+    /// lmux: a shell command ended (OSC 133 D): exit code (nil if none was reported) and run time.
+    public var onCommandFinished: ((_ exitCode: Int?, _ duration: TimeInterval?) -> Void)?
 
     /// lmux: a burst of title escapes (a program setting thousands in a row) is applied once per
     /// main-queue turn, with the latest one, instead of once each (every change refreshes the

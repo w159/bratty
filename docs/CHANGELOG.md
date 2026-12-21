@@ -4,8 +4,17 @@ Changes made in this fork, newest first. Upstream history is in the git log.
 
 ## Unreleased
 
+- CLI: `lmux read PANE [--lines N]`, `lmux turns PANE [--all]`, `lmux reply PANE [--turn N] [--max-chars N]` and `lmux history search QUERY [--limit N]` let an agent read another pane's output, its past turns and replies, and past sessions with bounded output (each takes `--json`); these four now follow the rule `send` has: a valid pane token is served (and may read any pane), a caller outside a pane is refused unless `allowExternalSend` is on, and `reply` leaves the clipboard alone.
+- CLI: `lmux wait --until finished` returns when a shell command finishes after your last Return (`finished exit N`; `--json` adds `exit` and `durationMs`; the CLI exits 0). `lmux split [--pane ID] [--dir right|down|left|up] [--cmd CMD] [--background]`, `lmux close PANE [--force]`, `lmux focus PANE` and `lmux rename PANE TITLE` drive the layout; acting on another pane follows the `send` gates (`split` included), and `close` refuses a pane whose agent runs or needs input without `--force`. New panes get `LMUX_WORKSPACE_ID` next to `LMUX_PANE_ID`.
 - CLI: `lmux list --pane ID` returns one pane's row; `list --json` and `wait --json` print compact JSON, `--pretty` restores indentation.
+- CLI: `lmux list --json` rows add `contextTokens`, `model`, `exit` and `exitAgeSeconds` when known. The context size also refreshes when a turn ends, and every new pane (tab, forked session, restored pane) gets `LMUX_WORKSPACE_ID`.
 - CLI: `lmux wait --max-chars N` cuts the printed reply (`...[cut, M chars total]`, JSON `replyChars`); without `--timeout`, `$LMUX_WAIT_TIMEOUT` or 3600 seconds applies; `settled` (the default) is now documented.
+- `lmux wait` withholds the reply text from callers outside lmux unless `allowExternalSend` is on (`--json` shows `"replyWithheld":true`).
+- Settings: new toggle "Allow agents to type into other panes" (`allowCrossPaneSend`).
+- Sidebar: a Claude pane shows its context size ("142k ctx").
+- Claude Code: any `permission_mode` is accepted, not only a fixed list.
+- Updates: the update prompt names the agents still running and defaults to Later.
+- Fix: the pane snapshot skips a layer whose contents are not an IOSurface instead of casting it unchecked.
 - CLI: `lmux send` accepts `\e` and `\xHH` (01 to 7f), `--paste` (one bracketed paste, a trailing newline becomes one Return) and `--json` (`{"ok":true,"state":...}`). `lmux --help` and `lmux --version` exit 0.
 - Docs: agent guide, llms.txt and llms-full.txt no longer say lmux makes no network calls or has no update check or browser; they describe the in-app updater, the browser tab and ssh files, and install and link to this fork. docs/agents.md covers the new flags and the socket protocol.
 - skills/lmux/SKILL.md rewritten for the fork and the new flags; `.claude-plugin/plugin.json` makes the repository installable as a Claude Code plugin.

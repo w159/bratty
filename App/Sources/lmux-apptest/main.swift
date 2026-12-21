@@ -39,6 +39,9 @@
 //   lmux-apptest --e2e           real Claude Code (offline, mock API) edit / remove / undo / copy, see E2E.swift
 //   lmux-apptest --e2e-hover     real Claude Code: the hover band, pill and × on each turn, see E2EHover.swift
 //   lmux-apptest --e2e-running   real Claude Code: ✎ / × on the turn Claude is still on, see E2ERunning.swift
+//   Also: --regressions, --real-window (CI only), --updater, --browser, --browser-shots D, --ssh-editor, --editor-shots D,
+//         --ssh-follow, --ssh-files, --ssh-files-ui, --remote-files-shots D, --esc-idle, --latency, --contrast-cost,
+//         --settings-shots D, --bell-shots D, --feedback-shots D, --polish-shots D. An unknown --flag exits 2 with this list.
 //
 // Needs (set by App/scripts/apptest.sh): LMUX_HEADLESS=1, LMUX_STATE_DIR,
 // LMUX_PANE_COMMAND (sink script), LMUX_SINK_DIR, LMUX_BIN_DIR.
@@ -138,6 +141,10 @@ final class Delegate: NSObject, NSApplicationDelegate {
                 code = await runSSHFilesUI()
             } else if args.contains("--ssh-files") {
                 code = await runSSHFiles()
+            } else if args.contains("--context-fill") {
+                code = await runContextFill()
+            } else if args.contains("--command-finished") {
+                code = await runCommandFinished()
             } else if args.contains("--status-extras") {
                 code = await runStatusExtras()
             } else if args.contains("--attention") {
@@ -194,6 +201,10 @@ final class Delegate: NSObject, NSApplicationDelegate {
                 code = await runPolishShots(URL(fileURLWithPath: args[i + 1]))
             } else if let i = args.firstIndex(of: "--screenshots"), i + 1 < args.count {
                 code = await runScreenshots(URL(fileURLWithPath: args[i + 1]))
+            } else if let bad = args.dropFirst().first(where: { $0.hasPrefix("--") }) {
+                // A typo must not silently run the whole default pass.
+                FileHandle.standardError.write(Data(("lmux-apptest: unknown flag \(bad)\nmodes: " + modeNames + "\n(see the header of main.swift)\n").utf8))
+                code = 2
             } else {
                 code = await runMain()
             }
@@ -202,6 +213,18 @@ final class Delegate: NSObject, NSApplicationDelegate {
         }
     }
 }
+
+/// Every dispatched mode, for the unknown-flag message. Keep in step with the chain above.
+let modeNames = """
+    --agents --attention --bell --bell-shots --big --browser --browser-shots --cmux-real --codex --codex-real \
+    --codex-real-restore --codex-restore --command-finished --compat --context-fill --contrast --contrast-cost --contrast-matrix --e2e --e2e-bench \
+    --e2e-hover --e2e-running --editor-shots --esc-idle --feedback-shots --gpu-idle --hero --icon-build --icon-shots \
+    --latency --new-workspace-dir --new-workspace-dir-restore --newuser --pane-tabs --pane-tabs-restore --parity \
+    --polish-shots --readme --readme-light --real-window --regressions --remote-files-shots --restore --rewind \
+    --row-shots --screenshots --scrollback --scrollback-restore --security --settings --settings-shots --sidebar \
+    --ssh-editor --ssh-files --ssh-files-ui --ssh-follow --status-extras --status-extras-shots --titlebar --updater \
+    --zoom-clear-reorder (no flag: the main pass)
+    """
 
 let delegate = Delegate()
 app.delegate = delegate

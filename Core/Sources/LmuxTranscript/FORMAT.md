@@ -59,6 +59,16 @@ Esc (observed with the real CLI, fixtures in `Tests/LmuxTranscriptTests/Fixtures
 `user` `isCompactSummary` entry. The chain the model sees starts at the boundary;
 everything before it is only in the summary text, so removing those turns is refused.
 
+## Context accounting (`TranscriptIndex.lastModel`, `lastContextTokens`)
+Fields read from `assistant` entries (key names confirmed on real files, 2026-12):
+- `message.model` (string) and `message.usage.{input_tokens, cache_read_input_tokens,
+  cache_creation_input_tokens}` (ints). The prompt size of one request is
+  input + cache read + cache creation; it is not summed across requests.
+- Entries with `isSidechain:true` (subagents) are ignored.
+- `compact_boundary` clears `lastContextTokens` until the next reply.
+- Codex rollouts are not covered: no rollout was available on the dev machine to confirm
+  the token-count shape.
+
 ## How resume picks the leaf (from the 2.1.280 loader)
 1. `H` = last non-sidechain chain entry in file order.
 2. `P` = `leafUuid` of the last `last-prompt` line. If `P` doesn't exist in the file, leaf = `H`.

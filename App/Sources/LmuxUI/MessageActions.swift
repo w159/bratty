@@ -63,6 +63,9 @@ final class TranscriptCache: @unchecked Sendable {
         let aiTitle: String?
         let bytesParsed: Int
         let fullReads: Int
+        /// Claude only (nil for Codex): the index's `lastContextTokens` and `lastModel`.
+        var contextTokens: Int?
+        var model: String?
     }
 
     let queue = DispatchQueue(label: "lmux.transcripts", qos: .userInitiated)
@@ -93,7 +96,8 @@ final class TranscriptCache: @unchecked Sendable {
                 let stamp = FileStamp.of(path)
                 guard (try? autoreleasepool { try idx.update() }) != nil else { c.resume(returning: nil); return }
                 c.resume(returning: Snapshot(turns: idx.turns, stamp: stamp, customTitle: idx.customTitle,
-                                             aiTitle: idx.aiTitle, bytesParsed: idx.bytesParsed, fullReads: idx.fullReads))
+                                             aiTitle: idx.aiTitle, bytesParsed: idx.bytesParsed, fullReads: idx.fullReads,
+                                             contextTokens: idx.lastContextTokens, model: idx.lastModel))
             }
         }
     }
@@ -294,6 +298,9 @@ extension LmuxController {
         pane.hover.turns = turns
         pane.hover.stamp = snap.stamp
         pane.hover.loadedPath = path
+        // Context fill and model: refreshed whenever the turn list is (hover, loadTurns, CLI read verbs).
+        pane.contextTokens = snap.contextTokens
+        pane.model = snap.model
         transcriptReads[pane.id] = (snap.bytesParsed, snap.fullReads)
     }
 

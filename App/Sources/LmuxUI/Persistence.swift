@@ -269,7 +269,7 @@ extension LmuxController {
         for w in file.workspaces {
             // Checked whole first: a split that fails half way would leave its first pane's shell
             // running unseen.
-            guard Self.isWellFormed(w.root), let root = buildNode(w.root) else { dropped = true; continue }
+            guard Self.isWellFormed(w.root), let root = buildNode(w.root, workspaceID: w.id) else { dropped = true; continue }
             let ws = Workspace(id: w.id, accent: w.accent, root: root)
             ws.customTitle = w.customTitle
             ws.customColor = w.customColor
@@ -304,9 +304,9 @@ extension LmuxController {
     }
 
     /// A saved split tree as panes (a Claude pane resumes its session), hidden until selected.
-    func buildNode(_ s: LayoutFile.NodeState) -> SplitNode? {
+    func buildNode(_ s: LayoutFile.NodeState, workspaceID: String? = nil) -> SplitNode? {
         if s.pane != nil {
-            let built = s.leafPanes.map(buildPane)
+            let built = s.leafPanes.map { buildPane($0, workspaceID: workspaceID) }
             guard built.count > 1 else { return SplitNode(pane: built[0]) }
             // Pinned tabs first (an imported or hand-edited layout may have them anywhere).
             let shown = built[min(max(s.selectedTab ?? 0, 0), built.count - 1)]
@@ -314,20 +314,20 @@ extension LmuxController {
             return SplitNode(tabs: tabs, selected: tabs.firstIndex { $0 === shown } ?? 0)
         }
         guard let axis = s.axis, let kids = s.children, kids.count == 2,
-              let a = buildNode(kids[0]), let b = buildNode(kids[1]) else { return nil }
+              let a = buildNode(kids[0], workspaceID: workspaceID), let b = buildNode(kids[1], workspaceID: workspaceID) else { return nil }
         let n = SplitNode(.split(axis, a, b))
         n.ratio = CGFloat(min(max(s.ratio ?? 0.5, 0.05), 0.95))
         return n
     }
 
     /// One saved pane (a tab) as a pane, hidden until shown.
-    func buildPane(_ p: LayoutFile.PaneState) -> Pane {
+    func buildPane(_ p: LayoutFile.PaneState, workspaceID: String? = nil) -> Pane {
         let id = self.pane(id: p.id) == nil ? p.id : UUID().uuidString
         let agent = p.agent.flatMap(AgentKind.init(rawValue:)) ?? .claude
         let input = Self.resumeCommand(p.claudeSession, saved: p.resumeCommand, agent: agent)
         let session = input == nil ? nil : p.claudeSession
         let env = (session == nil ? nil : p.resumeEnvironment)?.filter { HookClient.replayable($0.key) } ?? [:]
-        let restored = makePane(id: id, cwd: p.cwd, initialInput: input, extraEnvironment: env)
+        let restored = makePane(id: id, cwd: p.cwd, initialInput: input, extraEnvironment: env, workspaceID: workspaceID)
         if input == nil { restoreScrollback(savedID: p.id, into: restored) }
         restored.title = p.title ?? ""
         restored.claudeSessionID = session

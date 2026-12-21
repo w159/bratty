@@ -240,6 +240,14 @@ func runUpdater() async -> Int32 {
     r.check("an Apple platform binary has no Team ID", live.team(URL(fileURLWithPath: "/bin/ls")) == nil)
     r.check("the offer says what is checked and that notarization is not",
             Updater.offerText(running: "0.3.0").contains("Notarization is not checked"))
+    let offer0 = Updater.offerText(running: "0.3.0", agents: 0)
+    let offer1 = Updater.offerText(running: "0.3.0", agents: 1)
+    let offer3 = Updater.offerText(running: "0.3.0", agents: 3)
+    r.check("the offer names running agents: none with 0, singular with 1, plural with 3",
+            !offer0.contains("running and will be interrupted") && offer0 == Updater.offerText(running: "0.3.0")
+                && offer1.hasPrefix("1 agent is running and will be interrupted. ")
+                && offer3.hasPrefix("3 agents are running and will be interrupted. ")
+                && offer3.hasSuffix("Notarization is not checked."), "\(offer1) | \(offer3)")
 
     // Swap and the whole install.
     let ok = world(root, payload: good)

@@ -686,6 +686,77 @@ func runAgents() async -> Int32 {
             stillOpen && defRes.status == 14 && Date().timeIntervalSince(tDef) >= 1.9, "open \(stillOpen) status \(defRes.status) " + defRes.err)
     r.check("…and the app forgot that wait when the CLI was killed", await waiting(0))
 
+    // read, turns, reply, history: another pane's output and past turns, each bounded.
+    func jsonOf(_ s: String) -> [String: Any] { (try? JSONSerialization.jsonObject(with: Data(s.utf8))) as? [String: Any] ?? [:] }
+    clip.surface.printOutput((1...8).map { "row\($0)" }.joined(separator: "\r\n") + "\r\n\u{1b}[31mred\u{1b}[0m\r\n")
+    _ = await waitFor { screenText(clip).contains("red") }
+    let rd = await runProcess(cli, ["read", clip.id, "--lines", "5"], env: cliEnv)
+    let rdLines = rd.out.split(separator: "\n", omittingEmptySubsequences: false).dropLast()
+    r.check("[cli read] --lines 5: at most 5 lines, the last rows, no escape bytes", rd.status == 0 && rdLines.count == 5
+            && rdLines.contains("row8") && !rd.out.contains("\u{1b}") && rdLines.last == "red", rd.out + rd.err)
+    let rdj = jsonOf((await runProcess(cli, ["read", clip.id, "--lines", "3", "--json"], env: cliEnv)).out)
+    r.check("[cli read] --json: lines and total (the rows available), one line", (rdj["lines"] as? [String])?.count == 3
+            && (rdj["total"] as? Int ?? 0) >= 9, "\(rdj)")
+    let rdDef = await runProcess(cli, ["read", clip.id], env: cliEnv)
+    r.check("[cli read] default 50: the whole short screen, trailing blank rows trimmed", rdDef.out.hasSuffix("red\n")
+            && rdDef.out.split(separator: "\n").count <= 50, rdDef.out)
+    let rdBad = await runProcess(cli, ["read", "no-such-pane"], env: cliEnv)
+    r.check("[cli read] an unknown pane: exit 3 and a message", rdBad.status == 3 && rdBad.err.contains("no such pane"), "\(rdBad.status) " + rdBad.err)
+    let rdZero = await runProcess(cli, ["read", clip.id, "--lines", "0"], env: cliEnv)
+    r.check("[cli read] --lines 0: refused", rdZero.status == 3 && rdZero.out.isEmpty, "\(rdZero.status) " + rdZero.err)
+
+    let tPath = dir.appendingPathComponent("turns.jsonl").path
+    try? fixtureJSONL(session: "turns-1", cwd: "/tmp", turns: (1...3).map { FixtureTurn(prompt: "prompt number \($0) " + String(repeating: "x", count: 100), reply: "reply \($0) 0123456789") })
+        .write(toFile: tPath, atomically: true, encoding: .utf8)
+    let savedPath = clip.transcriptPath
+    clip.transcriptPath = tPath
+    let clipBoard = NSPasteboard.general.string(forType: .string)
+    let tn = await runProcess(cli, ["turns", clip.id, "--json"], env: cliEnv)
+    let tnRows = (try? JSONSerialization.jsonObject(with: Data(tn.out.utf8))) as? [[String: Any]] ?? []
+    r.check("[cli read] turns --json: index, uuid, 80 chars of the prompt, hasReply; newest last", tn.status == 0 && tnRows.count == 3
+            && tnRows.map { $0["index"] as? Int } == [1, 2, 3] && tnRows.allSatisfy { ($0["prompt"] as? String)?.count == 80 && $0["hasReply"] as? Bool == true
+                && !($0["uuid"] as? String ?? "").isEmpty } && oneLine(tn.out), tn.out + tn.err)
+    let rp1 = await runProcess(cli, ["reply", clip.id], env: cliEnv)
+    r.check("[cli read] reply: the last turn's reply, plain", rp1.status == 0 && rp1.out == "reply 3 0123456789\n", rp1.out + rp1.err)
+    let rp2 = jsonOf((await runProcess(cli, ["reply", clip.id, "--turn", "2", "--json", "--max-chars", "7"], env: cliEnv)).out)
+    r.check("[cli read] reply --turn 2 --max-chars 7 --json: cut, replyChars the full length", rp2["reply"] as? String == "reply 2"
+            && rp2["replyChars"] as? Int == 18 && rp2["turn"] as? Int == 2, "\(rp2)")
+    r.check("[cli read] reply: no clipboard write, no toast", NSPasteboard.general.string(forType: .string) == clipBoard
+            && clip.view.overlay.toast == nil)
+    let rpBad = await runProcess(cli, ["reply", clip.id, "--turn", "9"], env: cliEnv)
+    r.check("[cli read] reply --turn 9: an error, exit 3", rpBad.status == 3 && rpBad.err.contains("no such turn"), "\(rpBad.status) " + rpBad.err)
+    let tnBad = await runProcess(cli, ["turns", "no-such-pane"], env: cliEnv)
+    let rpBadPane = await runProcess(cli, ["reply", "no-such-pane"], env: cliEnv)
+    r.check("[cli read] turns and reply on an unknown pane: exit 3", tnBad.status == 3 && rpBadPane.status == 3, "\(tnBad.status) \(rpBadPane.status)")
+    clip.transcriptPath = savedPath
+
+    let hDir = c.history.projectsRoot.appendingPathComponent("-tmp-agentsread", isDirectory: true)
+    try? fm.createDirectory(at: hDir, withIntermediateDirectories: true)
+    try? fixtureJSONL(session: "9e1f0c2a-0000-4000-8000-0000000000aa", cwd: "/tmp", turns: [FixtureTurn(prompt: "zebrafinch migration plan", reply: "done")])
+        .write(to: hDir.appendingPathComponent("9e1f0c2a-0000-4000-8000-0000000000aa.jsonl"), atomically: true, encoding: .utf8)
+    await c.history.refresh()
+    let queryBefore = c.history.query
+    let hs = await runProcess(cli, ["history", "search", "zebrafinch", "--limit", "1", "--json"], env: cliEnv)
+    let hsRows = (try? JSONSerialization.jsonObject(with: Data(hs.out.utf8))) as? [[String: Any]] ?? []
+    r.check("[cli read] history search --json: id, agent, cwd, updated, snippet (<= 120), within --limit", hs.status == 0 && hsRows.count == 1
+            && hsRows[0]["id"] as? String == "9e1f0c2a-0000-4000-8000-0000000000aa" && hsRows[0]["agent"] as? String == "claude"
+            && hsRows[0]["cwd"] as? String == "/tmp" && !(hsRows[0]["updated"] as? String ?? "").isEmpty
+            && (hsRows[0]["snippet"] as? String ?? "").contains("zebrafinch") && (hsRows[0]["snippet"] as? String ?? "").count <= 120, hs.out + hs.err)
+    r.check("[cli read] …the History panel's own field is left as it was", c.history.query == queryBefore, c.history.query)
+    // Two at once share the panel's model: one is served and the other is served after it or refused as busy; the field is back either way.
+    async let hc1 = runProcess(cli, ["history", "search", "zebrafinch", "--json"], env: cliEnv)
+    async let hc2 = runProcess(cli, ["history", "search", "zebrafinch", "--json"], env: cliEnv)
+    let (hr1, hr2) = await (hc1, hc2)
+    let served = [hr1, hr2].filter { $0.status == 0 && $0.out.contains("zebrafinch") }
+    let busyRefused = [hr1, hr2].filter { $0.status != 0 }
+    r.check("[cli read] two concurrent history searches: one served, the other served or refused as busy; the panel's field is as it was",
+            !served.isEmpty && served.count + busyRefused.count == 2 && busyRefused.allSatisfy { $0.err.contains("busy") }
+                && c.history.query == queryBefore, "\(hr1.status) \(hr2.status) " + hr1.err + hr2.err + c.history.query)
+    let hsNone = await runProcess(cli, ["history", "search", "qqqqnomatchqqqq"], env: cliEnv)
+    r.check("[cli read] history search with no match: exit 0, no output", hsNone.status == 0 && hsNone.out.isEmpty, hsNone.out + hsNone.err)
+    let hsBad = await runProcess(cli, ["history", "search", "x", "--limit", "0"], env: cliEnv)
+    r.check("[cli read] history search --limit 0: refused", hsBad.status == 3, "\(hsBad.status) " + hsBad.err)
+
     // send: more escapes, one paste, the state after.
     let e0 = sinks.bytes(op.id).count
     let esc = await runProcess(cli, ["send", "--pane", op.id, #"\e\x03"#], env: cliEnv)
@@ -737,6 +808,124 @@ func runAgents() async -> Int32 {
             && pasteCross.status != 0 && pasteCross.err == plainCross.err && sinks.bytes(pp2.id).count == nPaste0,
             "\(pasteCross.status) " + pasteCross.err + " | plain: " + plainCross.err + " | bytes +\(sinks.bytes(pp2.id).count - nPaste0)")
     c.closeWorkspace(pw)
+
+    // wait --until finished: a "shell" that ends a command (OSC 133 D) after each line it reads.
+    let fsh = dir.appendingPathComponent("finished.sh")
+    try? """
+    #!/bin/bash
+    set -m
+    printf '\\033]133;A\\007\\033]133;C\\007\\033]133;D;3\\007'
+    while read -r x; do
+      printf '\\033]133;A\\007\\033]133;C\\007'; sleep 0.3
+      printf '\\033]133;D;7\\007'
+    done
+
+    """.write(to: fsh, atomically: true, encoding: .utf8)
+    chmod(fsh.path, 0o755)
+    let fw = c.newWorkspace(select: false, program: fsh.path)
+    let fshp = fw.panes[0]
+    _ = await waitFor(5) { fshp.lastCommandExit == 3 }
+    let fNow = await wait([fshp.id, "--until", "finished"])
+    r.check("[cli finished] before any input: the last finished command answers at once: finished exit 3",
+            fNow.status == 0 && fNow.out == "finished exit 3\n", "\(fNow.status) " + fNow.out + fNow.err)
+    _ = await runProcess(cli, ["send", "--pane", fshp.id, #"go\n"#], env: cliEnv)
+    async let fJSON = wait([fshp.id, "--until", "finished", "--json"])
+    let fBlocks = await waiting(1)
+    let fj = jsonOf((await fJSON).out)
+    r.check("[cli finished] after a send that pressed Return the old finish does not count: it waits, then exit 7 (CLI status 0)",
+            fBlocks && fj["exit"] as? Int == 7 && fj["pane"] as? String == fshp.id
+                && (fj["durationMs"] as? Int ?? 0) >= 200 && (fj["durationMs"] as? Int ?? 99999) < 3000, "\(fBlocks) \(fj)")
+    fshp.lastCommandExit = nil  // (Ghostty reports 0 for a bare OSC 133 D; the app maps its "none" to nil, set here)
+    let fNo = await wait([fshp.id, "--until", "finished"])
+    r.check("[cli finished] a shell that gave no code (nil): just \"finished\"", fNo.status == 0 && fNo.out == "finished\n", fNo.out + fNo.err)
+    let fNoJ = jsonOf((await wait([fshp.id, "--until", "finished", "--json"])).out)
+    r.check("[cli finished] …--json then has no exit", fNoJ["exit"] == nil && fNoJ["durationMs"] != nil, "\(fNoJ)")
+    let fWs = await wait([fw.id, "--until", "finished"])
+    r.check("[cli finished] a workspace id is refused: needs a pane", fWs.status == 3 && fWs.err.contains("pane"), "\(fWs.status) " + fWs.err)
+    r.check("[cli finished] …and the app keeps no wait", await waiting(0))
+    let fHelp = await runProcess(cli, ["--help"], env: cliEnv)
+    let fBad = await wait([fshp.id, "--until", "soon"])
+    r.check("[cli finished] usage and the --until error name finished", fHelp.out.contains("finished") && fBad.err.contains("finished"))
+    c.closeWorkspace(fw)
+
+    // split, close, focus, rename; LMUX_WORKSPACE_ID.
+    let lw = c.newWorkspace(select: false)
+    let lyp = lw.panes[0]
+    _ = await sinks.waitReady(lyp.id)
+    func sinkEnv(_ p: Pane) -> String { (try? String(contentsOfFile: env["LMUX_SINK_DIR"]! + "/\(p.id).env", encoding: .utf8)) ?? "" }
+    // Detail shows only the one variable under test: the pane env file holds the developer's whole shell environment.
+    func sinkWS(_ p: Pane) -> String { sinkEnv(p).split(separator: "\n").first { $0.hasPrefix("LMUX_WORKSPACE_ID=") }.map(String.init) ?? "LMUX_WORKSPACE_ID unset" }
+    r.check("[cli layout] a new pane's environment has LMUX_WORKSPACE_ID", sinkEnv(lyp).contains("LMUX_WORKSPACE_ID=\(lw.id)\n"), "\(sinkWS(lyp)) expected \(lw.id)")
+    // (its own workspace: a tab here would change the pane counts the split checks below make)
+    let tw = c.newWorkspace(select: false)
+    let ntab = await runProcess(cli, ["new-tab", "--pane", tw.panes[0].id, "--background"], env: cliEnv)
+    let ntID = ntab.out.components(separatedBy: " pane ").last?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+    if let ntp = c.pane(id: ntID) {
+        _ = await sinks.waitReady(ntp.id)
+        r.check("[cli layout] a pane opened with new-tab has its workspace's LMUX_WORKSPACE_ID", ntp.workspace === tw && sinkEnv(ntp).contains("LMUX_WORKSPACE_ID=\(tw.id)\n"), "\(sinkWS(ntp)) expected \(tw.id)")
+    } else {
+        r.check("[cli layout] new-tab --background prints the new pane's ID", false, ntab.out + ntab.err)
+    }
+    c.closeWorkspace(tw)
+    let spl = await runProcess(cli, ["split", "--pane", lyp.id, "--dir", "down", "--background"], env: cliEnv)
+    let newID = spl.out.hasPrefix("pane ") ? String(spl.out.dropFirst(5)).trimmingCharacters(in: .whitespacesAndNewlines) : ""
+    let npane = c.pane(id: newID)
+    r.check("[cli layout] split --dir down --background: prints pane ID; the workspace has two panes, focus stays",
+            spl.status == 0 && npane != nil && lw.terminalPanes.count == 2 && lw.focusedPane === lyp, spl.out + spl.err)
+    if let npane {
+        _ = await sinks.waitReady(npane.id)
+        r.check("[cli layout] …the split pane's environment has the same LMUX_WORKSPACE_ID", sinkEnv(npane).contains("LMUX_WORKSPACE_ID=\(lw.id)\n"))
+    }
+    let sc = await runProcess(cli, ["split", "--pane", lyp.id, "--cmd", "echo layout-split"], env: cliEnv)
+    let scID = sc.out.hasPrefix("pane ") ? String(sc.out.dropFirst(5)).trimmingCharacters(in: .whitespacesAndNewlines) : ""
+    let scTyped = await sinks.wait(scID, contains: "echo layout-split")
+    r.check("[cli layout] split --cmd types the command in the new pane (default right); it takes focus",
+            sc.status == 0 && scTyped && lw.focusedPane?.id == scID, sc.out + sc.err)
+    let badDir = await runProcess(cli, ["split", "--pane", lyp.id, "--dir", "sideways"], env: cliEnv)
+    r.check("[cli layout] split --dir sideways: refused, exit 3", badDir.status == 3 && badDir.err.contains("right"), "\(badDir.status) " + badDir.err)
+    let rn = await runProcess(cli, ["rename", newID, "layout", "title"], env: cliEnv)
+    r.check("[cli layout] rename PANE TITLE: the pane's title", rn.status == 0 && npane?.headerTitle == "layout title", rn.err + (npane?.headerTitle ?? "nil"))
+    let prevSel = c.model.selectedID
+    let fc = await runProcess(cli, ["focus", newID], env: cliEnv)
+    r.check("[cli layout] focus PANE: that pane is focused (and its workspace shown)",
+            fc.status == 0 && lw.focusedPane?.id == newID && c.model.selectedID == lw.id, fc.err)
+    if let prevSel, let ws = c.model.workspaces.first(where: { $0.id == prevSel }) { c.select(ws) }
+    // Cross-pane gate: another pane's token with allowCrossPaneSend off is refused; the pane's own token is not.
+    let gateTok = c.token(for: lyp) ?? "", otherTok = c.token(for: npane ?? lyp) ?? ""
+    let gateDefaults = c.defaults
+    let gateSuite = "dev.lmux.apptest.layout.\(getpid())"
+    c.defaults = UserDefaults(suiteName: gateSuite)!
+    let asLP = cliEnv.merging(["LMUX_PANE_NONCE": gateTok]) { $1 }
+    var gated: [(status: Int32, out: String, err: String)] = []
+    for args in [["close", newID], ["focus", newID], ["rename", newID, "x"]] { gated.append(await runProcess(cli, args, env: asLP)) }
+    let ownRename = await runProcess(cli, ["rename", lyp.id, "mine"], env: asLP)
+    c.defaults.removePersistentDomain(forName: gateSuite)
+    c.defaults = gateDefaults
+    r.check("[cli layout] close, focus, rename of another pane from inside lmux: refused (allowCrossPaneSend); own pane allowed",
+            !gateTok.isEmpty && !otherTok.isEmpty && gated.allSatisfy { $0.status != 0 && $0.err.contains("allowCrossPaneSend") }
+                && c.pane(id: newID) != nil && npane?.headerTitle == "layout title" && ownRename.status == 0 && lyp.headerTitle == "mine",
+            gated.map(\.err).joined(separator: " | ") + ownRename.err)
+    // close: a pane whose agent is running needs --force.
+    _ = sendHook(pane: newID, hook("UserPromptSubmit", session: "layout-1"))
+    _ = await waitFor { npane?.display.stateName == "running" }
+    let busy = await runProcess(cli, ["close", newID], env: cliEnv)
+    r.check("[cli layout] close of a pane with a running agent: refused, names --force, pane stays",
+            busy.status == 3 && busy.err.contains("--force") && c.pane(id: newID) != nil, "\(busy.status) " + busy.err)
+    // ...and so does one waiting on an answer: closing it would lose the pending question.
+    _ = sendHook(pane: newID, hook("PermissionRequest", session: "layout-1", #""tool_name":"Bash""#))
+    _ = await waitFor { npane?.display.stateName == "needs input" }
+    let asking = await runProcess(cli, ["close", newID], env: cliEnv)
+    r.check("[cli layout] close of a pane whose agent needs input: refused, names --force, pane stays",
+            asking.status == 3 && asking.err.contains("--force") && c.pane(id: newID) != nil, "\(asking.status) " + asking.err)
+    let forced = await runProcess(cli, ["close", newID, "--force"], env: cliEnv)
+    r.check("[cli layout] close --force: the pane is gone", forced.status == 0 && c.pane(id: newID) == nil && lw.terminalPanes.count == 2,
+            forced.err)
+    let plainClose = await runProcess(cli, ["close", scID], env: cliEnv)
+    r.check("[cli layout] close of an idle pane: gone; the workspace has the first pane again",
+            plainClose.status == 0 && c.pane(id: scID) == nil && lw.terminalPanes.count == 1, plainClose.err)
+    let closeBad = await runProcess(cli, ["close", "no-such-pane"], env: cliEnv)
+    r.check("[cli layout] close of an unknown pane: exit 3", closeBad.status == 3 && closeBad.err.contains("no such pane"), "\(closeBad.status) " + closeBad.err)
+    c.closeWorkspace(lw)
 
     // --help and --version go to stdout and succeed; a bad command stays a stderr usage with exit 2.
     let h1 = await runProcess(cli, ["--help"], env: cliEnv)

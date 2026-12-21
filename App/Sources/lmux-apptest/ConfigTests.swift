@@ -147,6 +147,15 @@ func runSettings() async -> Int32 {
             == #selector(LmuxController.openSettings))
     guard let m = c.settingsModel else { r.check("settings model", false); return finish(r, c) }
     r.check("first open: the current theme is selected (Nord Light / Nord)", m.lightTheme == "Nord Light" && m.darkTheme == "Nord")
+    // "Allow agents to type into other panes": off by default, and the toggle writes the defaults key.
+    r.check("cross-pane send: off by default (model, defaults, controller)",
+            !m.allowCrossPaneSend && !c.defaults.bool(forKey: "allowCrossPaneSend") && !c.allowCrossPaneSend)
+    m.setAllowCrossPaneSend(true)
+    r.check("cross-pane send: the toggle writes the allowCrossPaneSend defaults key (on)",
+            c.defaults.object(forKey: "allowCrossPaneSend") as? Bool == true && c.allowCrossPaneSend)
+    m.setAllowCrossPaneSend(false)
+    r.check("cross-pane send: switching it off writes false", c.defaults.object(forKey: "allowCrossPaneSend") as? Bool == false
+            && !c.allowCrossPaneSend)
     r.check("a theme given as a file path shows only its file name (#7)",
             SettingsModel.themeLabel("/Users/woo/.config/ghostty/themes/Concoctis-Dark-Soft") == "Concoctis-Dark-Soft"
             && SettingsModel.themeLabel("Nord") == "Nord"

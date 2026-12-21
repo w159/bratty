@@ -79,6 +79,12 @@ public final class TranscriptIndex: @unchecked Sendable {
         var line: Range<Int>
     }
 
+    /// Model of the latest main-thread assistant message that carried `usage`.
+    public private(set) var lastModel: String?
+    /// Prompt size of that request: input + cache read + cache creation tokens. nil before
+    /// the first reply and after a compaction boundary until the next reply.
+    public private(set) var lastContextTokens: Int?
+
     private var nodes: [Node] = []
     private var byUuid: [String: Int] = [:]
     /// Last `last-prompt` pointer: (leaf uuid, explicit, how many nodes came before it).
@@ -141,6 +147,8 @@ public final class TranscriptIndex: @unchecked Sendable {
         pointer = nil
         customTitle = nil
         aiTitle = nil
+        lastModel = nil
+        lastContextTokens = nil
         indexedBytes = 0
         tailFP = Data()
         turns = []
@@ -182,6 +190,12 @@ public final class TranscriptIndex: @unchecked Sendable {
                      logicalParent: o["logicalParentUuid"] as? String, isAssistant: type == "assistant",
                      isHumanPrompt: false, line: range)
         n.isMessage = type == "user" || type == "assistant"
+        if n.isCompactBoundary { lastContextTokens = nil }
+        if n.isAssistant, !n.isSidechain, let usage = message?["usage"] as? [String: Any] {
+            let num = { (k: String) in (usage[k] as? NSNumber)?.intValue ?? 0 }
+            lastContextTokens = num("input_tokens") + num("cache_read_input_tokens") + num("cache_creation_input_tokens")
+            if let m = message?["model"] as? String { lastModel = m }
+        }
         if type == "user", !n.isSidechain, Self.isInterruptMarker(message) { n.isInterruptMarker = true }
         if type == "user", Self.isHumanPrompt(o, message) {
             n.isHumanPrompt = true

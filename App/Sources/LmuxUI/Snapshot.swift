@@ -37,7 +37,8 @@ extension LmuxController {
         let ci = CIContext()
         for pane in model.selected?.panes ?? [] {
             let s = pane.surface
-            guard s.window != nil, let contents = s.layer?.contents else { continue }
+            guard s.window != nil, let contents = s.layer?.contents,
+                  CFGetTypeID(contents as CFTypeRef) == IOSurfaceGetTypeID() else { continue }
             let surf = unsafeBitCast(contents as AnyObject, to: IOSurfaceRef.self)
             let img = CIImage(ioSurface: surf)
             guard let cg = ci.createCGImage(img, from: img.extent) else { continue }

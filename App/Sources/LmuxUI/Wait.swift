@@ -12,6 +12,8 @@ struct PaneWait {
     /// `--until any`: the target's state differed from `initial` at some change, even one undone
     /// before the coalesced look (needs input -> running -> needs input in one runloop turn).
     var changed = false
+    /// The caller may not read pane text (`readDenied`): the answer leaves the reply out.
+    let withhold: Bool
     let reply: ([String: Any]) -> Void
 }
 
@@ -25,20 +27,25 @@ extension LmuxController {
             return {}
         }
         guard let until = WaitUntil(rawValue: req["until"] as? String ?? "settled") else {
-            reply(["ok": false, "error": "--until is idle, done, needs-you, settled (the default) or any"])
+            reply(["ok": false, "error": "--until is idle, done, needs-you, settled (the default), any or finished"])
             return {}
         }
-        guard let now = waitState(target) else {
+        if until == .finished, pane(id: target) == nil, model.workspaces.contains(where: { $0.id == target }) {
+            reply(["ok": false, "error": "--until finished needs a pane id, not a workspace"])
+            return {}
+        }
+        guard let now = waitState(target, until) else {
             reply(["ok": true, "gone": true])
             return {}
         }
+        let withhold = readDenied(req) != nil
         if until.reached(now.state, fresh: now.fresh, changed: false) {
-            reply(waitAnswer(target))
+            reply(waitAnswer(target, until, withhold: withhold))
             return {}
         }
         let id = nextWaitID
         nextWaitID += 1
-        waits[id] = PaneWait(target: target, until: until, initial: now.state, reply: reply)
+        waits[id] = PaneWait(target: target, until: until, initial: now.state, withhold: withhold, reply: reply)
         model.onAgentStateChange = { [weak self] p in self?.agentStateChanged(p) }
         return { [weak self] in self?.endWait(id) }
     }
@@ -67,20 +74,21 @@ extension LmuxController {
     func checkWaits() {
         waitsScheduled = false
         for (id, w) in waits {
-            guard let now = waitState(w.target) else {
+            guard let now = waitState(w.target, w.until) else {
                 endWait(id)
                 w.reply(["ok": true, "gone": true])
                 continue
             }
             guard w.until.reached(now.state, fresh: now.fresh, changed: w.changed || now.state != w.initial) else { continue }
             endWait(id)
-            w.reply(waitAnswer(w.target))
+            w.reply(waitAnswer(w.target, w.until, withhold: w.withhold))
         }
     }
 
     /// The target's state as `lmux list` names it, and whether it came after the last input lmux
     /// typed there. A workspace: the state its sidebar row shows. nil: no such pane or workspace.
-    func waitState(_ target: String) -> (state: String, fresh: Bool)? {
+    /// `until == .finished`: `fresh` is whether a shell command finished after that input instead.
+    func waitState(_ target: String, _ until: WaitUntil = .settled) -> (state: String, fresh: Bool)? {
         let panes: [Pane]
         let state: String
         if let p = pane(id: target) {
@@ -93,12 +101,13 @@ extension LmuxController {
             return nil
         }
         let sent = panes.compactMap(\.lastSentAt).max() ?? .distantPast
+        if until == .finished { return (state, panes.contains { $0.lastCommandFinishedAt.map { $0 >= sent } ?? false }) }
         return (state, panes.contains { $0.stateChangedAt >= sent })
     }
 
     /// What `lmux wait` prints: the state, and which pane it is about (a workspace: the pane its row
-    /// shows), with that pane's agent, session and last reply when known.
-    func waitAnswer(_ target: String) -> [String: Any] {
+    /// shows), with that pane's agent, session and last reply when known (`withhold`: no reply, `replyWithheld` instead).
+    func waitAnswer(_ target: String, _ until: WaitUntil = .settled, withhold: Bool = false) -> [String: Any] {
         let ws = pane(id: target)?.workspace ?? model.workspaces.first { $0.id == target }
         let shown = ws?.display
         let p = pane(id: target)
@@ -107,8 +116,13 @@ extension LmuxController {
         if let p {
             out["agent"] = p.agentName ?? ""
             out["session"] = p.claudeSessionID ?? ""
-            out["reply"] = reply(p) ?? ""
+            if withhold { out["replyWithheld"] = true } else { out["reply"] = reply(p) ?? "" }
             out["detail"] = p.display.detail ?? ""
+            if until == .finished {
+                // The shell's own code is data, absent when it gave none.
+                if let code = p.lastCommandExit { out["exit"] = code }
+                if let d = p.lastCommandDuration { out["durationMs"] = Int((d * 1000).rounded()) }
+            }
         }
         return out
     }

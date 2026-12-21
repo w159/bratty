@@ -663,7 +663,7 @@ extension LmuxController {
             for w in plan.workspaces where !open.contains(w.id) {
                 let state = resume ? w.root : CmuxImport.withoutSessions(w.root)
                 if state != w.root { sessionsLeft = true }
-                guard let root = buildNode(state) else { continue }
+                guard let root = buildNode(state, workspaceID: w.id) else { continue }
                 let ws = Workspace(id: w.id, accent: w.accent, root: root)
                 ws.customTitle = w.customTitle
                 if let f = w.focusedPane, let p = ws.panes.first(where: { $0.id == f }) { ws.focusedPane = p }
@@ -724,7 +724,7 @@ extension LmuxController {
             if !headless, let f = u.frame { window.setFrame(f, display: true) }
         }
         if let i = u.initial, !model.workspaces.contains(where: { $0.id == i.id }) {
-            let pane = makePane(cwd: i.cwd)
+            let pane = makePane(cwd: i.cwd, workspaceID: i.id)
             pane.startedPlain = true
             pane.surface.setOcclusion(visible: false)
             insertWorkspace(Workspace(id: i.id, accent: i.accent, root: SplitNode(pane: pane)), at: 0)

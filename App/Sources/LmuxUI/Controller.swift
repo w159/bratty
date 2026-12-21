@@ -108,6 +108,8 @@ public final class LmuxController: NSObject, NSWindowDelegate {
     var waits: [Int: PaneWait] = [:]
     var nextWaitID = 0
     var waitsScheduled = false
+    /// A `history` control request is running on the panel's model: one at a time.
+    var historyBusy = false
     /// Panes whose chrome a hook event changed, refreshed together at the end of the runloop turn.
     var chromePending: Set<String> = []
     var chromeScheduled = false
@@ -588,7 +590,7 @@ public final class LmuxController: NSObject, NSWindowDelegate {
     // MARK: - Panes
 
     func makePane(id: String = UUID().uuidString, cwd: String?, initialInput: String? = nil,
-                  command: String? = nil, extraEnvironment: [String: String] = [:]) -> Pane {
+                  command: String? = nil, extraEnvironment: [String: String] = [:], workspaceID: String? = nil) -> Pane {
         let token = Self.randomToken()
         var env: [String: String] = [
             "LMUX_PANE_ID": id,
@@ -597,6 +599,8 @@ public final class LmuxController: NSObject, NSWindowDelegate {
             "LMUX_SOCKET": paths.hookSocket,
             "LMUX_CONTROL_SOCKET": paths.controlSocket,
         ]
+        // (the workspace the pane starts in; a pane moved to another one keeps this id)
+        if let workspaceID { env["LMUX_WORKSPACE_ID"] = workspaceID }
         if let bin = paths.binDir?.path {
             let path = ProcessInfo.processInfo.environment["PATH"] ?? "/usr/bin:/bin:/usr/sbin:/sbin"
             env["PATH"] = bin + ":" + path
@@ -617,6 +621,12 @@ public final class LmuxController: NSObject, NSWindowDelegate {
         surface.onProgramStatus = { [weak self, weak pane] status in
             guard let self, let pane else { return }
             self.programStatus(pane, status)
+        }
+        surface.onCommandFinished = { [weak self, weak pane] code, duration in
+            pane?.lastCommandExit = code
+            pane?.lastCommandDuration = duration
+            pane?.lastCommandFinishedAt = Date()
+            self?.scheduleWaitCheck()  // (`lmux wait --until finished`)
         }
         surface.onTitleChange = { [weak self, weak pane] title in
             guard let self, let pane else { return }
@@ -787,11 +797,12 @@ public final class LmuxController: NSObject, NSWindowDelegate {
                              program: String? = nil) -> Workspace {
         let dir = cwd ?? (LmuxConfig.newWorkspaceInherits() ? model.selected?.focusedPane?.cwd : nil)
             ?? LmuxConfig.workingDirectory()
+        let wsID = UUID().uuidString
         let pane = makePane(cwd: dir, initialInput: command.map { $0.hasSuffix("\n") ? $0 : $0 + "\n" },
-                            command: program)
+                            command: program, workspaceID: wsID)
         pane.startedPlain = command == nil && program == nil
         if command != nil { pane.lastSentAt = Date() }
-        let ws = Workspace(id: UUID().uuidString, accent: nextAccent(), root: SplitNode(pane: pane))
+        let ws = Workspace(id: wsID, accent: nextAccent(), root: SplitNode(pane: pane))
         insertWorkspace(ws, at: model.workspaces.firstIndex { $0.id == model.selectedID }.map { $0 + 1 })
         if select || model.selected == nil { self.select(ws) } else { pane.surface.setOcclusion(visible: false) }
         scheduleSave()
@@ -887,11 +898,14 @@ public final class LmuxController: NSObject, NSWindowDelegate {
     public enum SplitDirection { case right, down, left, up }
 
     @discardableResult
-    public func split(_ pane: Pane, _ dir: SplitDirection, program: String? = nil, followSSH: Bool = true) -> Pane? {
+    public func split(_ pane: Pane, _ dir: SplitDirection, program: String? = nil, followSSH: Bool = true,
+                      command: String? = nil) -> Pane? {
         guard let ws = pane.workspace, let node = ws.root.find(pane) else { return nil }
         let cwd = (LmuxConfig.splitInherits() ? pane.cwd : nil) ?? LmuxConfig.workingDirectory()
-        let input = followSSH && program == nil ? sshFollowInput(from: pane) : nil
-        let newPane = makePane(cwd: cwd, initialInput: input, command: program)
+        // `command` is typed into the new shell (as `new-tab --cmd`); it replaces the ssh follow.
+        let input = command.map { $0.hasSuffix("\n") ? $0 : $0 + "\n" } ?? (followSSH && program == nil ? sshFollowInput(from: pane) : nil)
+        let newPane = makePane(cwd: cwd, initialInput: input, command: program, workspaceID: ws.id)
+        if command != nil { newPane.lastSentAt = Date() }
         splitLeaf(node, in: ws, dir, with: newPane)
         return newPane
     }
