@@ -48,6 +48,12 @@ pane only types into that same pane, unless the user turned on
 `defaults write dev.lmux.app allowCrossPaneSend -bool true`. So to give another agent its task,
 put it in the command that starts it (`--cmd "codex '…'"`), not in a later `send`.
 
+**Settings that change what a pane's agent sees** (both apply to new panes only). "Hide secrets from
+panes" (off by default) gives a new pane empty values for variables named like `*_KEY`, `*_TOKEN`,
+`*_SECRET`, `*_PASSWORD` or `*_CREDENTIALS`, except the names in its Keep list (default
+`ANTHROPIC_API_KEY`); `SSH_AUTH_SOCK` and `LMUX_*` stay. "Report as Ghostty to local panes" (off by
+default) starts panes with `TERM=xterm-ghostty` instead of `xterm-256color`.
+
 **Access rule.** Who may call each verb (a "valid token" is the `LMUX_PANE_NONCE` of a pane, so the
 caller runs inside lmux; the Settings toggles are "Allow other apps to send input to lmux" =
 `allowExternalSend` and "Allow agents to type into other panes" = `allowCrossPaneSend`):

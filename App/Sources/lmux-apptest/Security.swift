@@ -255,6 +255,61 @@ func runSecurity() async -> Int32 {
     UntrustedURLAlert.testHook = nil
     GhosttyRuntime.openURL = open0
 
+    // ------------------------------------------------------------ Hide secrets from panes
+    // Names and counts only: never a variable's value in this output.
+    r.section = "hide secrets"
+    let secretNo = ["API_KEY", "GITHUB_TOKEN", "AWS_SECRET_ACCESS_KEY", "db_password", "MY_PASSWD", "GOOGLE_CREDENTIALS", "SOME_CREDENTIAL",
+                    "OPENAI_API_KEY", "KEY", "x_Token_y"]
+    let secretOK = ["KEYBOARD", "MONKEY", "TOKENIZERS_PARALLELISM", "SSH_AUTH_SOCK", "LMUX_PANE_TOKEN", "LMUX_SOCKET", "PATH", "HOME",
+                    "KEY_FILE", "SECRETARY", "PASSWORDS_FILE"]
+    let hit = Set(LmuxController.secretNames(secretNo + secretOK, keep: []))
+    r.check("hide secrets: \(secretNo.count) secret-looking names match", secretNo.allSatisfy(hit.contains),
+            secretNo.filter { !hit.contains($0) }.joined(separator: ","))
+    r.check("hide secrets: \(secretOK.count) other names (KEYBOARD, MONKEY, TOKENIZERS_PARALLELISM, SSH_AUTH_SOCK, LMUX_*) do not",
+            secretOK.allSatisfy { !hit.contains($0) }, secretOK.filter(hit.contains).joined(separator: ","))
+    let keepAll = LmuxController.secretNames(secretNo, keep: LmuxController.secretsKeepSet(" API_KEY , GITHUB_TOKEN,,"))
+    r.check("hide secrets: the Keep list (comma separated, exact names) exempts names",
+            !keepAll.contains("API_KEY") && !keepAll.contains("GITHUB_TOKEN") && keepAll.contains("OPENAI_API_KEY")
+            && LmuxController.secretsKeepSet("ANTHROPIC_API_KEY") == ["ANTHROPIC_API_KEY"]
+            && !LmuxController.secretNames(["ANTHROPIC_API_KEY"], keep: LmuxController.secretsKeepSet("ANTHROPIC_API_KEY")).contains("ANTHROPIC_API_KEY"),
+            "\(keepAll.count) matched")
+    func paneNames(_ pane: Pane) -> (names: Set<String>, blanks: Set<String>) {
+        let text = (try? String(contentsOf: sinks.dir.appendingPathComponent("\(pane.id).env"), encoding: .utf8)) ?? ""
+        var names = Set<String>(), blanks = Set<String>()
+        for line in text.split(separator: "\n") {
+            guard let eq = line.firstIndex(of: "=") else { continue }
+            let name = String(line[..<eq])
+            names.insert(name)
+            if line[line.index(after: eq)...].isEmpty { blanks.insert(name) }
+        }
+        return (names, blanks)
+    }
+    let hideWas = c.settings.hideSecrets, keepWas = c.settings.secretsKeep
+    defer {
+        let s = c.settings
+        s.hideSecrets = hideWas
+        s.secretsKeep = keepWas
+    }
+    c.settings.hideSecrets = false
+    let openPane = c.newWorkspace(select: false).panes[0]
+    _ = await sinks.waitReady(openPane.id)
+    let openEnv = paneNames(openPane)
+    r.check("hide secrets off: a pane has FAKE_TEST_TOKEN with a value, and PATH",
+            openEnv.names.contains("FAKE_TEST_TOKEN") && !openEnv.blanks.contains("FAKE_TEST_TOKEN") && openEnv.names.contains("PATH"),
+            "\(openEnv.names.count) names")
+    c.settings.hideSecrets = true
+    c.settings.secretsKeep = "FAKE_TEST_KEEP_TOKEN"
+    let hiddenPane = c.newWorkspace(select: false).panes[0]
+    _ = await sinks.waitReady(hiddenPane.id)
+    let hidden = paneNames(hiddenPane)
+    r.check("hide secrets on: a new pane's FAKE_TEST_TOKEN is empty (not its value), the Keep name and PATH are untouched",
+            (!hidden.names.contains("FAKE_TEST_TOKEN") || hidden.blanks.contains("FAKE_TEST_TOKEN"))
+            && hidden.names.contains("FAKE_TEST_KEEP_TOKEN") && !hidden.blanks.contains("FAKE_TEST_KEEP_TOKEN")
+            && hidden.names.contains("PATH") && !hidden.blanks.contains("PATH") && hidden.names.contains("LMUX_PANE_ID"),
+            "\(hidden.names.count) names, \(hidden.blanks.count) empty")
+    r.check("hide secrets: the pane open before the change keeps its environment (new panes only)",
+            paneNames(openPane).blanks == openEnv.blanks)
+
     // ------------------------------------------------------------ hook socket read cap
     r.section = "dos"
     let hookPath = paths.hookSocket

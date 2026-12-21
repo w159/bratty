@@ -64,6 +64,11 @@ if (ProcessInfo.processInfo.environment["LMUX_STATE_DIR"] ?? "").isEmpty {
 
 // Same clean pane environment as the app (before ghostty_init, see sanitizeInheritedEnvironment).
 LmuxController.sanitizeInheritedEnvironment()
+// --security: variables Hide secrets is checked against (made-up values; ghostty_init below sees them).
+if CommandLine.arguments.contains("--security") {
+    setenv("FAKE_TEST_TOKEN", "made-up-1", 1)
+    setenv("FAKE_TEST_KEEP_TOKEN", "made-up-2", 1)
+}
 
 if ghostty_init(UInt(CommandLine.argc), CommandLine.unsafeArgv) != GHOSTTY_SUCCESS {
     print("ghostty_init failed")

@@ -4,7 +4,7 @@ Everything lmux does, in one page. For the short version, see the [README](../RE
 
 ## Light
 
-- A 25 MB app on libghostty. Native Swift, no browser engine, no Electron, about ten settings.
+- A 25 MB app on libghostty. Native Swift, no browser engine, no Electron, about twenty settings.
 - Windows that are hidden, minimized or covered stop drawing. Nothing animates unless it means something, and what does animate runs on Core Animation, off the main thread.
 - A pane that isn't the focused one redraws at most 4 times a second, and while lmux is in the background, in Low Power Mode or running hot every pane redraws at most once a second (the sidebar rows refresh every 5 s, with no animations). The last state always lands, and typing, scrolling or clicking in a pane lifts its cap at once.
 - CI fails any change that pushes idle CPU over budget, both with idle shells and with agents running. Busy cases have budgets too: agents working in hidden panes, hook events, spinner titles, restoring 120 workspaces and History's first index.
@@ -168,13 +168,19 @@ lmux runs on Apple silicon with macOS 26 or later; on any other architecture it 
 - App colors: the sidebar background, row hover and selection, the three text levels, the accent, the separator, the agent state colors and the eight workspace colors. Each has a light value and a dark value, a reset, and **Reset All Colors** (app colors only; terminal colors are reset one at a time). They are saved in lmux's `settings.plist`. The sidebar color is not used while the sidebar matches the terminal.
 - Terminal colors: background, foreground, cursor, selection and the 16 ANSI colors. They are written to `~/.config/lmux/config` as Ghostty keys, apply to both the light and the dark theme, and stay when you choose another theme. Reset removes the key so the theme's color returns.
 
-Panes start with `TERM=xterm-256color`, which remote hosts know, so `ssh` sessions keep their colors. To get Ghostty's own entry back, put `term = xterm-ghostty` in your config.
+Panes start with `TERM=xterm-256color`, which remote hosts know, so `ssh` sessions keep their colors. To get Ghostty's own entry back, put `term = xterm-ghostty` in your config, or turn on **Report as Ghostty to local panes** (Settings → General, off by default): new panes then start with `TERM=xterm-ghostty` unless your config sets `term`, and a new tab or split that starts `ssh` for an ssh workspace types `TERM=xterm-256color ssh ...`. An `ssh` you type by hand in such a pane may need `TERM=xterm-256color ssh host`. Panes already open keep their TERM.
 
 Your `~/.config/ghostty/config` is read; Settings saves to `~/.config/lmux/config`, which wins for the keys it sets.
 
 **Allow other apps to send input to lmux** (Settings → General, off by default) lets scripts like Raycast or Hammerspoon use `lmux send`, `lmux new-workspace --cmd` and `lmux new-tab --cmd` from outside lmux. Leave it off unless you need it; from inside a pane they always work.
 
 **Allow agents to type into other panes** (Settings → General, off by default) lets an agent in one pane use `lmux send`, `split`, `close`, `focus` and `rename` on a different pane; each agent's own pane always works.
+
+**Background redraw rate** (Settings → General) picks how often panes that are not focused redraw: *Full rate everywhere* (no cap), *Balanced* (the default: 250 ms for a pane that is not focused, 1 s while lmux is in the background or power is low) or *Maximum saving* (500 ms and 2 s). Open panes follow at once.
+
+**Hide secrets from panes** (Settings → General, off by default): a new pane gets an empty value for each variable whose name has KEY, SECRET, TOKEN, PASSWORD, PASSWD or CREDENTIAL(S) as an underscore-separated word after the first (`API_KEY`, `GITHUB_TOKEN`; not `KEYBOARD` or `TOKENIZERS_PARALLELISM`). The **Keep** field lists exact names to leave alone, comma separated; it starts as `ANTHROPIC_API_KEY` so Claude Code keeps working. `SSH_AUTH_SOCK` and `LMUX_*` are never touched. Panes already open keep their environment. Ghostty can only add or replace a pane's variables, so a hidden one is empty, not removed.
+
+**Context warning** (Settings → General, Off by default): choose 100k, 150k, 200k or 500k tokens, and the "142k ctx" in a sidebar row takes the failed-state color from that size up. No notification or sound.
 
 ### App icon
 

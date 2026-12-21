@@ -68,6 +68,24 @@ func runContextFill() async -> Int32 {
     r.check("sidebar detail, done: \"<age> · 142k ctx\" after the age", (done?.age ?? "").hasSuffix(" · 142k ctx") && (done?.age ?? "").hasPrefix("4m"),
             "\(String(describing: done))")
 
+    // Settings > "Warn at": at or above the threshold the row's context part is flagged (the sidebar colors it).
+    let warnWas = Pane.contextWarnAt, tokensWas = p.contextTokens
+    defer { Pane.contextWarnAt = warnWas; p.contextTokens = tokensWas }
+    func warns(_ tokens: Int, at threshold: Int) -> Bool? {
+        c.setContextWarnAt(threshold)
+        p.contextTokens = tokens
+        return ws.rowDetail(now: Date().addingTimeInterval(240))?.contextWarn
+    }
+    r.check("context warning at 150k: 149k is normal, 150k and 151k warn",
+            warns(149_000, at: 150_000) == false && warns(150_000, at: 150_000) == true && warns(151_000, at: 150_000) == true)
+    r.check("context warning: 100k, 200k and 500k thresholds follow the setting",
+            warns(120_000, at: 100_000) == true && warns(120_000, at: 200_000) == false && warns(499_000, at: 500_000) == false
+            && warns(500_000, at: 500_000) == true)
+    r.check("context warning: Off never warns, even at 900k", warns(900_000, at: 0) == false)
+    r.check("context warning: the label text is unchanged (142k ctx) and stays in the age slot",
+            warns(142_302, at: 100_000) == true && ws.rowDetail(now: Date().addingTimeInterval(240))?.age?.hasSuffix(" · 142k ctx") == true)
+    c.setContextWarnAt(0)
+
     // A compaction clears the fill: the row and the list lose the key.
     let boundary = #"{"parentUuid":null,"logicalParentUuid":"a2","isSidechain":false,"sessionId":"S","type":"system","subtype":"compact_boundary","content":"Conversation compacted","uuid":"c0","timestamp":"2026-01-01T00:00:00Z"}"# + "\n"
     if let h = FileHandle(forWritingAtPath: path) {

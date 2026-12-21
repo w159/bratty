@@ -17,6 +17,10 @@ Changes made in this fork, newest first. Upstream history is in the git log.
 - CLI: `lmux wait --max-chars N` cuts the printed reply (`...[cut, M chars total]`, JSON `replyChars`); without `--timeout`, `$LMUX_WAIT_TIMEOUT` or 3600 seconds applies; `settled` (the default) is now documented.
 - `lmux wait` withholds the reply text from callers outside lmux unless `allowExternalSend` is on (`--json` shows `"replyWithheld":true`).
 - Settings: new toggle "Allow agents to type into other panes" (`allowCrossPaneSend`).
+- Settings: "Background redraw rate" (Full rate everywhere, Balanced, Maximum saving; default Balanced = today's 250 ms / 1 s). Open panes follow at once.
+- Settings: "Hide secrets from panes" (off by default) with a "Keep" list (default `ANTHROPIC_API_KEY`): new panes get empty values for KEY, SECRET, TOKEN, PASSWORD, PASSWD, CREDENTIAL(S) variables.
+- Settings: "Report as Ghostty to local panes" (off by default): no forced `term = xterm-256color`; ssh workspace tabs and splits type `TERM=xterm-256color ssh ...`.
+- Settings: "Context warning: warn at" (Off, 100k, 150k, 200k, 500k): the sidebar's context size changes color from that size up.
 - Sidebar: a Claude pane shows its context size ("142k ctx").
 - Claude Code: any `permission_mode` is accepted, not only a fixed list.
 - Updates: the update prompt names the agents still running and defaults to Later.

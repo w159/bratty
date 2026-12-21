@@ -156,6 +156,31 @@ func runSettings() async -> Int32 {
     m.setAllowCrossPaneSend(false)
     r.check("cross-pane send: switching it off writes false", c.defaults.object(forKey: "allowCrossPaneSend") as? Bool == false
             && !c.allowCrossPaneSend)
+    // The four settings that default to today's behavior: the model shows the default, a change writes settings.plist.
+    r.check("new settings: defaults (redraw Balanced, hide secrets off, Keep ANTHROPIC_API_KEY, Ghostty off, warn Off)",
+            m.drawRate == .balanced && !m.hideSecrets && m.secretsKeep == "ANTHROPIC_API_KEY" && !m.reportAsGhostty && m.contextWarnAt == 0
+            && c.settings.drawRate == .balanced && !c.settings.hideSecrets && !c.settings.reportAsGhostty && c.settings.contextWarnAt == 0)
+    func saved(_ key: String) -> Any? {
+        (try? Data(contentsOf: c.settings.url)).flatMap { try? PropertyListSerialization.propertyList(from: $0, format: nil) as? [String: Any] }?[key]
+    }
+    m.setDrawRate(.saving); m.setHideSecrets(true); m.setSecretsKeep("A_KEY,B_TOKEN"); m.setContextWarnAt(150_000)
+    r.check("new settings: each control writes its key (drawRate, hideSecrets, secretsKeep, contextWarnAt)",
+            saved("drawRate") as? String == "saving" && saved("hideSecrets") as? Bool == true
+            && saved("secretsKeep") as? String == "A_KEY,B_TOKEN" && saved("contextWarnAt") as? Int == 150_000)
+    m.setReportAsGhostty(true)
+    r.check("new settings: Report as Ghostty writes reportAsGhostty and the config loader follows",
+            saved("reportAsGhostty") as? Bool == true && LmuxConfig.reportAsGhostty)
+    let forced = "term = xterm-256color"
+    func planTerm(ghostty: Bool, userTerm: Bool) -> [String] {
+        LmuxConfig.plan(fontProfile: .default, userSets: { userTerm && $0 == "term" }, reportAsGhostty: ghostty).beforeUser.filter { $0.hasPrefix("term") }
+    }
+    r.check("report as Ghostty: off forces term = xterm-256color, on does not, and a user's term wins in both (no line from lmux)",
+            planTerm(ghostty: false, userTerm: false) == [forced] && planTerm(ghostty: true, userTerm: false).isEmpty
+            && planTerm(ghostty: false, userTerm: true).isEmpty && planTerm(ghostty: true, userTerm: true).isEmpty)
+    m.setDrawRate(.balanced); m.setHideSecrets(false); m.setSecretsKeep("ANTHROPIC_API_KEY"); m.setContextWarnAt(0); m.setReportAsGhostty(false)
+    r.check("new settings: back to the defaults",
+            saved("drawRate") as? String == "balanced" && saved("hideSecrets") as? Bool == false && saved("contextWarnAt") as? Int == 0
+            && saved("reportAsGhostty") as? Bool == false && !LmuxConfig.reportAsGhostty && Pane.contextWarnAt == 0)
     r.check("a theme given as a file path shows only its file name (#7)",
             SettingsModel.themeLabel("/Users/woo/.config/ghostty/themes/Concoctis-Dark-Soft") == "Concoctis-Dark-Soft"
             && SettingsModel.themeLabel("Nord") == "Nord"

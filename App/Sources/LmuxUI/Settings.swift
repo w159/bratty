@@ -117,6 +117,31 @@ public final class LmuxSettings {
         get { get("sshFollowNewTabs") as? Bool ?? true }
         set { put("sshFollowNewTabs", newValue) }
     }
+    /// How often background panes draw. Default balanced (250 ms unfocused, 1 s relaxed).
+    public var drawRate: DrawRate {
+        get { (get("drawRate") as? String).flatMap(DrawRate.init) ?? .balanced }
+        set { put("drawRate", newValue.rawValue) }
+    }
+    /// A new pane's environment drops secret-looking variables (`Controller.secretNames`). Default off.
+    public var hideSecrets: Bool {
+        get { get("hideSecrets") as? Bool ?? false }
+        set { put("hideSecrets", newValue) }
+    }
+    /// Comma-separated names `hideSecrets` never drops.
+    public var secretsKeep: String {
+        get { get("secretsKeep") as? String ?? "ANTHROPIC_API_KEY" }
+        set { put("secretsKeep", newValue) }
+    }
+    /// A local pane reports itself as Ghostty (TERM=xterm-ghostty) instead of xterm-256color. Default off.
+    public var reportAsGhostty: Bool {
+        get { get("reportAsGhostty") as? Bool ?? false }
+        set { put("reportAsGhostty", newValue) }
+    }
+    /// The sidebar's context size turns to the warning color from this many tokens; 0 = off.
+    public var contextWarnAt: Int {
+        get { get("contextWarnAt") as? Int ?? 0 }
+        set { put("contextWarnAt", newValue) }
+    }
     /// The remote file panel shows by itself while the focused pane runs ssh. Default on.
     public var remoteFilesAutoOpen: Bool {
         get { get("remoteFilesAutoOpen") as? Bool ?? true }

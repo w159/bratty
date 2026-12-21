@@ -185,6 +185,12 @@ public final class Pane: Identifiable {
         guard let t = tokens, t > 0 else { return nil }
         return t >= 1000 ? "\(t / 1000)k ctx" : "\(t) ctx"
     }
+    /// Settings > "Warn at": the controller keeps this in step with the setting; 0 = off.
+    static var contextWarnAt = 0
+    /// The context size is at or above the threshold (never when `threshold` is 0 or the size is unknown).
+    public static func contextWarns(_ tokens: Int?, at threshold: Int) -> Bool {
+        threshold > 0 && (tokens ?? 0) >= threshold
+    }
     /// Title of the Claude session in this pane (R16: Claude's own, or a manual name), persisted.
     public var titleState = TitleState()
     /// Session the title state belongs to (a new session starts a new auto title).
@@ -703,7 +709,12 @@ public final class Workspace: Identifiable {
             }
         }
 
-        public init(text: String, tone: Tone, age: String? = nil, isBranch: Bool = false, kind: Kind = .output) {
+        /// The context size at the end of `age` is at or above the "Warn at" setting.
+        public let contextWarn: Bool
+
+        public init(text: String, tone: Tone, age: String? = nil, isBranch: Bool = false, kind: Kind = .output,
+                    contextWarn: Bool = false) {
+            self.contextWarn = contextWarn
             self.kind = kind
             self.text = text
             self.tone = tone
@@ -731,15 +742,16 @@ public final class Workspace: Identifiable {
             let parts = [age, Pane.contextLabel(statePane?.contextTokens)].compactMap { $0 }
             return parts.isEmpty ? nil : parts.joined(separator: " · ")
         }
+        let warn = Pane.contextWarns(statePane?.contextTokens, at: Pane.contextWarnAt)
         switch rowState {
         case .needsInput(let d): return RowDetail(text: first(d) ?? "Needs input", tone: .needsInput, age: nil, isBranch: false, kind: .question)
         case .running(let tool):
             // The running pane's subagents, on the right where a finished row shows its age.
             let n = statePane?.subagentCount ?? 0
             return RowDetail(text: first(tool) ?? "Working…", tone: .secondary,
-                             age: withContext(n > 0 ? "\(n) subagent\(n == 1 ? "" : "s")" : nil), isBranch: false, kind: .reply)
-        case .done(let d): return RowDetail(text: first(d) ?? "Done", tone: .secondary, age: withContext(elapsed(now: now)), isBranch: false, kind: .reply)
-        case .failed(let d): return RowDetail(text: first(d) ?? "Failed", tone: .secondary, age: withContext(elapsed(now: now)), isBranch: false, kind: .error)
+                             age: withContext(n > 0 ? "\(n) subagent\(n == 1 ? "" : "s")" : nil), isBranch: false, kind: .reply, contextWarn: warn)
+        case .done(let d): return RowDetail(text: first(d) ?? "Done", tone: .secondary, age: withContext(elapsed(now: now)), isBranch: false, kind: .reply, contextWarn: warn)
+        case .failed(let d): return RowDetail(text: first(d) ?? "Failed", tone: .secondary, age: withContext(elapsed(now: now)), isBranch: false, kind: .error, contextWarn: warn)
         case .idle:
             if let n = first(notification) { return RowDetail(text: n, tone: .secondary, age: nil, isBranch: false) }
             if let d = disambiguator() {

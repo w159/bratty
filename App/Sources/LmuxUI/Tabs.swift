@@ -30,9 +30,15 @@ extension LmuxController {
             }
             return SSHSession.session(foregroundPID: pane.surface.foregroundPID)
         }
-        if let own = session(source) { return own.command }
-        let all = ws.panes.compactMap(session)
-        return Set(all.map(\.destination)).count == 1 ? all.lazy.compactMap(\.command).first : nil
+        let line: String?
+        if let own = session(source) {
+            line = own.command
+        } else {
+            let all = ws.panes.compactMap(session)
+            line = Set(all.map(\.destination)).count == 1 ? all.lazy.compactMap(\.command).first : nil
+        }
+        // reportAsGhostty: the pane's shell says xterm-ghostty, the host this line connects to may not know it.
+        return settings.reportAsGhostty ? line.map { "TERM=xterm-256color " + $0 } : line
     }
 
     /// ⌘T / `lmux new-tab` / the strip's + / New Terminal Tab to Right: a new terminal tab in `pane`'s

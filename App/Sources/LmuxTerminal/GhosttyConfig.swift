@@ -60,6 +60,10 @@ public enum LmuxConfig {
         public var afterUser: [String]
     }
 
+    /// Settings > General "Report as Ghostty": no forced `term`, so a new pane's TERM is xterm-ghostty.
+    /// Set by the controller (it also reloads the config); every `load` follows it.
+    public static var reportAsGhostty = false
+
     /// Decide lmux's injected defaults. Precedence (later wins):
     ///   1. lmux defaults: theme (Nord), window padding, minimum contrast, Hangul -> D2Coding codepoint map
     ///   2. the user's Ghostty config
@@ -70,7 +74,8 @@ public enum LmuxConfig {
     /// loading it before the user's value would demote the user's font to a
     /// fallback. The codepoint map goes first because libghostty gives later
     /// entries priority, so a user mapping for the same ranges wins.
-    public static func plan(fontProfile: FontProfile, userSets: (String) -> Bool) -> Plan {
+    public static func plan(fontProfile: FontProfile, userSets: (String) -> Bool,
+                            reportAsGhostty: Bool = LmuxConfig.reportAsGhostty) -> Plan {
         var before: [String] = []
         if !userSets("theme") {
             before.append("theme = \(defaultTheme)")
@@ -94,8 +99,8 @@ public enum LmuxConfig {
         before.append("keybind = super+shift+j=unbind")
         // Remote hosts rarely have the xterm-ghostty terminfo: ssh there lost all colors and line
         // editing. Ghostty's ssh-env / ssh-terminfo features need a `ghostty` binary next to the app's
-        // executable, which lmux does not ship. User value wins.
-        if !userSets("term") { before.append("term = xterm-256color") }
+        // executable, which lmux does not ship. User value wins. (reportAsGhostty: left to Ghostty.)
+        if !userSets("term") && !reportAsGhostty { before.append("term = xterm-256color") }
         before += hangulRanges.map { "font-codepoint-map = \($0)=\(defaultFontFamily)" }
         var after: [String] = []
         if fontProfile == .korean && !userSets("font-family") {

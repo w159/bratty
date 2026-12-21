@@ -93,6 +93,11 @@ public final class SettingsModel {
     public var removeAction: LmuxSettings.RemoveAction = .ask
     public var allowExternalSend = false
     public var allowCrossPaneSend = false
+    public var drawRate = DrawRate.balanced
+    public var hideSecrets = false
+    public var secretsKeep = "ANTHROPIC_API_KEY"
+    public var reportAsGhostty = false
+    public var contextWarnAt = 0
     public var hooksInstalled = false
     /// Codex CLI: found on this Mac, lmux's hooks installed, and whether Codex trusted them.
     public var codexFound = false
@@ -135,6 +140,11 @@ public final class SettingsModel {
         removeAction = c.settings.removeAction
         allowExternalSend = c.defaults.bool(forKey: "allowExternalSend")
         allowCrossPaneSend = c.defaults.bool(forKey: "allowCrossPaneSend")
+        drawRate = c.settings.drawRate
+        hideSecrets = c.settings.hideSecrets
+        secretsKeep = c.settings.secretsKeep
+        reportAsGhostty = c.settings.reportAsGhostty
+        contextWarnAt = c.settings.contextWarnAt
         refreshHooks()
         cmuxFound = CmuxSources.current.exists
     }
@@ -217,6 +227,11 @@ public final class SettingsModel {
     func setRemoveAction(_ a: LmuxSettings.RemoveAction) { removeAction = a; controller?.settings.removeAction = a }
     func setAllowExternalSend(_ on: Bool) { allowExternalSend = on; controller?.defaults.set(on, forKey: "allowExternalSend") }
     func setAllowCrossPaneSend(_ on: Bool) { allowCrossPaneSend = on; controller?.defaults.set(on, forKey: "allowCrossPaneSend") }
+    func setDrawRate(_ r: DrawRate) { drawRate = r; controller?.setDrawRate(r) }
+    func setHideSecrets(_ on: Bool) { hideSecrets = on; controller?.settings.hideSecrets = on }
+    func setSecretsKeep(_ s: String) { secretsKeep = s; controller?.settings.secretsKeep = s }
+    func setReportAsGhostty(_ on: Bool) { reportAsGhostty = on; controller?.setReportAsGhostty(on) }
+    func setContextWarnAt(_ n: Int) { contextWarnAt = n; controller?.setContextWarnAt(n) }
 
     static func hexString(_ c: NSColor) -> String {
         let s = c.usingColorSpace(.sRGB) ?? .black
@@ -777,6 +792,46 @@ struct GeneralTab: View {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Allow agents to type into other panes")
                         Text("When on, any agent in any pane can type into every other pane, including panes running other agents or a shell. Leave off unless you need it.")
+                            .font(.system(size: 11)).foregroundStyle(.secondary)
+                    }
+                }
+                Picker(selection: Binding(get: { model.drawRate }, set: { model.setDrawRate($0) })) {
+                    Text("Full rate everywhere").tag(DrawRate.full)
+                    Text("Balanced").tag(DrawRate.balanced)
+                    Text("Maximum saving").tag(DrawRate.saving)
+                } label: {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Background redraw rate")
+                        Text("How often panes that are not focused, or every pane while lmux is in the background, redraw. Open panes follow at once.")
+                            .font(.system(size: 11)).foregroundStyle(.secondary)
+                    }
+                }
+                Toggle(isOn: Binding(get: { model.hideSecrets }, set: { model.setHideSecrets($0) })) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Hide secrets from panes")
+                        Text("A new pane gets an empty value for variables named like KEY, SECRET, TOKEN, PASSWORD or CREDENTIAL. Open panes keep theirs. Names in Keep below are left alone; ANTHROPIC_API_KEY is kept so Claude Code keeps working.")
+                            .font(.system(size: 11)).foregroundStyle(.secondary)
+                    }
+                }
+                TextField("Keep", text: Binding(get: { model.secretsKeep }, set: { model.setSecretsKeep($0) }),
+                          prompt: Text("ANTHROPIC_API_KEY"))
+                Toggle(isOn: Binding(get: { model.reportAsGhostty }, set: { model.setReportAsGhostty($0) })) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Report as Ghostty to local panes")
+                        Text("New panes set TERM=xterm-ghostty unless your config sets term. New tabs and splits that start ssh keep xterm-256color; an ssh you type by hand may need TERM=xterm-256color ssh host.")
+                            .font(.system(size: 11)).foregroundStyle(.secondary)
+                    }
+                }
+                Picker(selection: Binding(get: { model.contextWarnAt }, set: { model.setContextWarnAt($0) })) {
+                    Text("Off").tag(0)
+                    Text("100k tokens").tag(100_000)
+                    Text("150k tokens").tag(150_000)
+                    Text("200k tokens").tag(200_000)
+                    Text("500k tokens").tag(500_000)
+                } label: {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Context warning: warn at")
+                        Text("The context size in a sidebar row changes color from this size up.")
                             .font(.system(size: 11)).foregroundStyle(.secondary)
                     }
                 }

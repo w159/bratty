@@ -226,6 +226,12 @@ public final class LmuxController: NSObject, NSWindowDelegate {
         if headless { GhosttyRuntime.headless = true }
         self.notifier = Notifier(postToSystem: !headless)
         super.init()
+        // Settings that live in a static the model or the config loader reads.
+        Pane.contextWarnAt = settings.contextWarnAt
+        if settings.reportAsGhostty != LmuxConfig.reportAsGhostty {
+            LmuxConfig.reportAsGhostty = settings.reportAsGhostty
+            runtime.reloadConfig()
+        }
         history = HistoryModel(paths: paths, controller: self)
         notifier.onActivate = { [weak self] paneID in
             guard let self, let p = self.panesByID[paneID] else { return }
@@ -469,11 +475,26 @@ public final class LmuxController: NSObject, NSWindowDelegate {
         }
     }
 
-    /// Relaxed (background, Low Power Mode, hot): every pane draws at most once a second.
+    /// Relaxed (background, Low Power Mode, hot): every pane draws at most once a second
+    /// (`settings.drawRate` changes that and the 250 ms of a pane that is not focused).
     func syncDrawPower() {
-        let relaxed = powerState.relaxed
-        for ws in model.workspaces { for p in ws.terminalPanes { p.surface.relaxedDraw = relaxed } }
+        let relaxed = powerState.relaxed, rate = settings.drawRate
+        for ws in model.workspaces { for p in ws.terminalPanes { p.surface.relaxedDraw = relaxed; p.surface.drawRate = rate } }
     }
+
+    /// Settings > General: how often background panes draw; open panes follow at once.
+    func setDrawRate(_ rate: DrawRate) { settings.drawRate = rate; syncDrawPower() }
+
+    /// Settings > General: "Report as Ghostty". `LmuxConfig` drops its forced `term` and the config reloads;
+    /// a pane that is already running keeps the TERM it started with.
+    func setReportAsGhostty(_ on: Bool) {
+        settings.reportAsGhostty = on
+        LmuxConfig.reportAsGhostty = on
+        reloadTerminalConfig()
+    }
+
+    /// Settings > General: the sidebar's context size warns from this many tokens (0 = off).
+    func setContextWarnAt(_ tokens: Int) { settings.contextWarnAt = tokens; Pane.contextWarnAt = tokens }
 
     func syncRowTick() {
         guard windowShown else { rowTick?.cancel(); rowTick = nil; return }
@@ -640,12 +661,19 @@ public final class LmuxController: NSObject, NSWindowDelegate {
         // shell's environment instead of typed `VAR=x` assignments (which shell history keeps).
         let replay = extraEnvironment.filter { HookClient.replayable($0.key) }
         env.merge(replay) { $1 }
+        // hideSecrets: Ghostty hands a pane lmux's own environment and can only add or replace variables,
+        // so a secret-looking one is replaced by an empty value (the one place a pane's env is built).
+        if settings.hideSecrets {
+            let keep = Self.secretsKeepSet(settings.secretsKeep)
+            for name in Self.secretNames(Array(ProcessInfo.processInfo.environment.keys), keep: keep) where env[name] == nil { env[name] = "" }
+        }
         env = SSHSession.paneEnvironment(env, paths: paths, enabled: settings.sshConnectionSharing)
         let validCwd = cwd.flatMap { FileManager.default.fileExists(atPath: $0) ? $0 : nil }
         let opts = SurfaceOptions(command: command ?? paths.paneCommand, workingDirectory: validCwd,
                                   environment: env, initialInput: initialInput)
         let surface = SurfaceView(app: runtime.app!, options: opts)
         surface.focusDidChange(false)
+        surface.drawRate = settings.drawRate
         surface.relaxedDraw = powerState.relaxed  // (the one place a pane gets its surface)
         let pane = Pane(id: id, surface: surface)
         pane.cwd = validCwd
@@ -732,6 +760,26 @@ public final class LmuxController: NSObject, NSWindowDelegate {
     ]
     nonisolated static let inheritedPrefixes = ["CLAUDE_CODE_", "CMUX_", "GHOSTTY_", "ITERM_", "KITTY_", "WEZTERM_", "VSCODE_",
                                     "TERMINAL_EMULATOR"]
+
+    /// Words that make a variable name look like a secret (hideSecrets).
+    nonisolated static let secretWords: Set<String> = ["KEY", "SECRET", "TOKEN", "PASSWORD", "PASSWD", "CREDENTIAL", "CREDENTIALS"]
+
+    /// Of `names`, the ones hideSecrets blanks: an underscore-separated word of the name (any case) is one of
+    /// `secretWords` and is not the first word (API_KEY, GITHUB_TOKEN, AWS_SECRET_ACCESS_KEY; not KEYBOARD,
+    /// MONKEY, TOKENIZERS_PARALLELISM). A bare TOKEN or KEY counts. `keep` names (exact), LMUX_* and SSH_AUTH_SOCK never.
+    nonisolated static func secretNames(_ names: [String], keep: Set<String>) -> [String] {
+        names.filter { name in
+            guard !keep.contains(name), !name.hasPrefix("LMUX_"), name != "SSH_AUTH_SOCK" else { return false }
+            let words = name.uppercased().split(separator: "_", omittingEmptySubsequences: true)
+            let candidates = words.count == 1 ? words[...] : words.dropFirst()
+            return candidates.contains { secretWords.contains(String($0)) }
+        }
+    }
+
+    /// The "Keep" field: comma-separated exact names.
+    nonisolated static func secretsKeepSet(_ field: String) -> Set<String> {
+        Set(field.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty })
+    }
 
     nonisolated static func isInherited(_ name: String) -> Bool {
         if inheritedNames.contains(name) { return true }

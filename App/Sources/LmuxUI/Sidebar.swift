@@ -460,7 +460,7 @@ struct WorkspaceRowContent: View {
                 .truncationMode(.tail)
                 .frame(maxWidth: .infinity, alignment: .leading)
             if let age = d.age {
-                Text(age)
+                ageText(age, warn: d.contextWarn)
                     .monospacedDigit()
                     .opacity(hover ? 0 : 1)
             }
@@ -468,6 +468,13 @@ struct WorkspaceRowContent: View {
         .font(.system(size: 11))
         .foregroundStyle(inkColor?.opacity(0.9) ?? color(d.tone))
         .frame(height: T.Typography.rowSubtitle.lineHeight)
+    }
+
+    /// `age` ends in the context size ("4m · 142k ctx"); with `warn` that last part takes the failed-state color.
+    private func ageText(_ age: String, warn: Bool) -> Text {
+        guard warn, age.hasSuffix(" ctx") else { return Text(verbatim: age) }
+        let cut = age.dropLast(4).lastIndex(of: " ").map { age.index(after: $0) } ?? age.startIndex
+        return Text(verbatim: String(age[..<cut])) + Text(verbatim: String(age[cut...])).foregroundStyle(T.Colors.stateFailed.color)
     }
 
     private func tile(_ style: RowStyle) -> some View {

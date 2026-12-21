@@ -11,6 +11,13 @@ import AppKit
 import CoreText
 import GhosttyKit
 
+/// lmux: how often a pane that is not focused (or the whole app while relaxed) may draw.
+public enum DrawRate: String, CaseIterable {
+    case full, balanced, saving
+    public var unfocusedMs: UInt32 { self == .full ? 0 : self == .balanced ? 250 : 500 }
+    public var relaxedMs: UInt32 { self == .full ? 0 : self == .balanced ? 1000 : 2000 }
+}
+
 /// Options for creating a surface.
 public struct SurfaceOptions {
     public var command: String?
@@ -345,9 +352,15 @@ open class SurfaceView: NSView, NSTextInputClient {
         didSet { if relaxedDraw != oldValue { applyDrawInterval() } }
     }
 
+    /// lmux: the Settings choice for how often a background pane draws (the focused pane is never capped).
+    public var drawRate = DrawRate.balanced {
+        didSet { if drawRate != oldValue { applyDrawInterval() } }
+    }
+
     /// lmux: the least time between two frames: none for the focused pane of an app with power to
-    /// spare, 250 ms for another visible pane, 1 s while relaxed. The last state is always drawn.
-    public var drawInterval: UInt32 { relaxedDraw ? 1000 : (focused ? 0 : 250) }
+    /// spare, 250 ms for another visible pane, 1 s while relaxed (`drawRate` changes the last two).
+    /// The last state is always drawn.
+    public var drawInterval: UInt32 { relaxedDraw ? drawRate.relaxedMs : (focused ? 0 : drawRate.unfocusedMs) }
     private var drawBoost: DispatchWorkItem?
 
     private func applyDrawInterval() {

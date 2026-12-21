@@ -114,8 +114,45 @@ func runPower() async -> Int32 {
     r.check("no tick left pending", !rt.tickPending.withLock { $0 })
 
     await redrawCaps(c, r)
+    await drawRateChecks(c, r)
 
     return finish(r, c)
+}
+
+// Settings > "Background redraw rate": the interval a pane that is not focused, and one while relaxed,
+// reports for each choice; switching the setting changes a pane that is already open.
+@MainActor
+private func drawRateChecks(_ c: LmuxController, _ r: Report) async {
+    r.section = "redraw rate setting"
+    let was = c.settings.drawRate
+    defer { c.setDrawRate(was) }
+    r.check("redraw rate: Balanced is the default", was == .balanced, "\(was)")
+    let ws = c.newWorkspace(select: false)
+    let s = ws.panes[0].surface
+    _ = await sinks.waitReady(ws.panes[0].id)
+    c.appActiveOverride = false
+    c.powerChanged()  // (relaxed: the app is in the background)
+    c.setDrawRate(.balanced)
+    r.check("redraw rate: Balanced, relaxed pane 1000 ms", s.relaxedDraw && s.drawInterval == 1000, "\(s.drawInterval)")
+    c.appActiveOverride = nil
+    c.powerChanged()
+    for (rate, unfocused, relaxed) in [(DrawRate.full, UInt32(0), UInt32(0)), (.balanced, 250, 1000), (.saving, 500, 2000)] {
+        c.setDrawRate(rate)  // (the open pane follows at once)
+        let u = s.drawInterval
+        s.relaxedDraw = true
+        let rl = s.drawInterval
+        s.relaxedDraw = false
+        r.check("redraw rate: \(rate): unfocused \(unfocused) ms, relaxed \(relaxed) ms (open pane follows the switch)",
+                !s.relaxedDraw && u == unfocused && rl == relaxed && s.drawRate == rate, "\(u) / \(rl)")
+    }
+    c.appActiveOverride = false
+    c.powerChanged()
+    c.setDrawRate(.saving)
+    let pane2 = c.newWorkspace(select: false).panes[0]
+    r.check("redraw rate: a pane opened after the switch has the new rate (relaxed 2000 ms)",
+            pane2.surface.drawRate == .saving && pane2.surface.drawInterval == 2000, "\(pane2.surface.drawInterval)")
+    c.appActiveOverride = nil
+    c.powerChanged()
 }
 
 // Redraw caps: a program that rewrites one line 20 times a second for 5 s (output appended to a
