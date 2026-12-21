@@ -1,6 +1,6 @@
 # lmux agent guide
 
-You're an agent helping someone set up lmux. This file is everything you need, in one place. Human docs: https://lmux.dev/docs/
+You're an agent helping someone set up lmux. This file is everything you need, in one place. Human docs: [README](https://github.com/w159/lmux#readme) and [docs/features.md](https://github.com/w159/lmux/blob/main/docs/features.md) (this fork). The lmux.dev pages describe the upstream project.
 
 Walk the person through it step by step. Ask before changing any file, show them each command before you run it, and let them click the buttons in lmux themselves.
 
@@ -10,7 +10,7 @@ Walk the person through it step by step. Ask before changing any file, show them
 - One window: a sidebar of **workspaces** (like tabs), each holding one or more **panes** (splits in any direction).
 - It shows each agent's state per pane (running, needs you, done, failed), lets the user take back a Claude Code turn, and resumes every Claude Code and Codex session after a relaunch.
 - It never wraps `claude` or `codex`. It listens to their hooks and reads the files they already write. `✎`, `×` and `⌘Z` drive Claude Code's own rewind menu in the running `claude`; lmux never edits a transcript.
-- No network calls at all: no telemetry, no update check.
+- No telemetry, no crash reports and no background network activity. lmux uses the network only when the user asks: **Check for Updates...** reads this repository's latest release, a browser tab loads the pages the user opens, and Remote Files talks to the host a pane is already connected to over ssh.
 
 ## Requirements
 
@@ -19,13 +19,9 @@ Walk the person through it step by step. Ask before changing any file, show them
 
 ## Install
 
-```sh
-brew install --cask sooftware/tap/lmux
-```
+Download the .dmg from https://github.com/w159/lmux/releases/latest/download/lmux-arm64.dmg (older versions: https://github.com/w159/lmux/releases) and drag lmux.app to Applications. Inside any lmux pane, `lmux` is always on `PATH`. The upstream Homebrew tap installs the upstream build, not this fork.
 
-This installs `/Applications/lmux.app` and links the `lmux` CLI onto `PATH`. Without Homebrew: download the .dmg from https://github.com/sooftware/lmux/releases and drag lmux.app to Applications. Inside any lmux pane, `lmux` is always on `PATH`.
-
-Update with `brew upgrade --cask lmux`. Quitting for an update loses nothing: workspaces, splits, folders and agent sessions come back.
+Update with **lmux, Check for Updates...** (the user starts it). Quitting for an update loses nothing: workspaces, splits, folders and agent sessions come back.
 
 ## First launch (the user clicks; you explain)
 
@@ -72,18 +68,11 @@ Ask the user to run `claude` in an lmux pane and send a prompt. The sidebar row 
 
 ## CLI
 
-```sh
-lmux list [--json]                          # workspaces, panes, ids, titles, folders, states
-lmux send [--pane ID] "text\n"              # type into a pane; \n = Return; default: this pane
-lmux new-workspace [--cwd DIR] [--cmd CMD] [--background]  # prints the new workspace and pane ids
-lmux wait ID [--until idle|done|needs-you|any] [--timeout S] [--json]  # block until that agent gets there
-lmux notify [--title T] "text"              # a notification for this pane (max 1 per 5 s)
-```
+The commands, flags, JSON fields, exit codes and the socket protocol are in [docs/agents.md](https://github.com/w159/lmux/blob/main/docs/agents.md). Short version: `lmux list --json --pane $LMUX_PANE_ID`, `lmux send --paste`, `lmux wait ID --until done --timeout S --max-chars N`, `lmux new-workspace --background --cmd CMD`, `lmux notify`. Always pass `--timeout` to `wait`.
 
 - From inside a pane, `send` may only target that same pane. Lift with `defaults write dev.lmux.app allowCrossPaneSend -bool true`.
-- From outside lmux, `send` and `new-workspace --cmd` are refused unless Settings → General → **Allow other apps to send input to lmux** is on (`defaults write dev.lmux.app allowExternalSend -bool true`). Don't turn it on unless the user needs it.
-- `lmux wait` exits 0 when the target got there, 1 on `--timeout`, 2 when it's gone, 3 on other errors. Always pass `--timeout`. Details and a worked example: https://lmux.dev/docs/cli/ and `docs/agents.md`.
-- Any agent can show its status with OSC 7501 (`printf '\e]7501;state=blocked:app=my-agent\e\\'`, printed by `my-agent` itself): https://lmux.dev/docs/any-agent/
+- From outside lmux, `send` and `new-workspace --cmd` are refused unless Settings -> General -> **Allow other apps to send input to lmux** is on (`defaults write dev.lmux.app allowExternalSend -bool true`). Don't turn it on unless the user needs it.
+- Any agent can show its status with OSC 7501 (`printf '\e]7501;state=blocked:app=my-agent\e\\'`, printed by `my-agent` itself); see the OSC 7501 section of docs/agents.md.
 
 ## Troubleshooting
 
@@ -103,10 +92,10 @@ lmux notify [--title T] "text"              # a notification for this pane (max 
 ## Uninstall
 
 1. In lmux: **Uninstall Claude Code Hooks…** and **Uninstall Codex Hooks…** (restores the files exactly if unedited).
-2. `brew uninstall --zap --cask lmux` (or move lmux.app to the Trash).
+2. Move lmux.app to the Trash.
 3. `rm -rf ~/Library/Application\ Support/lmux ~/.config/lmux` and `defaults delete dev.lmux.app`.
 
 ## Links
 
-- Docs: https://lmux.dev/docs/
-- Source and issues: https://github.com/sooftware/lmux
+- Docs: https://github.com/w159/lmux#readme (upstream docs: https://lmux.dev/docs/)
+- Source and issues: https://github.com/w159/lmux (upstream project: https://github.com/sooftware/lmux)

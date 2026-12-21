@@ -3,20 +3,21 @@
 > lmux is a light, native macOS terminal for running Claude Code and Codex CLI all day. It's a 25 MB app
 > built on libghostty (Ghostty's terminal core) with a sidebar of workspaces, splits in any direction, and
 > agent status in the sidebar, so you can see which of many Claude Code or Codex sessions is working, done
-> or waiting for you. It's free, MIT licensed, and makes no network calls. A lightweight alternative to cmux.
+> or waiting for you. It's free, MIT licensed, and has no telemetry or background network activity. A lightweight alternative to cmux.
 
 Key facts:
 
 - What it is: a terminal emulator app for macOS, written in Swift (AppKit) on libghostty. Not a wrapper: it
   never wraps `claude` or `codex`, it listens to Claude Code's hooks and to the state Codex reports itself.
 - Platforms: macOS 14 (Sonoma) or later, Apple silicon only. No Linux or Windows version.
-- License: MIT. Author: Soohwan Kim ([sooftware](https://github.com/sooftware)). Source: https://github.com/sooftware/lmux
-- Install: `brew install --cask sooftware/tap/lmux`, or download the app from https://github.com/sooftware/lmux/releases/latest
+- License: MIT. This is the w159/lmux fork: https://github.com/w159/lmux. Upstream author: Soohwan Kim ([sooftware](https://github.com/sooftware)), project https://github.com/sooftware/lmux
+- Install: download the app from https://github.com/w159/lmux/releases/latest (the upstream Homebrew tap installs the upstream build, not this fork)
+- Network: no telemetry, no crash reports and no background network activity (lmux uses the network only when you ask: Check for Updates reads this repository's latest release, and a browser tab loads the pages you open). Updates are installed only when the user starts **Check for Updates...**.
 - Agent features: per-session status (running, needs you, done, failed) with a jump to the one waiting
   (`⇧⌘J`), rewinding a turn and undo send (Claude Code only), History search across past sessions, and every
   Claude Code and Codex session resumed after a quit, update or reboot. Any other CLI runs as in any terminal.
 - vs cmux: same sidebar-and-splits idea with a smaller scope, written from scratch (not a fork, no cmux code).
-  lmux leaves out cmux's browser panes, SSH workspaces, custom commands, command palette and sidebar widgets,
+  upstream lmux leaves out cmux's browser panes, SSH workspaces, custom commands, command palette and sidebar widgets,
   and has about 10 settings instead of about 200. Measured on an M4 Pro with 20 idle workspaces: 25 MB app vs
   242 MB, 235 MB memory vs 661 MB, 0.10% idle CPU vs 8.10% (lmux 0.0.102 vs cmux 0.65.2, method in
   scripts/BENCH.md). It can import a cmux setup (theme, fonts, shortcuts, open workspaces) in one click, with
@@ -27,10 +28,10 @@ Key facts:
 - Korean input: fixes upstream Ghostty's Hangul IME problems (Enter, Backspace, Esc and shortcuts
   mid-syllable), and `⌃C` reaches Claude Code as Ctrl+C with the Korean input source on.
 
-- [Agent guide](https://lmux.dev/agent-guide.md): everything an agent needs to set lmux up for someone, in one Markdown file
-- [Full docs as plain text](https://lmux.dev/llms-full.txt): every docs page below in one file
+- [Agent guide](https://github.com/w159/lmux/blob/main/docs/agent-guide.md): everything an agent needs to set lmux up for someone, in one Markdown file
+- [Full docs as plain text](https://github.com/w159/lmux/blob/main/docs/llms-full.txt): every docs page below in one file
 
-## Docs
+## Docs (upstream docs at lmux.dev; where they differ from this fork, the README and docs/features.md win)
 
 - [Overview](https://lmux.dev/docs/): lmux is a light, native macOS terminal for living in Claude Code and Codex all day. It's a 25 MB app on libghostty with a sidebar of workspaces and splits…
 - [Install](https://lmux.dev/docs/install/): lmux, a light terminal for Claude Code and Codex, runs on macOS 14 (Sonoma) or later, on Apple silicon. It's one app, with the lmux command line tool inside it.
@@ -47,12 +48,13 @@ Key facts:
 - [lmux vs cmux](https://lmux.dev/docs/vs-cmux/): lmux is a lightweight alternative to cmux: the same sidebar and splits, built on libghostty, in a 25 MB app with about ten settings. Here's when to pick which.
 - [Switching from cmux](https://lmux.dev/docs/from-cmux/): lmux is a lightweight alternative to cmux that borrows its layout, so the sidebar and splits work the way you're used to. Moving over should feel like…
 - [Performance](https://lmux.dev/docs/performance/): lmux's one rule is to stay light. It's a 25 MB native macOS terminal that idles near 0% CPU, whether you have one workspace open or twenty.
-- [Privacy & files on disk](https://lmux.dev/docs/privacy/): lmux, a macOS terminal for Claude Code and Codex, makes no network calls at all: no telemetry, no crash reports, not even an update check (Homebrew does…
+- [Privacy & files on disk](https://lmux.dev/docs/privacy/): lmux, a macOS terminal for Claude Code and Codex, upstream page (this fork has an in-app updater; see the Network line above): no telemetry, no crash reports (Homebrew does…
 - [Troubleshooting](https://lmux.dev/docs/troubleshooting/): Fixes for the few things that go wrong: Claude's dark prompt band, a sidebar that never updates, Codex hooks, macOS permission prompts, CLI errors.
 - [FAQ](https://lmux.dev/docs/faq/): Is lmux a cmux alternative, why not Ghostty and tmux, does it work with Codex or without Claude Code, does it phone home, and more.
 
 ## Optional
 
-- [All features on one page](https://github.com/sooftware/lmux/blob/main/docs/features.md)
-- [Benchmark method](https://github.com/sooftware/lmux/blob/main/scripts/BENCH.md)
-- [Source](https://github.com/sooftware/lmux)
+- [All features on one page](https://github.com/w159/lmux/blob/main/docs/features.md)
+- [Benchmark method](https://github.com/w159/lmux/blob/main/scripts/BENCH.md)
+- [Source](https://github.com/w159/lmux)
+- [Upstream project](https://github.com/sooftware/lmux)

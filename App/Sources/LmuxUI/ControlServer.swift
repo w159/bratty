@@ -6,7 +6,9 @@ import LmuxHooks
 /// response line back:
 ///
 ///   {"cmd":"new-workspace","cwd":"/x","command":"make test","background":true} -> {"ok":true,"workspace":"..","pane":".."}
-///   {"cmd":"send","pane":"<id>","text":"ls\n","token":".."}     -> {"ok":true}
+///   {"cmd":"send","pane":"<id>","text":"ls\n","token":"..","paste":true} -> {"ok":true,"state":"idle"}
+///     (paste: the text goes in as one paste; a trailing newline is cut off it and Return pressed once after)
+///   {"cmd":"list","pane":"<id>"} -> {"ok":true,"workspaces":[..]} (that pane's row only; no such pane is an error)
 ///     (token = the caller's LMUX_PANE_NONCE; inside a pane, only that pane may be the target;
 ///      without a valid token only when the user turned on `allowExternalSend`, which also
 ///      gates `new-workspace` with a command)
@@ -325,9 +327,12 @@ extension LmuxController {
             }
             return ["ok": true, "workspace": tab.workspace?.id ?? "", "pane": tab.id]
         case "list":
-            return ["ok": true, "workspaces": model.workspaces.map { ws in
+            // `pane`: only that pane's row (and the workspace holding it).
+            let only = req["pane"] as? String
+            if let only, pane(id: only) == nil { return ["ok": false, "error": "no such pane: \(only)"] }
+            return ["ok": true, "workspaces": model.workspaces.filter { ws in only == nil || ws.terminalPanes.contains { $0.id == only } }.map { ws in
                 ["id": ws.id, "title": ws.title, "selected": ws.id == model.selectedID,
-                 "panes": ws.terminalPanes.map { p in
+                 "panes": ws.terminalPanes.filter { only == nil || $0.id == only }.map { p in
                      var e: [String: Any] = ["id": p.id, "title": p.headerTitle, "cwd": p.cwd ?? "", "state": p.display.stateName,
                                              "focused": ws.focusedPane === p, "claude": p.runsClaude,
                                              "agent": p.agentName ?? "", "session": p.claudeSessionID ?? "",
@@ -350,8 +355,9 @@ extension LmuxController {
             guard let pane = req["pane"] as? String, let text = req["text"] as? String else {
                 return ["ok": false, "error": "send needs pane and text"]
             }
-            switch send(text: text, toPane: pane, token: req["token"] as? String, peerPID: req["_peerpid"] as? Int) {
-            case .sent: return ["ok": true]
+            switch send(text: text, toPane: pane, token: req["token"] as? String, peerPID: req["_peerpid"] as? Int,
+                        paste: req["paste"] as? Bool == true) {
+            case .sent: return ["ok": true, "state": self.pane(id: pane)?.display.stateName ?? "idle"]
             case .noSuchPane: return ["ok": false, "error": "no such pane: \(pane)"]
             case .crossPaneDenied:
                 return ["ok": false, "error": "sending to another pane from inside lmux is off "

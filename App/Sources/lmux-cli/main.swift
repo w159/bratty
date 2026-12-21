@@ -3,11 +3,13 @@
 //
 //   lmux new-workspace [--cwd DIR] [--cmd CMD] [--background]   (--background: not selected, the view stays)
 //   lmux new-tab [--pane ID] [--cmd CMD] [--background]   (a tab in that pane; default: this one, else the focused one)
-//   lmux send [--pane ID] TEXT      ("\n" in TEXT presses Return; default pane: $LMUX_PANE_ID)
+//   lmux send [--pane ID] [--paste] [--json] TEXT   ("\n" in TEXT presses Return, also \r \t \e \xHH; default pane: $LMUX_PANE_ID;
+//                                   --paste: one paste, a trailing newline then pressed as Return; --json: the pane's state after)
 //   lmux notify [--title T] TEXT    (attributed to $LMUX_PANE_ID when run inside a pane)
-//   lmux list [--json]              workspaces and panes: ids, titles, cwd, agent state
-//   lmux wait ID [--until S] [--timeout SECS] [--json]
+//   lmux list [--json] [--pane ID] [--pretty]   workspaces and panes: ids, titles, cwd, agent state (--json: one line)
+//   lmux wait ID [--until S] [--timeout SECS] [--json] [--max-chars N] [--pretty]
 //                                   block until a pane's (or workspace's) agent gets there, print it
+//                                   (--timeout: else $LMUX_WAIT_TIMEOUT, else 3600; --max-chars: cut the reply)
 //
 // Talks to $LMUX_CONTROL_SOCKET, else the control socket of $LMUX_STATE_DIR (the app's own
 // rule, see LmuxPaths.socketDir), else ~/Library/Application Support/lmux/control.sock.
@@ -16,16 +18,22 @@ import Foundation
 
 let env = ProcessInfo.processInfo.environment
 
-func usage() -> Never {
-    FileHandle.standardError.write(Data("""
-    usage: lmux new-workspace [--cwd DIR] [--cmd CMD] [--background]
-           lmux new-tab [--pane ID] [--cmd CMD] [--background]
-           lmux send [--pane ID] TEXT
-           lmux notify [--title TITLE] TEXT
-           lmux list [--json]
-           lmux wait PANE|WORKSPACE [--until idle|done|needs-you|any] [--timeout SECS] [--json]
+let usageText = """
+usage: lmux new-workspace [--cwd DIR] [--cmd CMD] [--background]
+       lmux new-tab [--pane ID] [--cmd CMD] [--background]
+       lmux send [--pane ID] [--paste] [--json] TEXT   (escapes: \\n \\r \\t \\e \\xHH \\\\)
+       lmux notify [--title TITLE] TEXT
+       lmux list [--json] [--pane ID] [--pretty]
+       lmux wait PANE|WORKSPACE [--until idle|done|needs-you|settled|any] [--timeout SECS] [--json]
+                 [--max-chars N] [--pretty]
+       lmux --help | --version
+  wait --until: settled is the default (anything but running, once newer than your last send). --timeout defaults to
+  $LMUX_WAIT_TIMEOUT seconds, else 3600. --json is one line; --pretty indents it.
 
-    """.utf8))
+"""
+
+func usage() -> Never {
+    FileHandle.standardError.write(Data(usageText.utf8))
     exit(2)
 }
 
@@ -55,7 +63,7 @@ func parse(_ args: ArraySlice<String>, options: Set<String>) -> ([String: String
     return (opts, rest)
 }
 
-/// `\n`, `\t`, `\\` escapes so `lmux send "ls\n"` works from any shell.
+/// `\n`, `\r`, `\t`, `\e` (ESC), `\xHH` (one byte), `\\` escapes so `lmux send "ls\n"` works from any shell.
 func unescape(_ s: String) -> String {
     var out = "", it = s.makeIterator()
     while let c = it.next() {
@@ -64,6 +72,12 @@ func unescape(_ s: String) -> String {
         case "n": out.append("\n")
         case "r": out.append("\r")
         case "t": out.append("\t")
+        case "e": out.append("\u{1b}")
+        case "x":
+            guard let h1 = it.next(), let h2 = it.next(), let b = UInt8(String([h1, h2]), radix: 16), (1...0x7F).contains(b) else {
+                fail("\\x needs two hex digits, 01 to 7f (\\x03)")  // (text, not raw bytes: no 0x80 and up)
+            }
+            out.unicodeScalars.append(Unicode.Scalar(b))
         case "\\": out.append("\\")
         case let other?: out.append("\\"); out.append(other)
         case nil: out.append("\\")
@@ -146,22 +160,37 @@ func request(_ obj: [String: Any]) -> [String: Any] {
     return r
 }
 
+/// `--json` output: one line (an agent pays for every token), indented only with `--pretty`.
+func printJSON(_ v: Any, pretty: Bool) {
+    let d = (try? JSONSerialization.data(withJSONObject: v, options: pretty ? [.prettyPrinted, .sortedKeys] : [.sortedKeys])) ?? Data()
+    print(String(decoding: d, as: UTF8.self))
+}
+
 /// `lmux wait`: exit 0 once the target got there (its state printed, then the reply of a done
 /// turn or what the row says: the question asked, the error), 1 on --timeout, 2 when lmux says
 /// the target is gone (or never was; lmux quit), 3 for any other error (no answer at all included).
 func wait(_ args: ArraySlice<String>) -> Never {
     failStatus = 3
-    let (o, rest) = parse(args, options: ["--until", "--timeout", "--pane"])
-    let json = rest.contains("--json")
-    let ids = rest.filter { $0 != "--json" } + (o["--pane"].map { [$0] } ?? [])
+    let (o, rest) = parse(args, options: ["--until", "--timeout", "--pane", "--max-chars"])
+    let json = rest.contains("--json"), pretty = rest.contains("--pretty")
+    let ids = rest.filter { $0 != "--json" && $0 != "--pretty" } + (o["--pane"].map { [$0] } ?? [])
     guard ids.count == 1, let target = ids.first else { fail("wait needs one pane or workspace id (lmux list shows them)") }
     let until = o["--until"] ?? "settled"
-    guard ["idle", "done", "needs-you", "any", "settled"].contains(until) else { fail("--until is idle, done, needs-you or any") }
-    var timeout: Double?
+    guard ["idle", "done", "needs-you", "any", "settled"].contains(until) else {
+        fail("--until is idle, done, needs-you, settled (the default) or any")
+    }
+    var maxChars: Int?
+    if let m = o["--max-chars"] {
+        guard let v = Int(m), v >= 0 else { fail("--max-chars needs a number") }
+        maxChars = v
+    }
+    // --timeout, else $LMUX_WAIT_TIMEOUT when it is a number of seconds, else an hour (never forever).
+    var seconds = env["LMUX_WAIT_TIMEOUT"].flatMap(Double.init).flatMap { $0 >= 0 ? $0 : nil } ?? 3600
     if let t = o["--timeout"] {
         guard let v = Double(t), v >= 0 else { fail("--timeout needs seconds") }
-        timeout = max(v, 0.05)  // (time for lmux to answer at all: a state it's already in still counts)
+        seconds = v
     }
+    let timeout = max(seconds, 0.05)  // (time for lmux to answer at all: a state it's already in still counts)
     let fd = connectAndSend(["cmd": "wait", "target": target, "until": until])
     guard let r = readResponse(fd, timeout: timeout) else {
         close(fd)  // (the app sees the hang-up and forgets the wait)
@@ -178,13 +207,17 @@ func wait(_ args: ArraySlice<String>) -> Never {
     if json {
         var out = r
         out["ok"] = nil
-        let d = (try? JSONSerialization.data(withJSONObject: out, options: [.prettyPrinted, .sortedKeys])) ?? Data()
-        print(String(decoding: d, as: UTF8.self))
+        if let m = maxChars, let reply = r["reply"] as? String, reply.count > m {
+            out["reply"] = String(reply.prefix(m))
+            out["replyChars"] = reply.count  // (the full length, so the caller knows what was cut)
+        }
+        printJSON(out, pretty: pretty)
     } else {
         // Then the reply of a done turn, else what the row says (the question asked, the error).
         print(clean(r["state"]))
         let reply = r["state"] as? String == "done" ? r["reply"] as? String ?? "" : ""
-        let more = reply.isEmpty ? r["detail"] as? String ?? "" : reply
+        var more = reply.isEmpty ? r["detail"] as? String ?? "" : reply
+        if let m = maxChars, more.count > m { more = String(more.prefix(m)) + " ...[cut, \(more.count) chars total]" }
         if !more.isEmpty { print(clean(more, keepNewlines: true)) }
     }
     exit(0)
@@ -222,10 +255,12 @@ case "new-tab":
     if let p = o["--pane"] ?? env["LMUX_PANE_ID"].flatMap({ $0.isEmpty ? nil : $0 }) { req["pane"] = p }
     if let c = o["--cmd"] { req["command"] = c }
 case "send":
-    let (o, rest) = parse(args.dropFirst(), options: ["--pane"])
+    let (o, flagged) = parse(args.dropFirst(), options: ["--pane"])
+    let rest = flagged.filter { $0 != "--paste" && $0 != "--json" }
     guard !rest.isEmpty else { usage() }
     guard let pane = o["--pane"] ?? env["LMUX_PANE_ID"] else { fail("send needs --pane ID (or run it inside a lmux pane)") }
     req = ["cmd": "send", "pane": pane, "text": unescape(rest.joined(separator: " "))]
+    if flagged.contains("--paste") { req["paste"] = true }
 case "notify":
     let (o, rest) = parse(args.dropFirst(), options: ["--title"])
     guard !rest.isEmpty else { usage() }
@@ -233,11 +268,20 @@ case "notify":
     if let t = o["--title"] { req["title"] = t }
     if let p = env["LMUX_PANE_ID"], !p.isEmpty { req["pane"] = p }
 case "list":
+    let (o, _) = parse(args.dropFirst(), options: ["--pane"])
     req = ["cmd": "list"]
+    if let p = o["--pane"] { req["pane"] = p; failStatus = 3 }  // (an unknown pane: 3, as for wait)
 case "wait":
     wait(args.dropFirst())
 case "-h", "--help", "help":
-    usage()
+    print(usageText, terminator: "")
+    exit(0)
+case "--version":
+    // The app's version: the Info.plist of the bundle this CLI sits in (Contents/Resources/bin/lmux).
+    let exe = URL(fileURLWithPath: CommandLine.arguments[0]).resolvingSymlinksInPath()
+    let plist = NSDictionary(contentsOf: exe.deletingLastPathComponent().appendingPathComponent("../../Info.plist").standardized)
+    print("lmux \(plist?["CFBundleShortVersionString"] as? String ?? "unknown")")
+    exit(0)
 default:
     usage()
 }
@@ -247,11 +291,11 @@ default:
 if let t = [env["LMUX_PANE_NONCE"], env["LMUX_PANE_TOKEN"]].compactMap({ $0 }).first(where: { !$0.isEmpty }) { req["token"] = t }
 let r = request(req)
 guard r["ok"] as? Bool == true else { fail(r["error"] as? String ?? "failed") }
+if cmd == "send", args.contains("--json") { printJSON(["ok": true, "state": r["state"] as? String ?? ""], pretty: false) }
 if cmd == "list" {
     let wss = r["workspaces"] as? [[String: Any]] ?? []
     if args.contains("--json") {
-        let d = (try? JSONSerialization.data(withJSONObject: wss, options: [.prettyPrinted, .sortedKeys])) ?? Data()
-        print(String(decoding: d, as: UTF8.self))
+        printJSON(wss, pretty: args.contains("--pretty"))
     } else {
         for ws in wss {
             print("\((ws["selected"] as? Bool) == true ? "*" : " ") workspace \(clean(ws["id"]))  \(clean(ws["title"]))")

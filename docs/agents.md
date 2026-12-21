@@ -6,6 +6,7 @@ Any agent can also show its status in the sidebar with one escape sequence.
 
 For Claude Code there's a ready-made skill: copy [`skills/lmux`](../skills/lmux) to
 `~/.claude/skills/lmux`, and Claude uses `lmux` when you ask it to hand work to another agent.
+The repository root also works as a Claude Code plugin (`.claude-plugin/plugin.json`, skill in `skills/lmux`).
 
 ## The commands
 
@@ -14,11 +15,16 @@ lmux new-workspace [--cwd DIR] [--cmd CMD] [--background]
                                               # prints: workspace <id> pane <id>
 lmux new-tab [--pane ID] [--cmd CMD] [--background]
                                               # a tab in that pane (default: yours); prints the same
-lmux send [--pane ID] TEXT                    # types TEXT ("\n" presses Return)
-lmux list [--json]                            # every workspace and pane, with its agent and state
-lmux wait ID [--until S] [--timeout SECS] [--json]
-lmux notify [--title T] TEXT                  # a notification from your pane
+lmux send [--pane ID] [--paste] [--json] TEXT # types TEXT; see "Sending text" below
+lmux list [--json] [--pane ID] [--pretty]     # every workspace and pane, with its agent and state
+lmux wait ID [--until S] [--timeout SECS] [--json] [--max-chars N] [--pretty]
+lmux notify [--title T] TEXT                  # a notification from your pane (max 1 per 5 s per pane)
+lmux --help | -h                              # usage on stdout, exit 0
+lmux --version                                # the app version, exit 0
 ```
+
+A bad command prints usage on stderr and exits 2. Other errors print `lmux: <message>` on stderr
+and exit 1 (3 for `wait` and for `list --pane`).
 
 Ids are the full ids `lmux list` and `new-workspace` print. Inside a pane, `$LMUX_PANE_ID` is your own.
 `--background` adds the workspace's row without switching to it, so the user's screen and focus
@@ -29,9 +35,19 @@ pane only types into that same pane, unless the user turned on
 `defaults write dev.lmux.app allowCrossPaneSend -bool true`. So to give another agent its task,
 put it in the command that starts it (`--cmd "codex '…'"`), not in a later `send`.
 
+### Sending text
+
+`lmux send` escapes: `\n` (Return), `\r`, `\t`, `\\`, `\e` (ESC, 0x1b) and `\xHH` (two hex digits, 01 to 7f only: `\x03` is Ctrl-C; `\x00`, 80 and up, or bad hex is an
+error, exit 1). Any other `\` pair is sent as typed. `--paste` sends TEXT as one bracketed paste, so embedded newlines do
+not submit; if TEXT ends with a newline (or `\r`) it is stripped from the paste and Return is pressed once
+after it. Use it for multi-line text. `--json` prints `{"ok":true,"state":"<pane state after the send>"}`
+(the same strings as `list`); without it `send` prints nothing. The gates below apply to `--paste` too.
+
 ### `lmux list --json`
 
-An array of workspaces (`id`, `title`, `selected`, `panes`). Each pane:
+`--json` prints one compact line; `--pretty` indents it. `--pane ID` returns only that pane's row
+(an unknown id is an error, exit 3), so an agent checking one pane does not read every workspace.
+The output is an array of workspaces (`id`, `title`, `selected`, `panes`). Each pane:
 
 | key | |
 |---|---|
@@ -43,6 +59,7 @@ An array of workspaces (`id`, `title`, `selected`, `panes`). Each pane:
 | `session` | the Claude Code or Codex session id, or `""` |
 | `workspaceTitle` | the title of its workspace's row |
 | `focused`, `claude` | the focused pane of its workspace; a Claude Code or Codex session runs there |
+| `tab`, `tabs`, `tabShown` | the pane's current tab, its tab count, and whether its tab strip is shown |
 
 ### `lmux wait`
 
@@ -51,7 +68,7 @@ prints it. The CLI sleeps on lmux's socket; nothing polls, in the CLI or in the 
 
 | `--until` | ends when the state is |
 |---|---|
-| (none) | anything but running: done, failed, needs input or idle |
+| (none), `settled` | anything but running: done, failed, needs input or idle (the default) |
 | `done` | done or failed (the turn ended) |
 | `needs-you` | needs input |
 | `idle` | idle |
@@ -69,6 +86,17 @@ closes its side early (`nc -N`, `socat`) has its wait dropped.
 Output: the state on the first line, then the reply of a done turn (or what the row says: the
 question asked, the error). `--json` gives `state`, `pane`, `workspace`, `agent`, `session`,
 `reply` (the whole last reply, when the agent's hooks said it) and `detail` (the row's line 2).
+`agent`, `session`, `reply` and `detail` are left out when no pane matches the target.
+The pane can also be given as `--pane ID` instead of the positional id.
+`--json` is compact unless `--pretty`.
+
+`--max-chars N` cuts the printed reply to N characters. A cut text reply ends with
+` ...[cut, M chars total]`; with `--json`, `replyChars` holds the full length M next to the cut
+`reply`. Without `--max-chars` the reply is printed whole.
+
+Timeout: without `--timeout`, `wait` uses `$LMUX_WAIT_TIMEOUT` seconds if it is set to a valid
+number of 0 or more, else 3600. A timeout exits 1. `--timeout 0` waits 0.05 s: a state the
+target is already in still answers.
 
 | exit | |
 |---|---|
@@ -76,6 +104,18 @@ question asked, the error). `--json` gives `state`, `pane`, `workspace`, `agent`
 | 1 | `--timeout` passed first |
 | 2 | the pane or workspace is gone (closed, never existed, or lmux quit) |
 | 3 | anything else (bad arguments, lmux not running or not answering) |
+
+### Socket protocol
+
+The CLI talks to a Unix socket: one JSON request line per connection, one JSON response line back.
+Only same-uid peers are served, a request over 1 MB is dropped, and at most 32 clients (64 waits) are
+served at once. Requests: `{"cmd":"new-workspace","cwd":"/x","command":"make test","background":true}`,
+`{"cmd":"send","pane":"<id>","text":"ls\n","token":"<LMUX_PANE_NONCE>","paste":true}` (`paste` is optional: one paste, a trailing newline becomes one Return after it),
+`{"cmd":"notify","text":"..","title":"..","pane":"<id>"}` and
+`{"cmd":"wait","target":"<pane or workspace id>","until":"done"}`. Inside a pane, `send` may only
+target that pane (the token is the pane's `LMUX_PANE_NONCE`); without a valid token it needs
+`allowExternalSend`. A `wait` keeps its connection open until the answer; lmux quitting answers
+`{"ok":true,"gone":true}`. Source of truth: the header of `App/Sources/LmuxUI/ControlServer.swift`.
 
 ### Worked example: Claude asks Codex for a review
 

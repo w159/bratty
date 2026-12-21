@@ -47,7 +47,8 @@ if [ -d App/build/lmux.app ]; then
     step perf       python3 App/scripts/perf_budget.py
   fi
 fi
-[ -f scripts/build-docs.py ] && step docs python3 scripts/build-docs.py --check
+if [ -f scripts/build-docs.py ]; then step docs python3 scripts/build-docs.py --check
+else echo "SKIP docs (scripts/build-docs.py not in this fork)"; fi
 
 if [ ${#failed[@]} -gt 0 ]; then
   echo "FAILED: ${failed[*]}"

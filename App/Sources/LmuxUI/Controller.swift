@@ -1451,13 +1451,21 @@ public final class LmuxController: NSObject, NSWindowDelegate {
     /// `lmux send`: type text into a pane. A process inside pane X (its token) may only type into X
     /// (unless `allowCrossPaneSend`); a caller without a valid token only when `allowExternalSend`
     /// is on, and then still not from inside another pane (its tty says which).
-    public func send(text: String, toPane id: String, token: String? = nil, peerPID: Int? = nil) -> SendResult {
+    /// `paste`: one paste (bracketed when the program asked for it), so a newline inside doesn't submit;
+    /// a trailing newline is cut off it and Return pressed once after.
+    public func send(text: String, toPane id: String, token: String? = nil, peerPID: Int? = nil, paste: Bool = false) -> SendResult {
         guard let p = panesByID[id] else { return .noSuchPane }
         if pane(token: token) == nil, !allowExternalSend { return .externalDenied }
         if let caller = callerPane(token: token, peerPID: peerPID), caller !== p, !allowCrossPaneSend { return .crossPaneDenied }
         // lmux is driving Claude Code's rewind menu there: typed text would land in it.
         if p.surface.inputHeld { return .paneBusy }
-        p.surface.sendText(text)
+        if paste {
+            let body = text.hasSuffix("\n") || text.hasSuffix("\r") ? String(text.dropLast()) : text
+            p.surface.pasteText(body)
+            if body != text { p.surface.sendText("\n") }
+        } else {
+            p.surface.sendText(text)
+        }
         // Input that presses Return is the one that can start a turn (`lmux wait` waits for what comes after).
         if text.hasSuffix("\n") || text.hasSuffix("\r") {
             p.lastSentAt = Date()

@@ -299,10 +299,10 @@ extension LmuxController {
 
     @objc func menuKeyboardShortcuts(_ s: Any?) {
         guard !headless else { return }
-        NSWorkspace.shared.open(URL(string: "https://github.com/sooftware/lmux#usage")!)
+        NSWorkspace.shared.open(URL(string: "https://github.com/w159/lmux#readme")!)
     }
     @objc func menuReportIssue(_ s: Any?) {
         guard !headless else { return }
-        NSWorkspace.shared.open(URL(string: "https://github.com/sooftware/lmux/issues/new/choose")!)
+        NSWorkspace.shared.open(URL(string: "https://github.com/w159/lmux/issues/new")!)
     }
 }

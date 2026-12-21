@@ -8,3 +8,4 @@ DerivedData/
 *.xcuserstate
 xcuserdata/
 release/out/
+.atlas/wt/

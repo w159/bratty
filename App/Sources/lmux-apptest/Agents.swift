@@ -618,6 +618,156 @@ func runAgents() async -> Int32 {
     r.check("bad --until, no id, lmux not running: exit 3 with a message", bad.status == 3 && bad.err.contains("--until")
             && none.status == 3 && down.status == 3 && down.err.contains("not running"), bad.err + none.err + down.err)
 
+    // ------------------------------------------------------------ CLI output that costs an agent little context
+    r.section = "cli context"
+    let oneLine = { (s: String) in s.hasSuffix("\n") && !s.dropLast().contains("\n") }
+    r.check("list --json: compact, one line", oneLine(listed.out), "\(listed.out.count) chars")
+    let pretty = await runProcess(cli, ["list", "--json", "--pretty"], env: cliEnv)
+    r.check("…--pretty brings back the indented output", pretty.status == 0 && pretty.out.split(separator: "\n").count > 3
+            && (try? JSONSerialization.jsonObject(with: Data(pretty.out.utf8))) != nil, pretty.err)
+    let one = await runProcess(cli, ["list", "--json", "--pane", ep.id], env: cliEnv)
+    let oneRows = ((try? JSONSerialization.jsonObject(with: Data(one.out.utf8))) as? [[String: Any]] ?? [])
+        .flatMap { $0["panes"] as? [[String: Any]] ?? [] }
+    r.check("list --pane ID: only that pane's row", one.status == 0 && oneRows.count == 1
+            && oneRows.first?["id"] as? String == ep.id && panes.count > 1, one.out + one.err)
+    let onePlain = await runProcess(cli, ["list", "--pane", ep.id], env: cliEnv)
+    r.check("…plain too", onePlain.status == 0 && onePlain.out.split(separator: "\n").filter { $0.contains("pane ") }.count == 1, onePlain.out)
+    let oneBad = await runProcess(cli, ["list", "--pane", "no-such-pane"], env: cliEnv)
+    r.check("…an unknown id: exit 3 and a message", oneBad.status == 3 && oneBad.err.contains("no such pane"), "\(oneBad.status) " + oneBad.err)
+
+    let cliw = c.newWorkspace(select: false)
+    let clip = cliw.panes[0]
+    _ = await sinks.waitReady(clip.id)
+    _ = sendHook(pane: clip.id, hook("UserPromptSubmit", session: "cli-1"))
+    _ = await waitFor { clip.agent.state == .running }
+    _ = sendHook(pane: clip.id, hook("Stop", session: "cli-1", #""last_assistant_message":"0123456789abcdef""#))
+    _ = await waitFor { clip.agent.state == .done }
+    let cutText = await wait([clip.id, "--until", "done", "--max-chars", "10"])
+    r.check("wait --max-chars 10: the reply cut to 10, then the total", cutText.status == 0
+            && cutText.out == "done\n0123456789 ...[cut, 16 chars total]\n", cutText.out + cutText.err)
+    let cutJSON = await wait([clip.id, "--until", "done", "--json", "--max-chars", "10"])
+    let cj = (try? JSONSerialization.jsonObject(with: Data(cutJSON.out.utf8))) as? [String: Any] ?? [:]
+    r.check("…--json: reply cut, replyChars the full length, one line", cj["reply"] as? String == "0123456789"
+            && cj["replyChars"] as? Int == 16 && oneLine(cutJSON.out), cutJSON.out + cutJSON.err)
+    let roomy = await wait([clip.id, "--until", "done", "--json", "--max-chars", "100"])
+    let rj = (try? JSONSerialization.jsonObject(with: Data(roomy.out.utf8))) as? [String: Any] ?? [:]
+    r.check("…a reply that fits: whole, no replyChars", rj["reply"] as? String == "0123456789abcdef" && rj["replyChars"] == nil, roomy.out)
+    let prettyWait = await wait([clip.id, "--until", "done", "--json", "--pretty"])
+    r.check("wait --json --pretty: indented again", prettyWait.status == 0 && prettyWait.out.split(separator: "\n").count > 3, prettyWait.out)
+
+    // LMUX_WAIT_TIMEOUT is the default --timeout (a perl alarm keeps a CLI that ignores it from hanging the run).
+    _ = sendHook(pane: clip.id, hook("UserPromptSubmit", session: "cli-1"))
+    _ = await waitFor { clip.agent.state == .running }
+    let guarded = ["-e", "alarm 10; exec @ARGV", cli, "wait", clip.id, "--until", "done"]
+    let tEnv = Date()
+    let byEnv = await runProcess("/usr/bin/perl", guarded, env: cliEnv.merging(["LMUX_WAIT_TIMEOUT": "0.5"]) { $1 })
+    r.check("wait: $LMUX_WAIT_TIMEOUT is the default timeout (exit 1 after it)", byEnv.status == 1
+            && Date().timeIntervalSince(tEnv) < 5 && byEnv.err.contains("timed out"), "\(byEnv.status) " + byEnv.err)
+    let tFlag = Date()
+    let byFlag = await runProcess("/usr/bin/perl", guarded + ["--timeout", "0.5"], env: cliEnv.merging(["LMUX_WAIT_TIMEOUT": "3600"]) { $1 })
+    r.check("…--timeout wins over it", byFlag.status == 1 && Date().timeIntervalSince(tFlag) < 5, "\(byFlag.status) " + byFlag.err)
+    r.check("…and the app forgot both waits", await waiting(0))
+    let usageWait = await runProcess(cli, ["--help"], env: cliEnv)
+    r.check("usage names the settled default", usageWait.out.contains("settled"), usageWait.out)
+    let untilErr = await wait([clip.id, "--until", "soon"])
+    r.check("…and so does the --until error", untilErr.err.contains("settled"), untilErr.err)
+
+    // No --timeout and no $LMUX_WAIT_TIMEOUT: it waits. This cannot prove the 3600 (nobody waits an hour); it
+    // proves the default is not "return at once". A perl alarm kills the CLI at 2 s (a signal, never a CLI exit 0-3).
+    let tDef = Date()
+    let defWait = Task.detached {
+        await runProcess("/usr/bin/perl", ["-e", "alarm 2; exec @ARGV", cli, "wait", clip.id, "--until", "done"],
+                         env: cliEnv.merging(["LMUX_WAIT_TIMEOUT": ""]) { $1 })
+    }
+    await sleepMs(1000)
+    let stillOpen = c.waits.count == 1
+    let defRes = await defWait.value
+    r.check("wait: with no --timeout and no $LMUX_WAIT_TIMEOUT it is still waiting after 1 s (killed at 2 s; not the 3600 itself)",
+            stillOpen && defRes.status == 14 && Date().timeIntervalSince(tDef) >= 1.9, "open \(stillOpen) status \(defRes.status) " + defRes.err)
+    r.check("…and the app forgot that wait when the CLI was killed", await waiting(0))
+
+    // send: more escapes, one paste, the state after.
+    let e0 = sinks.bytes(op.id).count
+    let esc = await runProcess(cli, ["send", "--pane", op.id, #"\e\x03"#], env: cliEnv)
+    _ = await waitFor { sinks.bytes(op.id).count >= e0 + 2 }
+    r.check(#"send "\e\x03": the bytes 0x1b 0x03 arrive"#, esc.status == 0 && Array(sinks.bytes(op.id).dropFirst(e0)) == [0x1b, 0x03],
+            "\(esc.status) \(Array(sinks.bytes(op.id).dropFirst(e0))) " + esc.err)
+    let e1 = sinks.bytes(op.id).count
+    let badHex = await runProcess(cli, ["send", "--pane", op.id, #"\xZZ"#], env: cliEnv)
+    await sleepMs(200)
+    r.check(#"send "\xZZ": an error, nothing typed"#, badHex.status != 0 && badHex.err.contains("hex") && sinks.bytes(op.id).count == e1,
+            "\(badHex.status) " + badHex.err)
+    let sj = await runProcess(cli, ["send", "--json", "--pane", op.id, "x"], env: cliEnv)
+    let sjo = (try? JSONSerialization.jsonObject(with: Data(sj.out.utf8))) as? [String: Any] ?? [:]
+    r.check("send --json: ok and the pane's state", sj.status == 0 && sjo["ok"] as? Bool == true
+            && ["idle", "running", "needs input", "done", "failed"].contains(sjo["state"] as? String ?? ""), sj.out + sj.err)
+    r.check("…without it, no output", esc.out.isEmpty)
+
+    // A pane that asked for bracketed paste: --paste is one paste, a trailing newline is one Return after it.
+    let pasteSink = script("paste-sink.sh", "stty raw -echo\nprintf '\\033[?2004h'\n: > \"$LMUX_SINK_DIR/$LMUX_PANE_ID.bin\"\n"
+                           + "touch \"$LMUX_SINK_DIR/$LMUX_PANE_ID.ready\"\nexec /bin/cat > \"$LMUX_SINK_DIR/$LMUX_PANE_ID.bin\"\n")
+    let pw = c.newWorkspace(select: false, program: pasteSink.path)
+    let pp2 = pw.panes[0]
+    _ = await sinks.waitReady(pp2.id)
+    let pasted = await runProcess(cli, ["send", "--paste", "--pane", pp2.id, #"one\ntwo\n"#], env: cliEnv)
+    _ = await waitFor { sinks.bytes(pp2.id).last == 0x0D }
+    let pasteBytes = String(decoding: sinks.bytes(pp2.id), as: UTF8.self)
+    r.check("send --paste: embedded newline inside one bracketed paste, then a single Return", pasted.status == 0
+            && pasteBytes == "\u{1b}[200~one\ntwo\u{1b}[201~\r", pasteBytes.debugDescription + pasted.err)
+    let p1 = sinks.bytes(pp2.id).count
+    _ = await runProcess(cli, ["send", "--paste", "--pane", pp2.id, "no return"], env: cliEnv)
+    _ = await waitFor { sinks.bytes(pp2.id).count > p1 }
+    await sleepMs(200)
+    r.check("…without a trailing newline no Return follows", String(decoding: sinks.bytes(pp2.id).dropFirst(p1), as: UTF8.self)
+            == "\u{1b}[200~no return\u{1b}[201~", String(decoding: sinks.bytes(pp2.id).dropFirst(p1), as: UTF8.self).debugDescription)
+    // --paste goes through the same gates as a plain send: from another pane, with allowCrossPaneSend off, it is refused.
+    let callerTok = c.token(for: clip) ?? ""
+    let savedDefaults = c.defaults
+    let pasteSuite = "dev.lmux.apptest.paste.\(getpid())"
+    c.defaults = UserDefaults(suiteName: pasteSuite)!  // (an empty suite: the setting is off whatever the user's own defaults say)
+    let nPaste0 = sinks.bytes(pp2.id).count
+    let crossEnv = cliEnv.merging(["LMUX_PANE_NONCE": callerTok]) { $1 }
+    let plainCross = await runProcess(cli, ["send", "--pane", pp2.id, "plain"], env: crossEnv)
+    let pasteCross = await runProcess(cli, ["send", "--paste", "--pane", pp2.id, "pasted"], env: crossEnv)
+    await sleepMs(300)
+    c.defaults.removePersistentDomain(forName: pasteSuite)
+    c.defaults = savedDefaults
+    r.check("send --paste from another pane: refused like a plain send (allowCrossPaneSend), no bytes reach the target",
+            !callerTok.isEmpty && plainCross.status != 0 && plainCross.err.contains("allowCrossPaneSend")
+            && pasteCross.status != 0 && pasteCross.err == plainCross.err && sinks.bytes(pp2.id).count == nPaste0,
+            "\(pasteCross.status) " + pasteCross.err + " | plain: " + plainCross.err + " | bytes +\(sinks.bytes(pp2.id).count - nPaste0)")
+    c.closeWorkspace(pw)
+
+    // --help and --version go to stdout and succeed; a bad command stays a stderr usage with exit 2.
+    let h1 = await runProcess(cli, ["--help"], env: cliEnv)
+    let h2 = await runProcess(cli, ["-h"], env: cliEnv)
+    r.check("--help, -h: usage on stdout, exit 0", h1.status == 0 && h2.status == 0 && h1.out.hasPrefix("usage: lmux")
+            && h2.out == h1.out && h1.err.isEmpty, "\(h1.status) \(h2.status) " + h1.err)
+    let ver = await runProcess(cli, ["--version"], env: cliEnv)
+    r.check("--version: exit 0, \"lmux <version>\"", ver.status == 0 && ver.out.hasPrefix("lmux ") && ver.out.split(separator: "\n").count == 1,
+            "\(ver.status) " + ver.out + ver.err)
+    // The real lookup: a copy of the CLI at <App>/Contents/Resources/bin/lmux reads <App>/Contents/Info.plist.
+    let fakeDir = FileManager.default.temporaryDirectory.appendingPathComponent("lmux-ver-\(getpid())", isDirectory: true)
+    let fakeBin = fakeDir.appendingPathComponent("Fake.app/Contents/Resources/bin", isDirectory: true)
+    try? FileManager.default.removeItem(at: fakeDir)
+    try? FileManager.default.createDirectory(at: fakeBin, withIntermediateDirectories: true)
+    _ = (["CFBundleShortVersionString": "9.8.7"] as NSDictionary).write(to: fakeDir.appendingPathComponent("Fake.app/Contents/Info.plist"), atomically: true)
+    let fakeCLI = fakeBin.appendingPathComponent("lmux").path
+    try? FileManager.default.copyItem(atPath: cli, toPath: fakeCLI)
+    let fakeLink = fakeDir.appendingPathComponent("lmux-link").path
+    try? FileManager.default.createSymbolicLink(atPath: fakeLink, withDestinationPath: fakeCLI)
+    let verCopy = await runProcess(fakeCLI, ["--version"], env: cliEnv)
+    let verLink = await runProcess(fakeLink, ["--version"], env: cliEnv)
+    r.check("--version: a CLI in a bundle prints that bundle's CFBundleShortVersionString, also through a symlink",
+            verCopy.out == "lmux 9.8.7\n" && verLink.out == "lmux 9.8.7\n" && verCopy.status == 0 && verLink.status == 0,
+            "copy: " + verCopy.out + verCopy.err + " link: " + verLink.out + verLink.err)
+    try? FileManager.default.removeItem(at: fakeDir)
+    let junk = await runProcess(cli, ["frobnicate"], env: cliEnv)
+    let bare = await runProcess(cli, [], env: cliEnv)
+    r.check("a bad command or none: usage on stderr, exit 2", junk.status == 2 && bare.status == 2 && junk.out.isEmpty
+            && junk.err.hasPrefix("usage: lmux"), "\(junk.status) \(bare.status) " + junk.err)
+    c.closeWorkspace(cliw)
+
     // Waiting costs the app nothing: no timer, no poll, a socket nobody reads from.
     r.section = "wait cost"
     let quiet = c.newWorkspace(select: false)

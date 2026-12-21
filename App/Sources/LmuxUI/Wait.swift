@@ -25,7 +25,7 @@ extension LmuxController {
             return {}
         }
         guard let until = WaitUntil(rawValue: req["until"] as? String ?? "settled") else {
-            reply(["ok": false, "error": "--until is idle, done, needs-you or any"])
+            reply(["ok": false, "error": "--until is idle, done, needs-you, settled (the default) or any"])
             return {}
         }
         guard let now = waitState(target) else {

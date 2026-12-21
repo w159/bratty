@@ -4,6 +4,14 @@ Changes made in this fork, newest first. Upstream history is in the git log.
 
 ## Unreleased
 
+- CLI: `lmux list --pane ID` returns one pane's row; `list --json` and `wait --json` print compact JSON, `--pretty` restores indentation.
+- CLI: `lmux wait --max-chars N` cuts the printed reply (`...[cut, M chars total]`, JSON `replyChars`); without `--timeout`, `$LMUX_WAIT_TIMEOUT` or 3600 seconds applies; `settled` (the default) is now documented.
+- CLI: `lmux send` accepts `\e` and `\xHH` (01 to 7f), `--paste` (one bracketed paste, a trailing newline becomes one Return) and `--json` (`{"ok":true,"state":...}`). `lmux --help` and `lmux --version` exit 0.
+- Docs: agent guide, llms.txt and llms-full.txt no longer say lmux makes no network calls or has no update check or browser; they describe the in-app updater, the browser tab and ssh files, and install and link to this fork. docs/agents.md covers the new flags and the socket protocol.
+- skills/lmux/SKILL.md rewritten for the fork and the new flags; `.claude-plugin/plugin.json` makes the repository installable as a Claude Code plugin.
+- Help menu: Keyboard Shortcuts opens this repository's README and Report an Issue opens its new-issue page.
+- `scripts/test-local.sh` prints a SKIP line when `scripts/build-docs.py` is absent.
+
 ## 0.3.3 (2026-12-16)
 
 - New tabs and splits in an ssh workspace connect to the same host; New Local Tab opens a local shell; a Settings toggle turns it off.

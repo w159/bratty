@@ -40,17 +40,11 @@ URL: https://lmux.dev/docs/install/
 
 lmux, a light terminal for Claude Code and Codex, runs on macOS 14 (Sonoma) or later, on Apple silicon. It's one app, with the `lmux` command line tool inside it.
 
-## Homebrew
-
-```sh
-brew install --cask sooftware/tap/lmux
-```
-
-The cask puts lmux.app in Applications and links the `lmux` command onto your `PATH`. Inside an lmux pane, `lmux` is always on the `PATH` anyway.
+Note: this file was written for the upstream project. In this fork (w159/lmux) the Homebrew tap is not used; where it differs from README.md or docs/features.md, those win.
 
 ## Download
 
-Download [lmux-arm64.dmg](https://github.com/sooftware/lmux/releases/latest/download/lmux-arm64.dmg), open it and drag lmux.app to Applications. The zip and older versions are on [GitHub Releases](https://github.com/sooftware/lmux/releases).
+Download [lmux-arm64.dmg](https://github.com/w159/lmux/releases/latest/download/lmux-arm64.dmg), open it and drag lmux.app to Applications. The zip and older versions are on [GitHub Releases](https://github.com/w159/lmux/releases).
 
 To use `lmux` from other terminals too, link it into any folder on your `PATH`, for example:
 
@@ -60,17 +54,11 @@ ln -s /Applications/lmux.app/Contents/Resources/bin/lmux ~/.local/bin/lmux
 
 ## Build from source
 
-`scripts/bootstrap.sh` fetches the pinned Ghostty and Zig and builds the terminal framework, then `App/scripts/bundle.sh` builds `App/build/lmux.app`. The details, and the test harnesses, are in [App/README.md](https://github.com/sooftware/lmux/blob/main/App/README.md) and [CONTRIBUTING.md](https://github.com/sooftware/lmux/blob/main/CONTRIBUTING.md).
+`scripts/bootstrap.sh` fetches the pinned Ghostty and Zig and builds the terminal framework, then `App/scripts/bundle.sh` builds `App/build/lmux.app`. The details, and the test harnesses, are in [App/README.md](https://github.com/w159/lmux/blob/main/App/README.md) and [CONTRIBUTING.md](https://github.com/w159/lmux/blob/main/CONTRIBUTING.md).
 
 ## Updating
 
-lmux never checks for updates itself (it makes no network calls at all). Homebrew does:
-
-```sh
-brew upgrade --cask lmux
-```
-
-With a download, replace lmux.app with the new one. Either way, quitting for the update loses nothing: lmux reopens the same workspaces, splits and folders, and every Claude Code or Codex session resumes where it was (see [Workspaces & panes](https://lmux.dev/docs/workspaces/#after-a-relaunch)).
+In this fork, **lmux, Check for Updates...** reads the latest release of w159/lmux and installs it after checking its SHA-256 and code signature. lmux contacts the network for this only when you choose it; there is no background check. Quitting for the update loses nothing: lmux reopens the same workspaces, splits and folders, and every Claude Code or Codex session resumes where it was (see [Workspaces & panes](https://lmux.dev/docs/workspaces/#after-a-relaunch)).
 
 ## Uninstalling cleanly
 
@@ -415,7 +403,7 @@ URL: https://lmux.dev/docs/ko/
 
 cmux를 쓸 때 한글 입력 문제가 자주 있었습니다. 빨리 치면 자모가 따로 입력되고, Enter를 누르면 마지막 글자가 다음 줄로 넘어갔습니다. 한글 상태에서 Ctrl+C를 누르면 멈추지 않고 `ㅊ`만 입력됐습니다. 모두 터미널이 한글 IME를 처리하는 방식에서 생기는 문제라서, lmux를 만들면서 하나씩 고쳤습니다.
 
-lmux 전체 소개는 [한국어 README](https://github.com/sooftware/lmux/blob/main/README.ko.md)에 있습니다. 이 페이지에는 한글로 입력할 때 달라지는 내용만 모았습니다.
+lmux 전체 소개는 [한국어 README](https://github.com/w159/lmux/blob/main/README.ko.md)에 있습니다. 이 페이지에는 한글로 입력할 때 달라지는 내용만 모았습니다.
 
 ## 고친 문제
 
@@ -434,7 +422,7 @@ lmux 전체 소개는 [한국어 README](https://github.com/sooftware/lmux/blob/
 
 - 한글 상태에서 lmux 메뉴 단축키와 Ghostty 바인딩 전부, Ctrl+A~Z, Shift·`⌥` 조합을 하나씩 눌러 보는 테스트가 있습니다. 그냥 누르는 경우와 `가`를 조합하는 중에 누르는 경우를 legacy 모드와 kitty 키보드 프로토콜(플래그 1 / 5 / 31, Claude Code와 Codex가 켜는 값)에서 각각 실행합니다. 전체 549개 케이스이고, 단축키가 정상적으로 동작하면서 pty로 자모가 하나도 새지 않아야 통과입니다.
 - CI에서는 매번 mock IME로 실행하고, 같은 케이스를 macOS의 실제 두벌식 IME로 한 번 더 확인합니다. GitHub Actions 러너에서 두벌식을 켜고 실제 키 이벤트를 보냅니다.
-- 릴리스 전에는 Claude Code 입력창에서 [체크리스트](https://github.com/sooftware/lmux/blob/main/App/IME_CHECKLIST.md)에 따라 직접 확인합니다. 커서 위치, 후보창, Shift+Enter 줄바꿈처럼 자동화로 확인할 수 없는 부분만 봅니다.
+- 릴리스 전에는 Claude Code 입력창에서 [체크리스트](https://github.com/w159/lmux/blob/main/App/IME_CHECKLIST.md)에 따라 직접 확인합니다. 커서 위치, 후보창, Shift+Enter 줄바꿈처럼 자동화로 확인할 수 없는 부분만 봅니다.
 
 ## 아직 안 되는 것
 
@@ -442,7 +430,7 @@ lmux 전체 소개는 [한국어 README](https://github.com/sooftware/lmux/blob/
 
 ## 문제가 있으면
 
-[GitHub 이슈](https://github.com/sooftware/lmux/issues)로 알려 주시기 바랍니다. 어떤 키를 눌렀고 무엇이 입력됐는지만 적어 주시면 됩니다. 한국어로 쓰셔도 괜찮습니다.
+[GitHub 이슈](https://github.com/w159/lmux/issues)로 알려 주시기 바랍니다. 어떤 키를 눌렀고 무엇이 입력됐는지만 적어 주시면 됩니다. 한국어로 쓰셔도 괜찮습니다.
 
 영어 요약은 [Korean input](https://lmux.dev/docs/korean-input/)에 있습니다.
 
@@ -618,7 +606,7 @@ Another agent can then wait for yours with [`lmux wait`](https://lmux.dev/docs/c
 
 ## Hooks
 
-If your agent has hooks of its own, or you'd like status, resume or History for it, [open an issue](https://github.com/sooftware/lmux/issues) and say which agent and how it reports its state.
+If your agent has hooks of its own, or you'd like status, resume or History for it, [open an issue](https://github.com/w159/lmux/issues) and say which agent and how it reports its state.
 
 ## Without any of it
 
@@ -700,7 +688,7 @@ lmux wait <id> --until done --timeout 1800 --json
 - Exit 0 when it got there, 1 on timeout, 2 when the pane or workspace is gone (or lmux quit), 3 on other errors (lmux not running or not answering too).
 - The CLI just waits on lmux's socket: nothing polls, in the CLI or in the app.
 
-An agent starting another one: `lmux new-workspace --background --cwd . --cmd "codex 'Review the diff. Write your findings to .review.md.'"`, then `lmux wait <pane> --until done --timeout 1800 && cat .review.md`. `--background` adds the workspace's row without switching your screen to it. [Worked example](https://github.com/sooftware/lmux/blob/main/docs/agents.md#worked-example-claude-asks-codex-for-a-review).
+An agent starting another one: `lmux new-workspace --background --cwd . --cmd "codex 'Review the diff. Write your findings to .review.md.'"`, then `lmux wait <pane> --until done --timeout 1800 && cat .review.md`. `--background` adds the workspace's row without switching your screen to it. [Worked example](https://github.com/w159/lmux/blob/main/docs/agents.md#worked-example-claude-asks-codex-for-a-review).
 
 ## From outside lmux
 
@@ -783,7 +771,7 @@ Yes. The import only reads cmux's files and never changes them, and **Undo Impor
 
 ### Will lmux ever get a browser or SSH workspaces?
 
-No. Claude Code can already drive a browser through an MCP server like Playwright, or through Claude in Chrome, and that works the same in any terminal. You can still run `ssh` in an lmux pane. You just don't get cmux's remote workspaces.
+Upstream says no. This fork adds a WebKit browser tab (`⌥⌘B`) and, when the focused pane runs `ssh`, a Remote Files panel with a file editor tab. It still has no cmux-style remote workspaces. See README.md and docs/features.md.
 
 ---
 
@@ -869,11 +857,11 @@ Idle CPU is the one you feel: that's your battery, with twenty agents sitting th
 - Memory is the physical footprint of all of the app's processes. App size is the Apple-silicon `.app` on disk. The shells and agents inside the panes are the same on both sides and aren't counted: this is the terminal's own cost.
 - The screen was locked during the run, so cmux was in the background too, and its memory moves a lot with window state: read its column as one snapshot. lmux's 0.07–0.12 % spread is within run-to-run noise.
 
-The full method, and how to run it yourself (locally or on a GitHub-hosted Mac), is in [scripts/BENCH.md](https://github.com/sooftware/lmux/blob/main/scripts/BENCH.md).
+The full method, and how to run it yourself (locally or on a GitHub-hosted Mac), is in [scripts/BENCH.md](https://github.com/w159/lmux/blob/main/scripts/BENCH.md).
 
 ## Why it stays light
 
-- Native Swift on libghostty: no browser engine, no Electron.
+- Native Swift on libghostty: no Electron. (This fork adds a system WebKit browser tab.)
 - Windows that are hidden, minimized or covered stop drawing. Nothing animates unless it means something, and what does animate runs on Core Animation, off the main thread.
 - An unfocused pane that hasn't drawn for 3 seconds releases its GPU resources, and rebuilds them in about 3 ms when it's needed again.
 - Nothing polls: agent state comes from hooks and from the agents' own reports.
@@ -889,7 +877,7 @@ URL: https://lmux.dev/docs/privacy/
 
 # Privacy & files on disk
 
-lmux, a macOS terminal for Claude Code and Codex, makes no network calls at all: no telemetry, no crash reports, not even an update check (Homebrew does that). Everything it knows stays in a few files on your Mac, listed here with how to remove each one.
+lmux, a macOS terminal for Claude Code and Codex, has no telemetry, no crash reports and no background network activity. It uses the network only when you ask: Check for Updates reads this repository's latest release, and a browser tab loads the pages you open. Everything it knows stays in a few files on your Mac, listed here with how to remove each one.
 
 ## What lmux writes
 
@@ -1007,7 +995,7 @@ If a state file is ever unreadable, lmux keeps it aside as `<name>.bad-<time>` i
 
 ## Still stuck?
 
-[Open an issue](https://github.com/sooftware/lmux/issues) with what you did, what you expected, and your macOS and lmux versions. **Help → Report an Issue…** in lmux opens the same page.
+[Open an issue](https://github.com/w159/lmux/issues) with what you did, what you expected, and your macOS and lmux versions. **Help → Report an Issue…** in lmux opens the same page.
 
 ---
 
@@ -1043,11 +1031,11 @@ Any CLI runs in it. Resume, History and the hover actions are built for Claude C
 
 ## Does it phone home?
 
-No. lmux makes no network calls at all. No telemetry, no crash reports, not even an update check (Homebrew does that). Everything it writes to disk, and how to remove it, is in [Privacy & files on disk](https://lmux.dev/docs/privacy/).
+No telemetry and no crash reports, and no background network activity. lmux uses the network only when you ask: Check for Updates reads this repository's latest release, and a browser tab loads the pages you open. Everything it writes to disk, and how to remove it, is in [Privacy & files on disk](https://lmux.dev/docs/privacy/).
 
 ## Will lmux get an in-app browser or computer use?
 
-No. Putting a browser engine in the terminal would defeat the whole point. Claude Code already drives browsers and your screen through MCP servers (Playwright, for one) and Claude in Chrome, and lmux is just the terminal Claude Code runs in. If you want to script lmux itself, the bundled [`lmux` CLI](https://lmux.dev/docs/cli/) can list panes, send input to them and wait for an agent to finish ([`lmux wait`](https://lmux.dev/docs/cli/#lmux-wait)), so Claude can start a Codex review in a new workspace and read the result. See [lmux for agents](https://github.com/sooftware/lmux/blob/main/docs/agents.md).
+Upstream says no, and this fork differs: it has a WebKit browser tab (README.md, docs/features.md). Upstream's reasoning: Claude Code already drives browsers and your screen through MCP servers (Playwright, for one) and Claude in Chrome, and lmux is just the terminal Claude Code runs in. If you want to script lmux itself, the bundled [`lmux` CLI](https://lmux.dev/docs/cli/) can list panes, send input to them and wait for an agent to finish ([`lmux wait`](https://lmux.dev/docs/cli/#lmux-wait)), so Claude can start a Codex review in a new workspace and read the result. See [lmux for agents](https://github.com/w159/lmux/blob/main/docs/agents.md).
 
 ## Why "lmux"?
 
@@ -1055,7 +1043,7 @@ The l is for light. Say it "el-mux."
 
 ## Will you add feature X?
 
-Only if it stays light. Either way, [open an issue](https://github.com/sooftware/lmux/issues) and tell me who it's for.
+Only if it stays light. Either way, [open an issue](https://github.com/w159/lmux/issues) and tell me who it's for.
 
 ## When is lmux not for me?
 
