@@ -43,3 +43,7 @@ These are not the accent and do not follow it. Each state also has its own glyph
 
 Surfaces, text, row fills and workspace colors use the Nord palette (MIT, Arctic Ice Studio and
 Sven Greb). The terminal theme default is separate from these tokens.
+
+## Themes
+
+With a terminal theme loaded, the color tokens come from `ChromePalette` (`App/Sources/BrattyTokens/ChromePalette.swift`), derived from the theme file and the color overrides in Bratty's config. The values in `Tokens.swift` are the fallback when no theme is loaded. Checks: `App/scripts/apptest.sh --theme`, `--theme-shots D`.

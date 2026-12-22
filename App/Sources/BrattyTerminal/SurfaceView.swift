@@ -255,7 +255,7 @@ open class SurfaceView: NSView, NSTextInputClient {
         guard !promises.isEmpty else { return false }
         PasteContents.receive(promises) { [weak self] urls in
             guard !urls.isEmpty else { return }
-            self?.pasteText(urls.map { PasteContents.shellEscape($0.path) }.joined(separator: " "))
+            self?.pasteText(urls.compactMap { PasteContents.shellEscape($0.path) }.joined(separator: " "))
         }
         return true
     }
@@ -1272,6 +1272,24 @@ open class SurfaceView: NSView, NSTextInputClient {
         }
         let top0 = firstTop ?? 0
         return (rows.enumerated().map { Row(text: $1.text, top: top0 + CGFloat($0) * rowH) }, rowH)
+    }
+
+    /// bratty: every row of the screen with its scrollback, soft-wrapped lines as separate rows,
+    /// so an index is a `scroll_to_row` row. Only on demand (jump to a turn).
+    public func screenLines() -> [String] {
+        guard let surface else { return [] }
+        let cols = UInt32(max(1, ghostty_surface_size(surface).columns))
+        let total = scrollbar.map { Int($0.total) } ?? Int(ghostty_surface_size(surface).rows)
+        return (0..<total).map { y in
+            var text = ghostty_text_s()
+            let sel = ghostty_selection_s(
+                top_left: ghostty_point_s(tag: GHOSTTY_POINT_SCREEN, coord: GHOSTTY_POINT_COORD_EXACT, x: 0, y: UInt32(y)),
+                bottom_right: ghostty_point_s(tag: GHOSTTY_POINT_SCREEN, coord: GHOSTTY_POINT_COORD_EXACT, x: cols - 1, y: UInt32(y)),
+                rectangle: false)
+            guard ghostty_surface_read_text(surface, sel, &text) else { return "" }
+            defer { ghostty_surface_free_text(surface, &text) }
+            return text.text.map { String(cString: $0) } ?? ""
+        }
     }
 
     /// The word under the pointer (Ghostty's Quick Look word; its selection-word-chars split it).

@@ -87,11 +87,15 @@ extension BrattyController {
 
         let viewItem = NSMenuItem()
         let view = NSMenu(title: "View")
+        add(view, "Dashboard", #selector(BrattyController.openDashboard as (BrattyController) -> () -> Void),
+            fallback: ("o", [.command, .shift]), id: "dashboard")
         add(view, "Toggle Sidebar", #selector(menuToggleSidebar(_:)), fallback: ("s", [.command, .control]), id: "toggleSidebar")
         add(view, "Search History", #selector(menuSearchHistory(_:)), fallback: ("h", [.command, .shift]))
-        remoteFilesMenuItem = add(view, "Remote Files", #selector(menuToggleRemoteFiles(_:)), fallback: ("f", [.command, .option]),
+        remoteFilesMenuItem = add(view, "Files", #selector(menuToggleRemoteFiles(_:)), fallback: ("f", [.command, .option]),
                                   id: "remoteFiles")
-        remoteFilesMenuItem?.state = remoteFilesShown ? .on : .off
+        remoteFilesMenuItem?.state = filesShown ? .on : .off
+        sidePanelMenuItem = add(view, "Right Sidebar", #selector(menuToggleSidePanel(_:)), fallback: ("r", [.command, .option]))
+        sidePanelMenuItem?.state = sidePanelShown ? .on : .off
         view.addItem(.separator())
         splitZoomMenuItem = add(view, "Zoom Split", #selector(menuToggleSplitZoom(_:)), ghostty: "toggle_split_zoom",
                                 fallback: ("\r", [.command, .shift]), id: "toggleSplitZoom")

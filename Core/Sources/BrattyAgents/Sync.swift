@@ -23,13 +23,31 @@ public struct SyncStep: Sendable, Identifiable, Equatable {
         case edit(path: String, old: String?, new: String, added: String)
         case copy(from: String, to: String)
         case trash(path: String)
+        /// A shelf record: new, 0600 in 0700 folders. `text` may hold secrets and is never shown.
+        case keep(path: String, text: String, what: String)
+        /// Renames an entry. `link`: the text a link gets at its new place.
+        case move(from: String, to: String, link: String?)
+        /// Deletes a shelf record that has been put back or given up.
+        case forget(path: String)
         /// Nothing runs: the user edits the file.
         case openFile(path: String)
+        /// The library's links. `unlink` removes a link only while it still leads to `to`.
+        case link(path: String, to: String)
+        case unlink(path: String, to: String)
+        /// The move of a library: a whole folder, links kept as links.
+        case clone(from: String, to: String)
+        /// A link is replaced in one rename, so its name is never missing.
+        case relink(path: String, from: String, to: String)
     }
+
+    /// Set for the library's steps, whose agents go beyond `AgentID`.
+    var who: String?
+    /// The edit of a list: put back when a later step fails.
+    var rollback = false
 
     public internal(set) var id: Int
     public let target: AgentID
-    public let kind: Kind
+    public internal(set) var kind: Kind
     /// Said with the step: who else loses a removed skill.
     public internal(set) var note: String?
     /// An edit only: what it does to the file, when it is not an addition.
@@ -38,10 +56,10 @@ public struct SyncStep: Sendable, Identifiable, Equatable {
     public internal(set) var realPath: String?
     /// `realPath` is outside the agent's folder: apply needs `allowOutside`.
     public internal(set) var outsideRoot = false
-    /// An MCP edit's add only: how to put the original server back when this step fails.
-    var restore: Restore?
     /// An MCP removal only: the server must still be as previewed when it runs.
     var unchanged: Unchanged?
+    /// The trash of an added original only: the library copy it must still equal.
+    var copy: String?
 
     struct Unchanged: Sendable, Equatable {
         let name: String
@@ -49,11 +67,6 @@ public struct SyncStep: Sendable, Identifiable, Equatable {
         let codex: Bool
         /// The whole definition, values included; never shown.
         let fingerprint: String
-    }
-
-    struct Restore: Sendable, Equatable {
-        let name: String
-        let argv: [String]
     }
 
     public var summary: String {
@@ -64,13 +77,20 @@ public struct SyncStep: Sendable, Identifiable, Equatable {
     }
 
     private var base: String {
-        let who = target.rawValue + ": "
+        let who = (self.who ?? target.rawValue) + ": "
         switch kind {
         case let .command(argv): return who + AgentCommand.display(argv)
         case let .edit(path, old, _, added): return who + (verb ?? (old == nil ? "create " : "add to ")) + path + "\n" + added
         case let .copy(from, to): return who + "copy folder \(from) to \(to)"
         case let .trash(path): return who + "move \(path) to the Trash"
         case let .openFile(path): return who + "change it yourself in \(path)"
+        case let .keep(_, _, what): return who + "keep \(what) in Bratty's shelf, to switch it on again"
+        case let .move(from, to, _): return who + "move \(from) to \(to)"
+        case let .forget(path): return who + "drop the shelf record \((path as NSString).lastPathComponent)"
+        case let .link(path, to): return who + "link \(path) to \(to)"
+        case let .unlink(path, _): return who + "remove the link \(path)"
+        case let .clone(from, to): return who + "copy folder \(from) to \(to)"
+        case let .relink(path, _, to): return who + "point \(path) at \(to)"
         }
     }
 }
@@ -83,6 +103,26 @@ public struct SyncPlan: Sendable, Equatable {
 
     mutating func add(_ target: AgentID, _ kind: SyncStep.Kind, note: String? = nil) {
         steps.append(SyncStep(id: steps.count, target: target, kind: kind, note: note))
+        if case let .edit(path, _, new, _) = kind { Pending.current?.texts[resolve(path)] = new }
+    }
+
+    /// One edit per file: a later edit planned on top of an earlier one joins it.
+    mutating func fold() {
+        var out: [SyncStep] = []
+        for var step in steps {
+            if case let .edit(path, old, new, added) = step.kind,
+               let i = out.firstIndex(where: { if case let .edit(p, _, n, _) = $0.kind { resolve(p) == resolve(path) && n == old } else { false } }),
+               case let .edit(p, first, _, before) = out[i].kind {
+                out[i].kind = .edit(path: p, old: first, new: new, added: before + "\n" + added)
+                if out[i].verb != step.verb && first != nil { out[i].verb = "change " }
+                out[i].rollback = out[i].rollback || step.rollback
+                out[i].outsideRoot = out[i].outsideRoot || step.outsideRoot
+                continue
+            }
+            step.id = out.count
+            out.append(step)
+        }
+        steps = out
     }
 
     mutating func gap(_ target: AgentID?, _ text: String) {
@@ -90,11 +130,12 @@ public struct SyncPlan: Sendable, Equatable {
         if !gaps.contains(line) { gaps.append(line) }
     }
 
-    /// Appends another plan. A second edit of one file would find it changed, so it is left out.
+    /// Appends another plan. A second edit of one file that was not planned on top of the first is left out.
     mutating func merge(_ other: SyncPlan) {
         for var step in other.steps {
-            if case let .edit(path, _, _, _) = step.kind,
-               steps.contains(where: { if case let .edit(p, _, _, _) = $0.kind { p == path } else { false } }) {
+            if case let .edit(path, old, _, _) = step.kind,
+               case let .edit(_, _, last, _)? = steps.last(where: { if case let .edit(p, _, _, _) = $0.kind { p == path } else { false } })?.kind,
+               last != old {
                 gap(step.target, "\(path) is changed by an earlier step; preview this again after Apply.")
                 continue
             }
@@ -119,13 +160,16 @@ struct MCPDefinition: Equatable {
     func sameServer(as other: MCPDefinition) -> Bool { command == other.command && url == other.url }
 }
 
-private let managed = "managed by osprey, change it there"
-
 public enum SyncPlanner {
     /// `replace`: a different copy in a target is replaced (MCP by the edit path; skills and agents
     /// go to the Trash first). Without it nothing existing is changed, settings aside.
     public static func plan(source: AgentID, targets: [AgentID], choices: [SyncChoice], replace: Bool = false,
                             roots: AgentRoots = AgentRoots()) -> SyncPlan {
+        Pending.planning { draft(source: source, targets: targets, choices: choices, replace: replace, roots: roots) }
+    }
+
+    private static func draft(source: AgentID, targets: [AgentID], choices: [SyncChoice], replace: Bool,
+                              roots: AgentRoots) -> SyncPlan {
         var plan = SyncPlan()
         var servers: [String] = [], skills: [String] = [], settings: [(String, String?)] = []
         var agents: [String] = [], hookIDs: Set<String> = []
@@ -180,8 +224,8 @@ public enum SyncPlanner {
             let found = sourceSkillDirs(agent, roots).map { $0 + "/" + name }.filter { plainName(name) && exists($0) }
             if found.isEmpty { plan.gap(agent, "skill \(name) was not found.") }
             for path in found {
-                if inOsprey(path) || inOsprey(path + "/SKILL.md") { plan.gap(agent, "skill \(name): \(managed).") }
-                else { plan.add(agent, .trash(path: path), note: sharedWith(path, name, agent, roots)) }
+                plan.add(agent, .trash(path: path), note: sharedWith(path, name, agent, roots))
+                ManagePlanner.placeRemoval(&plan, path, agent, roots)
             }
         }
         return plan
@@ -376,7 +420,6 @@ public enum SyncPlanner {
                             _ replace: Bool, _ plan: inout SyncPlan) {
         guard !definitions.isEmpty else { return }
         let path = mcpPath(target, roots)
-        if inOsprey(path) { return plan.gap(target, "MCP servers: \(managed).") }
         let present: [String: MCPDefinition]
         let old: String?
         do {
@@ -398,14 +441,13 @@ public enum SyncPlanner {
                 continue
             }
             if let have = present[name] {
+                let before = plan.steps.count
                 if target == .omp || target == .pi {
-                    if ManagePlanner.refuseKept(name, have, target, path, &plan) { continue }
+                    ManagePlanner.warnKept(name, have, target, &plan)
                     changed.append((name, d, have))
                 } else {
-                    let before = plan.steps.count
-                    ManagePlanner.replaceByCLI(name, d, was: have, agent: target, path: path, &plan)
-                    // Refused (an Open File step): the server stays as it is, so nothing to set up.
-                    guard plan.steps.count == before + 2 else { continue }
+                    ManagePlanner.replaceInPlace(name, d, was: have, agent: target, roots: roots, path: path, &plan)
+                    guard plan.steps.count > before else { continue }
                 }
             } else if target == .claude || target == .codex {
                 do { plan.add(target, .command(try argv(name, d, target))) }
@@ -517,9 +559,6 @@ public enum SyncPlanner {
             }
         }
         let to = own.first ?? targetSkillDir(target, roots) + "/" + name
-        for path in own + [to] where inOsprey(path) || inOsprey(path + "/SKILL.md") {
-            return plan.gap(target, "skill \(name): \(managed).")
-        }
         if own.contains(where: { resolve(from) == resolve($0) || resolve(from).hasPrefix(resolve($0) + "/") }) {
             return plan.gap(target, "skill \(name) is the same folder there.")
         }
@@ -568,6 +607,9 @@ public struct SyncApplier: Sendable {
         var out = SyncOutcome()
         // The old copies moved away for the replacement that is under way.
         var trashed: [(step: SyncStep, path: String, at: URL?)] = []
+        // With no library of its own, Bratty writes nothing into a folder that homes only link into.
+        let roots = AgentRoots(environment: environment)
+        let foreign = AgentLibrary.locate(roots: roots) == nil ? AgentLibrary.found(roots: roots).map { resolve($0.root) } : nil
         for step in plan.steps {
             if case .openFile = step.kind { continue }
             if out.failure != nil {
@@ -578,20 +620,74 @@ public struct SyncApplier: Sendable {
                 if step.outsideRoot && !allowOutside {
                     throw SyncError(message: "the real file is outside the agent's folder and was not confirmed")
                 }
+                if step.who == nil, let foreign, let path = written(step).first(where: { $0.hasPrefix(foreign + "/") }) {
+                    throw SyncError(message: "\(path) belongs to \(foreign); move the library into Bratty to change it")
+                }
                 if trashed.last?.step.target != step.target { trashed = [] }
                 let moved = try await run(step)
                 if case let .trash(path) = step.kind { trashed.append((step, path, moved)) } else { trashed = [] }
                 out.done.append(step.summary)
             } catch {
                 out.failure = step.summary + "\n" + reason(error)
-                if let restore = step.restore { out.failure! += "\n" + (await putBack(restore)) }
+                dropUnusedRecords(plan.steps.prefix(while: { $0.id != step.id }), &out)
                 let replacing: Bool
                 switch step.kind {
-                case .copy, .edit(_, nil, _, _): replacing = true
+                case .copy, .link, .edit(_, nil, _, _): replacing = true
                 case .trash: replacing = plan.steps.contains {
                         if case .copy = $0.kind { $0.target == step.target } else { false }
                     }
                 default: replacing = false
+                }
+                // The list was written first: the home did not follow, so it goes back.
+                for done in plan.steps.prefix(while: { $0.id != step.id }) where done.rollback {
+                    guard case let .edit(path, old?, new, _) = done.kind, (try? fileText(path)) == new,
+                          (try? PrivateFile.replace(URL(fileURLWithPath: resolve(path)), Data(old.utf8),
+                                                    mode: PrivateFile.mode(of: resolve(path)) ?? 0o600)) != nil
+                    else { continue }
+                    out.failure! += "\n\(path) was put back."
+                    out.done.removeAll { $0 == done.summary }
+                }
+                // What this run made only for a list that was put back goes again, unless it is the last copy.
+                defer {
+                    let done = plan.steps.prefix(while: { $0.id != step.id })
+                    let lost = done.contains { if case let .trash(p) = $0.kind { !exists(p) } else { false } }
+                    var stuck = false
+                    // Newest first: a split's item links go before the folder link comes back.
+                    for made in done.reversed() where made.rollback {
+                        let fm = FileManager.default
+                        switch made.kind {
+                        case let .copy(_, to) where !lost: try? fm.removeItem(atPath: to)
+                        case let .clone(_, to):
+                            if stuck {
+                                out.failure! += "\n\(to) was kept: a link still leads there."
+                                continue
+                            }
+                            try? fm.removeItem(atPath: to)
+                            // Only the folders the move made, and only when empty.
+                            let root = (to as NSString).deletingLastPathComponent
+                            for dir in [root + "/registry", root + "/.state", root] { rmdir(dir) }
+                        case let .relink(path, from, to) where (try? fm.destinationOfSymbolicLink(atPath: path)) == to:
+                            if (try? replaceLink(path, with: from)) == nil {
+                                stuck = true
+                                out.failure! += "\n\(path) was not put back; it led to \(from)."
+                                continue
+                            }
+                        case let .edit(path, nil, new, _) where !lost && (try? fileText(path)) == new:
+                            try? fm.removeItem(atPath: path)
+                        case let .link(path, to) where (try? fm.destinationOfSymbolicLink(atPath: path)) == to:
+                            unlink(path)
+                        case let .unlink(path, to):
+                            // Takes the folder the split made only when it is empty.
+                            rmdir(path)
+                            if (try? fm.createSymbolicLink(atPath: path, withDestinationPath: to)) == nil {
+                                out.failure! += "\n\(path) was not put back; it led to \(to)."
+                                continue
+                            }
+                            out.failure! += "\n\(path) was put back."
+                        default: continue
+                        }
+                        out.done.removeAll { $0 == made.summary }
+                    }
                 }
                 guard replacing else { continue }
                 for old in trashed where old.step.target == step.target {
@@ -608,11 +704,21 @@ public struct SyncApplier: Sendable {
         return out
     }
 
-    private func putBack(_ restore: SyncStep.Restore) async -> String {
-        let r = await AgentRunner.run(restore.argv, environment: environment, timeout: 300)
-        if r.status == 0 { return "\(restore.name) was put back as it was." }
-        return "Putting \(restore.name) back failed too: " + (r.status.map { "exit \($0)" } ?? "did not finish") + "\n"
-            + r.output + "\n\(restore.name) may be missing now. To add it again, run:\n" + AgentCommand.display(restore.argv)
+    /// A shelf record of something still in its place would put a second copy back later.
+    /// It goes only while what it holds is also where it came from.
+    private func dropUnusedRecords(_ done: ArraySlice<SyncStep>, _ out: inout SyncOutcome) {
+        for kept in done {
+            guard case let .keep(path, text, _) = kept.kind,
+                  let r = try? JSONDecoder().decode(ShelfRecord.self, from: Data(text.utf8)) else { continue }
+            let unused: Bool
+            if let held = r.held {
+                unused = exists(r.origin) && !exists(held)
+            } else {
+                let cut = done.contains { if case let .edit(p, _, _, _) = $0.kind { p == resolve(r.origin) } else { false } }
+                unused = !cut && r.raw.map { ((try? fileText(r.origin)) ?? nil)?.contains($0) == true } == true
+            }
+            if unused, (try? FileManager.default.removeItem(atPath: path)) != nil { out.done.removeAll { $0 == kept.summary } }
+        }
     }
 
     /// The result is where a trashed item went.
@@ -633,7 +739,6 @@ public struct SyncApplier: Sendable {
                 throw SyncError(message: (r.status.map { "exit \($0)" } ?? "did not finish") + "\n" + r.output)
             }
         case let .edit(path, old, new, _):
-            if inOsprey(path) { throw SyncError(message: managed) }
             guard try fileText(path) == old else { throw SyncError(message: "\(path) changed since the preview") }
             let real = URL(fileURLWithPath: resolve(path))
             // A link moved since the preview would write somewhere the user never saw.
@@ -642,7 +747,6 @@ public struct SyncApplier: Sendable {
             if let old { try backUp(real.path, old) }
             try PrivateFile.replace(real, Data(new.utf8), mode: PrivateFile.mode(of: real.path) ?? 0o600)
         case let .copy(from, to):
-            if inOsprey(to) { throw SyncError(message: managed) }
             try SkillFolder.check(from)
             guard !exists(to) else { throw SyncError(message: "\(to) appeared since the preview") }
             if let shown = step.realPath, shown != entryPath(to) { throw SyncError(message: "\(to) changed since the preview") }
@@ -654,12 +758,87 @@ public struct SyncApplier: Sendable {
             // Fails when the destination exists: nothing is overwritten.
             try fm.moveItem(atPath: tmp, toPath: to)
         case let .trash(path):
-            if inOsprey(path) || inOsprey(path + "/SKILL.md") { throw SyncError(message: managed) }
+            if let copy = step.copy, !fm.contentsEqual(atPath: path, andPath: copy) {
+                throw SyncError(message: "\(path) changed since the preview")
+            }
             return try trash(URL(fileURLWithPath: path))
+        case let .keep(path, text, _):
+            try fm.createDirectory(atPath: (path as NSString).deletingLastPathComponent, withIntermediateDirectories: true,
+                                   attributes: [.posixPermissions: 0o700])
+            try PrivateFile.create(URL(fileURLWithPath: path), Data(text.utf8), mode: 0o600)
+        case let .move(from, to, link):
+            guard exists(from), !exists(to) else { throw SyncError(message: "\(from) or \(to) changed since the preview") }
+            if let shown = step.realPath, shown != entryPath(from), shown != entryPath(to) {
+                throw SyncError(message: "\(from) changed since the preview")
+            }
+            if let link {
+                // Only the link the preview saw may go: a folder put there since would be lost.
+                func target(_ text: String, at: String) -> String {
+                    resolve(text.hasPrefix("/") ? text : (at as NSString).deletingLastPathComponent + "/" + text)
+                }
+                guard let now = try? fm.destinationOfSymbolicLink(atPath: from),
+                      now == link || target(now, at: from) == target(link, at: to)
+                else { throw SyncError(message: "\(from) changed since the preview") }
+            }
+            try fm.createDirectory(atPath: (to as NSString).deletingLastPathComponent, withIntermediateDirectories: true,
+                                   attributes: [.posixPermissions: 0o700])
+            if let link {
+                try fm.createSymbolicLink(atPath: to, withDestinationPath: link)
+                // unlink() never takes a folder.
+                if unlink(from) != 0 {
+                    unlink(to)
+                    throw SyncError(message: "\(from) changed since the preview")
+                }
+            } else {
+                try fm.moveItem(atPath: from, toPath: to)
+            }
+        case let .forget(path):
+            try fm.removeItem(atPath: path)
+        case let .link(path, to):
+            guard !exists(path) else { throw SyncError(message: "\(path) appeared since the preview") }
+            try fm.createDirectory(atPath: (path as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
+            try fm.createSymbolicLink(atPath: path, withDestinationPath: to)
+        case let .unlink(path, to):
+            guard (try? fm.destinationOfSymbolicLink(atPath: path)) == to
+            else { throw SyncError(message: "\(path) changed since the preview") }
+            try fm.removeItem(atPath: path)
+        case let .clone(from, to):
+            guard !exists(to) else { throw SyncError(message: "\(to) appeared since the preview") }
+            let parent = (to as NSString).deletingLastPathComponent
+            try fm.createDirectory(atPath: parent, withIntermediateDirectories: true)
+            let tmp = parent + "/.bratty-sync-" + UUID().uuidString
+            defer { try? fm.removeItem(atPath: tmp) }
+            // Clones on APFS.
+            try fm.copyItem(atPath: from, toPath: tmp)
+            try fm.moveItem(atPath: tmp, toPath: to)
+        case let .relink(path, from, to):
+            guard (try? fm.destinationOfSymbolicLink(atPath: path)) == from
+            else { throw SyncError(message: "\(path) changed since the preview") }
+            try replaceLink(path, with: to)
         case .openFile:
             break
         }
         return nil
+    }
+
+    private func replaceLink(_ path: String, with to: String) throws {
+        let tmp = (path as NSString).deletingLastPathComponent + "/.bratty-sync-" + UUID().uuidString
+        try FileManager.default.createSymbolicLink(atPath: tmp, withDestinationPath: to)
+        guard rename(tmp, path) == 0 else {
+            unlink(tmp)
+            throw SyncError(message: "\(path) cannot be replaced")
+        }
+    }
+
+    /// The entries a step changes.
+    private func written(_ step: SyncStep) -> [String] {
+        switch step.kind {
+        case let .edit(path, _, _, _): [resolve(path)]
+        case let .copy(_, to), let .clone(_, to): [entryPath(to)]
+        case let .trash(path), let .link(path, _), let .unlink(path, _), let .relink(path, _, _): [entryPath(path)]
+        case let .move(from, to, _): [entryPath(from), entryPath(to)]
+        case .command, .keep, .forget, .openFile: []
+        }
     }
 
     /// The first original of each file is kept. Later changes leave it and write the version they
@@ -678,6 +857,19 @@ public struct SyncApplier: Sendable {
 }
 
 // MARK: Files
+
+/// What the plan under way will have written, so a later part of it plans on top of that.
+final class Pending: @unchecked Sendable {
+    @TaskLocal static var current: Pending?
+    var texts: [String: String] = [:]
+
+    static func planning(_ body: () -> SyncPlan) -> SyncPlan {
+        if current != nil { return body() }
+        var plan = $current.withValue(Pending()) { body() }
+        plan.fold()
+        return plan
+    }
+}
 
 func reason(_ error: Error) -> String {
     (error as? Unreadable)?.message ?? (error as? SyncError)?.message ?? error.localizedDescription
@@ -712,17 +904,9 @@ func resolve(_ path: String, depth: Int = 0) -> String {
     return (resolve(parent, depth: depth + 1) as NSString).appendingPathComponent(ns.lastPathComponent)
 }
 
-func inOsprey(_ path: String) -> Bool {
-    var dir = resolve(path)
-    while dir.count > 1 {
-        if FileManager.default.fileExists(atPath: dir + "/osprey.json") { return true }
-        dir = (dir as NSString).deletingLastPathComponent
-    }
-    return false
-}
-
 /// nil when there is no file; throws for anything but a readable UTF-8 regular file.
 func fileText(_ path: String) throws -> String? {
+    if let planned = Pending.current?.texts[resolve(path)] { return planned }
     guard exists(path) else { return nil }
     let real = resolve(path)
     let a = try? FileManager.default.attributesOfItem(atPath: real)

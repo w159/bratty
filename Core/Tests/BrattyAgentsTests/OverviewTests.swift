@@ -64,7 +64,7 @@ private func states(_ r: OverviewRow?) -> [CellState] { AgentID.allCases.compact
     #expect(!String(describing: AgentOverview.read(roots: h.roots)).contains(secret))
 }
 
-@Test func comparesSkillsAgentsHooksPluginsAndOsprey() throws {
+@Test func comparesSkillsAgentsHooksPlugins() throws {
     let h = try Home()
     defer { h.remove() }
     try h.write("repo/osprey.json", "{}")
@@ -79,7 +79,6 @@ private func states(_ r: OverviewRow?) -> [CellState] { AgentID.allCases.compact
     // omp reads claude's and codex's skills.
     #expect(states(row(h, .skill, "k")) == [.present, .differs, .present, .differs])
     #expect(row(h, .skill, "k")?.choices[.omp] == nil)
-    #expect(row(h, .skill, "m")?.osprey == [.pi])
     #expect(states(row(h, .agent, "r")) == [.present, .present, .missing, .missing])
     let overview = AgentOverview.read(roots: h.roots)
     let hook = overview.rows.first { $0.kind == .hook }
@@ -118,21 +117,23 @@ private func states(_ r: OverviewRow?) -> [CellState] { AgentID.allCases.compact
     #expect(!plan.steps.map(\.summary).joined().contains(secret))
     #expect(await h.apply(plan).failure == nil)
     let omp = try SyncPlanner.read(.omp, h.roots)
-    // The server with env is not pointed at a new command.
-    #expect(omp["s"]?.command == ["old"] && omp["s"]?.envNames == ["K"] && omp["t"]?.command == ["added"])
-    #expect(plan.gaps.contains { $0.hasPrefix("omp: s has env") })
+    // The server with env keeps it, with a warning.
+    #expect(omp["s"]?.command == ["new"] && omp["s"]?.envNames == ["K"] && omp["t"]?.command == ["added"])
+    #expect(plan.gaps.contains { $0.hasPrefix("omp: s keeps env") })
     #expect(h.read(".pi/agent/skills/k/SKILL.md") == "new")
     #expect(h.read(".pi/agent/agents/r.md").contains("New."))
 }
 
-@Test func replaceRefusesToLoseEnv() throws {
+@Test func replaceKeepsEnv() async throws {
     let h = try Home()
     defer { h.remove() }
     try h.write(".claude.json", #"{"mcpServers": {"s": {"command": "new"}}}"#)
     try h.write(".codex/config.toml", "[mcp_servers.s]\ncommand = \"old\"\n[mcp_servers.s.env]\nK = \"v\"\n")
     let plan = SyncPlanner.plan(source: .claude, targets: [.codex], choices: [.mcp("s")], replace: true, roots: h.roots)
-    #expect(commands(plan).isEmpty)
-    #expect(plan.gaps.contains { $0.contains("would lose env") })
+    #expect(plan.gaps.contains { $0.contains("keeps env") })
+    #expect(await h.apply(plan).failure == nil)
+    #expect(try SyncPlanner.read(.codex, h.roots)["s"]?.command == ["new"])
+    #expect(try SyncPlanner.read(.codex, h.roots)["s"]?.envNames == ["K"])
 }
 
 @Test func settingsForEveryTargetAndSameFileOnce() throws {
@@ -142,7 +143,7 @@ private func states(_ r: OverviewRow?) -> [CellState] { AgentID.allCases.compact
     let plan = SyncPlanner.plan(source: .codex, targets: [.claude, .pi], choices: [.setting(key: "theme", value: "dark"), .hook("Stop|0|0")], roots: h.roots)
     let edits = plan.steps.compactMap { if case let .edit(path, _, _, _) = $0.kind { path } else { nil } }
     #expect(edits == [h.path + "/.claude/settings.json", h.path + "/.pi/agent/settings.json"])
-    #expect(plan.gaps.contains { $0.contains("preview this again") })
+    #expect(!plan.gaps.contains { $0.contains("preview this again") })
     #expect(plan.gaps.contains { $0.hasPrefix("pi: pi has no command hooks") })
 }
 

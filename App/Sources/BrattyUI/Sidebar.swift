@@ -77,6 +77,15 @@ struct SidebarView: View {
                                                       viewportHeight: viewport.size.height))
                 }
             }
+            Button { controller.openDashboard() } label: {
+                Label("Dashboard", systemImage: "square.grid.2x2")
+                    .font(T.Typography.rowSubtitle.font).foregroundStyle(T.Colors.textSecondary.color)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, T.Spacing.xl).padding(.vertical, T.Spacing.s)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help("Dashboard (Shift-Command-O)")
             HistorySection(history: controller.history)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
@@ -116,7 +125,7 @@ struct SidebarRowMotion<Content: View>: View {
                         .fill(T.Colors.elevatedBackground.color)
                         .overlay(RoundedRectangle(cornerRadius: WorkspaceRowContent.radius, style: .continuous)
                             .strokeBorder(T.Colors.border.color, lineWidth: 0.5))
-                        .shadow(color: .black.opacity(0.18), radius: 8, y: 3)
+                        .shadow(color: T.Colors.shadow.color.opacity(0.18), radius: 8, y: 3)
                         .padding(.horizontal, T.Layout.rowInsetX)
                         .transition(.opacity)
                 }
@@ -221,7 +230,7 @@ struct WorkspaceRow: View {
             .overlay(alignment: .topTrailing) {
                 if hover {
                     RowCloseButton(label: Self.closeLabel(title), help: Self.closeHelp(controller.closeTitle(count: targets)),
-                                   ink: ws.colorChosen && selected ? .white : nil) {
+                                   ink: ws.colorChosen && selected ? T.Colors.inkOnTint.nsColor : nil) {
                         controller.closeFromRow(ws)
                     }
                     .padding(.top, Self.closeTop(detail != nil))
@@ -493,10 +502,10 @@ struct WorkspaceRowContent: View {
         let own = tinted ? color.map(RowTint.solid) : nil
         return Image(systemName: icon)
             .font(.system(size: 11, weight: .semibold))
-            .foregroundStyle(.white)
+            .foregroundStyle(T.Colors.inkOnTint.color)
             .frame(width: Self.tileSize, height: Self.tileSize)
             .background(RoundedRectangle(cornerRadius: 6, style: .continuous)
-                .fill(onFill ? Color.white.opacity(0.22)
+                .fill(onFill ? T.Colors.inkOnTint.color.opacity(0.22)
                       : Color(nsColor: own ?? RowTint.solid(T.Colors.accent.nsColor))))
             .accessibilityHidden(true)
     }
@@ -519,13 +528,13 @@ struct WorkspaceRowContent: View {
             if style.bar { (tinted ? own : T.Colors.accent.color).frame(width: 3) }
         }
         .clipShape(shape)
-        .overlay { if style.ring { shape.strokeBorder(style.fill == .gradient ? Color.white.opacity(0.85) : T.Colors.accent.color, lineWidth: 1.5) } }
+        .overlay { if style.ring { shape.strokeBorder(style.fill == .gradient ? T.Colors.inkOnTint.color.opacity(0.85) : T.Colors.accent.color, lineWidth: 1.5) } }
         .overlay { if style.border { shape.strokeBorder(T.Colors.textSecondary.color, lineWidth: 1) } }
-        .shadow(color: .black.opacity(style.shadow ? 0.35 : 0), radius: 6, y: 2)
+        .shadow(color: T.Colors.shadow.color.opacity(style.shadow ? 0.35 : 0), radius: 6, y: 2)
     }
 
     /// White on a solid fill; elsewhere the appearance's own text colors.
-    private var ink: NSColor? { tinted && color != nil && selected ? .white : nil }
+    private var ink: NSColor? { tinted && color != nil && selected ? T.Colors.inkOnTint.nsColor : nil }
     private var inkColor: Color? { ink.map { Color(nsColor: $0) } }
 
     private func color(_ tone: Workspace.RowDetail.Tone) -> Color {

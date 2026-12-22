@@ -7,6 +7,9 @@
 #   App/scripts/apptest.sh                  run the checks (panes that run a shell get an isolated zsh:
 #                                           temp ZDOTDIR / HISTFILE, see isolated-shell.sh)
 #   App/scripts/apptest.sh --quick          only the main pass (no restore / 50MB transcript / latency runs)
+#   App/scripts/apptest.sh --settings|--dashboard|--agent-setup   only that mode, 180 s limit
+#   App/scripts/apptest.sh --dashboard-shots|--agent-setup-shots D   its pictures into D
+#   App/scripts/apptest.sh --restore        only the main pass and the relaunch on its saved layout
 #   App/scripts/apptest.sh --rewind         only ✎ × ⌘Z on the fake rewind menu (part of the main pass too)
 #   App/scripts/apptest.sh --screenshots D  also write D/p1-dark.png and D/p1-light.png
 #   App/scripts/apptest.sh --real-window [SHOTS_DIR]
@@ -93,13 +96,14 @@ export BRATTY_FONTS_DIR="$APP_DIR/Resources/Fonts" BRATTY_SCRIPTS_DIR="$APP_DIR/
 export CLAUDE_CONFIG_DIR="$T/claude"   # never the real ~/.claude
 export CODEX_HOME="$T/codex" BRATTY_CODEX_HOME="$T/codex"   # never the real ~/.codex
 export BRATTY_CONFIG_FILE="$T/bratty-config"   # never the real ~/.config/bratty/config
+export BRATTY_IGNORE_GHOSTTY_CONFIG=1          # never the user's Ghostty config: its theme / keys would decide the results
 export BRATTY_CMUX_HOME="$T/no-cmux"         # cmux import reads only fixtures, never the real cmux
 export BRATTY_ALLOW_EXTERNAL_SEND=1          # the harness drives panes with `bratty send` from outside (security.swift turns it off)
 RES="$APP_DIR/build/test-resources/ghostty"
 mkdir -p "$RES/themes" && cp "$APP_DIR/Resources/themes/"* "$RES/themes/"
 export GHOSTTY_RESOURCES_DIR="$RES"
 
-filter() { grep -v '^\(info\|debug\|warning\)(' || true; }
+filter() { grep --line-buffered -v '^\(info\|debug\|warning\)(' || true; }
 status=0
 # A phase that exits non-zero fails the run; say which, since it may have printed no FAIL line.
 phase_failed() { echo "FAIL  [harness] the phase on apptest.sh line ${BASH_LINENO[0]} exited $1"; status=1; }
@@ -109,11 +113,49 @@ if [ "${1:-}" = "--real-window" ]; then
   BRATTY_PANE_COMMAND="$T/sink.sh" "$BIN/bratty-apptest" --real-window 2>/dev/null | filter || phase_failed $?
   exit $status
 fi
+# Settings, Dashboard and Agent Setup: each runs alone, with its own state, config and HOME, and a time limit.
+# (--agent-manager and --agent-sync are their older names.)
+case "${1:-}" in
+  --settings|--settings-shots|--dashboard|--dashboard-shots|--agent-setup|--agent-setup-shots|--agent-manager|--agent-sync|--side-panel|--side-panel-shots|--inspector|--inspector-shots|--gallery-shots|--content-shots|--theme|--theme-shots|--files-page|--files-page-shots|--remote-files-shots|--ssh-files|--ssh-files-ui|--ssh-editor|--ssh-follow|--esc-idle|--status-extras)
+    M="$T/mode"; LIMIT=180; rc=0
+    mkdir -p "$M/state" "$M/home" "$M/claude" "$M/codex"
+    # perl's alarm survives exec: macOS has no timeout(1). SIGALRM is exit 142.
+    HOME="$M/home" BRATTY_STATE_DIR="$M/state" BRATTY_CONFIG_FILE="$M/bratty-config" CLAUDE_CONFIG_DIR="$M/claude" \
+      CODEX_HOME="$M/codex" BRATTY_CODEX_HOME="$M/codex" BRATTY_PANE_COMMAND="$T/sink.sh" \
+      perl -e 'alarm shift; exec @ARGV or die "exec: $!"' "$LIMIT" "$BIN/bratty-apptest" "$@" 2>/dev/null | filter || rc=$?
+    if [ "$rc" = 142 ]; then echo "FAIL  [harness] $1 did not finish within ${LIMIT} s and was killed"; status=1
+    elif [ "$rc" != 0 ]; then phase_failed "$rc"; fi
+    windows_unseen || status=1
+    exit $status ;;
+esac
+if [ "${1:-}" = "--contrast" ]; then
+  mkdir -p "$T/contrast"
+  BRATTY_STATE_DIR="$T/contrast" BRATTY_CONTRAST_DIR="$APP_DIR/scripts/contrast" BRATTY_PANE_COMMAND="$T/sink.sh" \
+    BRATTY_IGNORE_GHOSTTY_CONFIG=1 BRATTY_CONFIG_FILE="$T/contrast/bratty-config" "$BIN/bratty-apptest" --contrast 2>/dev/null | filter || phase_failed $?
+  exit $status
+fi
+if [ "${1:-}" = "--settings" ]; then
+  mkdir -p "$T/settings"
+  BRATTY_STATE_DIR="$T/settings" BRATTY_CONFIG_FILE="$T/settings/bratty-config" BRATTY_PANE_COMMAND="$T/sink.sh" \
+    "$BIN/bratty-apptest" --settings 2>/dev/null | filter || phase_failed $?
+  exit $status
+fi
+if [ "${1:-}" = "--sidebar" ]; then
+  mkdir -p "$T/sidebar"
+  BRATTY_STATE_DIR="$T/sidebar" "$BIN/bratty-apptest" --sidebar 2>/dev/null | filter || phase_failed $?
+  exit $status
+fi
 if [ "${1:-}" = "--rewind" ]; then
   BRATTY_PANE_COMMAND="$T/sink.sh" "$BIN/bratty-apptest" --rewind 2>/dev/null | filter || phase_failed $?
   exit $status
 fi
 BRATTY_PANE_COMMAND="$T/sink.sh" "$BIN/bratty-apptest" 2>/dev/null | filter || phase_failed $?
+# --restore: only the pass above (it saves the layout) and the relaunch that checks it.
+if [ "${1:-}" = "--restore" ]; then
+  rm -f "$T/sink/"*
+  BRATTY_PANE_COMMAND="$T/sink.sh" "$BIN/bratty-apptest" --restore 2>/dev/null | filter || phase_failed $?
+  exit $status
+fi
 # Titlebar buttons and ⇧⌘H in the real titled chrome (built off screen, never shown).
 mkdir -p "$T/titlebar"
 BRATTY_STATE_DIR="$T/titlebar" BRATTY_PANE_COMMAND="$T/sink.sh" "$BIN/bratty-apptest" --titlebar 2>/dev/null | filter || phase_failed $?
@@ -181,7 +223,7 @@ BRATTY_STATE_DIR="$T/parity" BRATTY_PANE_COMMAND="$T/sink.sh" "$BIN/bratty-appte
 # A new user's first days: the README's shortcut table on a real (isolated) zsh, a keybind in the
 # "user's" Ghostty config (XDG_CONFIG_HOME on a temp dir), edge cases, cmux leftovers.
 mkdir -p "$T/newuser" "$T/xdg"
-BRATTY_STATE_DIR="$T/newuser" XDG_CONFIG_HOME="$T/xdg" "$BIN/bratty-apptest" --newuser 2>/dev/null | filter || phase_failed $?
+BRATTY_IGNORE_GHOSTTY_CONFIG= BRATTY_STATE_DIR="$T/newuser" XDG_CONFIG_HOME="$T/xdg" "$BIN/bratty-apptest" --newuser 2>/dev/null | filter || phase_failed $?
 # Where features meet (restore without hooks, zoom + arrows / attention, undo with an image, Clear
 # Status vs pending work, drag + selection change): a real isolated zsh with a fake claude / codex
 # first on its PATH (the phase writes them), so a resumed session never starts a real agent.

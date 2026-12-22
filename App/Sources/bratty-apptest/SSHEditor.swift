@@ -8,7 +8,7 @@ import UniformTypeIdentifiers
 // `--editor-shots <dir>`: its PNGs (2x). No ssh, no sheet, the window is never ordered front.
 
 /// Remote files with their bytes.
-private final class EditorFS: RemoteFileSystem, @unchecked Sendable {
+final class EditorFS: RemoteFileSystem, @unchecked Sendable {
     private let lock = NSLock()
     private var files: [String: (data: Data, modified: Date)] = [:]
     private var failPut = false
@@ -136,9 +136,9 @@ func runSSHEditor() async -> Int32 {
     // Opening, from the panel: double-click and the context menu's Edit.
     c.remoteFilesProvider = { p in p === terminal ? RemoteFilesTarget(key: AnyHashable("fake"), makeFileSystem: { fs }) : nil }
     await cmd("f", option: true, window: c.window)
-    guard let panel = c.remoteFilesPanel else { r.check("the panel shows", false); return finish(r, c) }
-    func node() -> RemoteNode? {
-        var found: RemoteNode?
+    guard let panel = c.filesPage else { r.check("the panel shows", false); return finish(r, c) }
+    func node() -> FileNode? {
+        var found: FileNode?
         panel.forEachNode { if $0.kind == .entry && $0.entry.name == "deploy.sh" { found = $0 } }
         return found
     }
@@ -164,7 +164,7 @@ func runSSHEditor() async -> Int32 {
     r.check("the context menu starts with Edit", edit?.title == "Edit" && edit?.isEnabled == true, edit?.title ?? "")
     if let edit, let action = edit.action { NSApp.sendAction(action, to: edit.target, from: edit) }
     r.check("…which selects the tab already open", c.contentPanes.count == 1 && ws.focusedPane === tab)
-    r.check("the panel stays on the session", !panel.isHidden)
+    r.check("the panel stays on the session", c.filesShown)
 
     // Temp files.
     func mode(_ url: URL) -> Int { ((try? fm.attributesOfItem(atPath: url.path))?[.posixPermissions] as? Int) ?? -1 }
@@ -375,7 +375,13 @@ func runSSHEditor() async -> Int32 {
     r.check("…a link carries its URL", (attribute(.link, at: "a link") as? URL)?.absoluteString == "https://example.com")
     r.check("…a javascript: link is not clickable", text.contains("bad") && attribute(.link, at: "bad") == nil)
     r.check("…an image is its alt text, nothing attached", text.contains("[a diagram]") && !shown.containsAttachments)
-    r.check("…a table is aligned monospaced columns", text.contains("A  │  B") && text.contains("1  │  2"), shown.string)
+    var cells: [String] = []
+    shown.enumerateAttribute(.paragraphStyle, in: NSRange(location: 0, length: shown.length)) { style, range, _ in
+        if (style as? NSParagraphStyle)?.textBlocks.first is NSTextTableBlock {
+            cells += text.substring(with: range).split(separator: "\n").map(String.init)
+        }
+    }
+    r.check("…a table is a table of cells", cells == ["A", "B", "1", "2"], "\(cells)")
     fs.set("notes.md", "# Notes\n")
     if let (tab, m) = await open(c, fs, "notes.md") {
         m.setMode(.split)

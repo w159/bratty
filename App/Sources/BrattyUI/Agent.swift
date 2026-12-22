@@ -90,11 +90,14 @@ extension BrattyController {
         processHook(pane, e)
     }
 
+    /// The `permission_mode` values the agents send; anything else says nothing about the mode.
+    private static let permissionModes: Set<String> = ["default", "plan", "acceptEdits", "auto", "dontAsk", "bypassPermissions"]
+
     /// `handleHook` once the event is accepted (and, for a Codex permission request, still pending).
     func processHook(_ pane: Pane, _ e: HookEvent) {
         noteAgentActivity(pane)
         // The header's mode badge follows the main agent's `permission_mode` (every event has it).
-        if !e.isSubagent, let m = e.permissionMode, !m.isEmpty, pane.permissionMode != m {
+        if !e.isSubagent, let m = e.permissionMode, Self.permissionModes.contains(m), pane.permissionMode != m {
             pane.permissionMode = m
         }
         // Remember the session for `claude --resume` / `codex resume` on restore.

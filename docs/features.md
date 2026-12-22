@@ -77,7 +77,7 @@ Every pane has a tab bar, and each tab is its own terminal. It looks and works l
 
 omp and pi report status in the sidebar (omp built in; pi through Bratty's extension). "compacting" shows while an agent compacts its context. The Bratty skill and the pi extension install with one click from the Bratty menu or Settings > Agents; a file Bratty did not write is never overwritten.
 
-Settings > Agents also lists, per agent, the user-level settings keys, MCP servers, plugins, agents, skills and hook events. Secret values are not shown, key names only. osprey-managed items are read-only.
+**Agent Setup** (a page of the Dashboard; Settings > Agents has a button to it) lists the skills, agents, hooks, MCP servers, plugins and settings keys of every agent, and changes them. See "Agent Setup" below.
 
 ## Undo for the wrong session
 
@@ -131,16 +131,23 @@ The hooks go in `~/.codex/hooks.json` (or `$CODEX_HOME/hooks.json`), and Codex a
 
 - `ssh` typed in a pane shares its connection (OpenSSH ControlMaster, with the socket in Bratty's private state folder and no persistence after you log out). Bratty stores no passwords or keys, and host key checking stays with OpenSSH. Non-interactive `ssh` (git, rsync, scripts) is left alone. Turn it off in Settings, General.
 - A new tab or split opened from a pane that is logged in over `ssh` connects to the same host: Bratty starts your local shell there and types the same `ssh` command (its options and destination, without any remote command or port forwards), so the shared connection logs you in without another password. A local pane, or an editor or browser tab, follows the workspace's ssh session when the workspace has only one. Logging out leaves a local shell. **New Local Tab** in the tab menu opens a local shell when you want one, a new workspace is always local, and Settings, General has a toggle to turn this off.
-- A file explorer opens beside the terminal by itself when the focused pane runs `ssh`, and goes away when it does not. The chevron in its header collapses it to a narrow rail; click the rail to bring it back. **View, Remote Files** (`⌥⌘F`) toggles it by hand, and Settings, General can turn the automatic opening off. It rides the shared connection, so there is no second password or 2FA prompt. Without a shared connection it works only when your keys or agent allow a login without a prompt.
-- Browse with the outline and the path bar. The Name, Size and Modified columns resize by dragging their dividers, and the panel resizes by dragging its edge. Double-click a folder to enter it, or a file to edit it (see below). **Download** in the context menu saves it to `~/Downloads`.
-- Drag files in from Finder to upload them; drag files out to Finder to download them.
-- Right-click for Download, Upload Files…, New Folder, Rename, Delete, Copy Path, Insert Path in Terminal and Refresh.
-- Nothing is overwritten unasked: a name clash on upload asks Replace, Keep Both or Skip; a rename onto an existing name is refused; an upload is written under a temporary name and moved into place only when complete. Delete asks first and removes a file or an empty folder only.
-- Not yet: folders as a whole (upload, download, delete), pasting images and dropping files into the terminal.
+- The right sidebar opens on **Files** by itself when the focused pane runs `ssh`, and closes again when the session ends. Settings, General can turn that off. It rides the shared connection, so there is no second password or 2FA prompt. Without a shared connection it works only when your keys or agent allow a login without a prompt. See [The Files page](#the-files-page).
+
+## The Files page
+
+- **View, Files** (`⌥⌘F`) opens the right sidebar on Files, or hides it when Files is in front. It shows the focused pane's folder on this Mac, or the host's files when the pane runs `ssh`, and follows the pane. **Pin folder** in the `...` menu keeps it where it is; **Working folder** goes back.
+- The crumbs on top open each folder above. The `...` menu has Upload here, Working folder, Hide hidden files, New file, New folder, Refresh, Sort by (name, size, modified) and Pin folder.
+- A click on a folder opens or closes it; a double click makes it the root. A click on a file previews it in a tab with a slanted title that the next preview replaces; a double click, or typing in it, keeps the tab.
+- Type to filter the listed files; Escape clears. Arrows move, Space previews, Return renames, Delete or `⌘⌫` removes, `⌘↓` opens, `⌘↑` goes up, `⌘R` refreshes, `⌘C` copies paths. `⌘` and `⇧` clicks select several.
+- Files in a git repository on this Mac carry a small mark (M, A, U, R, D), folders a dot. From a sidebar 520 points wide, files also show size and date.
+- Drag a file into the terminal to type its path. Drag files in from Finder to copy or upload them; drag files out to Finder to copy or download them.
+- On this Mac, removing moves to the Trash. On a server it deletes, after asking, a file or an empty folder. A link is removed as the link: nothing behind it is touched.
+- Nothing is overwritten unasked: a name clash on upload asks Replace, Keep Both or Skip; a rename onto an existing name is refused; an upload is written under a temporary name and moved into place only when complete.
+- Not yet: uploading or downloading whole folders to or from a server.
 
 ### Editing a remote file
 
-- Double-click a file in Remote Files, or right-click it and choose **Edit**, to open it in a new tab next to the terminal tab. Opening a file that is already open selects its tab.
+- Double-click a file in Files, or right-click it and choose **Edit**, to open it in a new tab next to the terminal tab. Opening a file that is already open selects its tab.
 - `⌘S` saves back to the server. The upload goes to a temporary name and is renamed over the original, so a failed save leaves the server's copy as it was. The file keeps its line endings (LF or CRLF) and its mode.
 - If the file changed on the server since you opened it, Bratty asks whether to overwrite, reload or cancel. Closing a tab with unsaved changes asks Save, Discard or Cancel. A dot before the tab title marks unsaved changes.
 - Markdown files (`.md`, `.markdown`, `.mdx`) get an **Edit / Split / Preview** switch. The preview never loads anything from the network. An image whose target is a path on the same host (relative to the file's folder, or absolute) is fetched over the same connection and shown, scaled to the text width, up to 12 per document. Any other target (`http`, `https`, `data`, `file`, anything with `://`), and an image that is missing or cannot be decoded, shows as its alt text.
@@ -179,46 +186,51 @@ Bratty runs on Apple silicon with macOS 26 or later; on any other architecture i
 - **Bratty, Check for Updates…** looks at the latest release of `w159/bratty` on GitHub. Bratty contacts the network only when you choose it; there is no background check.
 - Before installing, Bratty checks the download's SHA-256, its code signature, and that it is signed by the same Developer ID team as the running app and is a newer version. A build without a Developer ID signature (a local dev build) cannot update itself and offers the release page instead.
 
-## Managing agents
+## Dashboard
 
-Settings > Agents starts with one table of what claude, codex, omp and pi have at user level: a row per MCP server, skill, custom agent, command hook and plugin, a column per agent (present, missing, differs, not possible). Filter by kind or show only differences. A row's menu copies the item to an agent that lacks it, or replaces a different copy. Plugin rows only show where each is installed: plugins do not convert between agents.
+**View > Dashboard** (`⇧⌘O`) opens one window with five pages.
 
-Below it, the per-agent list manages plugins, MCP servers, settings, custom agents, skills and command hooks. Listing marketplaces runs at once (it is read only). Everything else shows the command or the file edit first; nothing runs or is written until you confirm. While a change is applied, the table, the list and Sync are off, and all three read the files again afterwards. A copy or replacement that lands outside the agent's folder (through a link) asks a second time. Adding or copying an MCP server means the target agent starts it by itself at its next start.
+- **Overview**: agents that need you, agents that are working, each with a button to go there, and Claude Code and Codex usage over the last 14 days.
+- **Projects**: the git repositories in the folders you add, with branch, ahead, behind, changed and conflict counts. Search (`⌘F`), sort, pin, hide, select several, Fetch, Fetch all, Pull (fast-forward only), Push..., Open Terminal Here, Start agent and Reveal in Finder. **Fetch every 15 minutes** is off by default.
+- **Activity**: past sessions, filtered by agent and repository.
+- **Tasks**: your own task list, per repository, with states; a task can be handed to an agent.
+- **Agent Setup**: below.
 
-- **Marketplaces** (claude, codex, omp): list, add, remove, refresh. codex has no plugin update; **Update...** offers to refresh its marketplaces.
-- **pi packages**: list (from `packages` in pi's settings.json), install, remove and update all, by pi's own commands. A package runs code: review its source first. The buttons are off when pi is not installed.
-- **omp and pi hooks** are TypeScript files; Bratty only opens their extensions folder.
-- **pi and MCP**: pi reads `mcp.json` with its built-in MCP support (turned off by `-builtin:mcp` in its settings).
+The folders, pins and tasks are saved in `projects.json` in Bratty's state folder.
+
+## Right sidebar
+
+**View > Right Sidebar** (`⌥⌘R`), or the button at the end of the title bar, shows a panel on the right. Each workspace keeps its own tabs and width; the `+` menu opens a closed page, or makes a new Terminal, Browser tab or Note (a Markdown file in Bratty's state folder). The pages follow the focused pane.
+
+- **Files** (`⌥⌘F`): see [The Files page](#the-files-page).
+- **Changes** (folders on this Mac only): the git changes of the pane's folder, or of the commits since upstream, with diffs inline or side by side. Stage, unstage, commit staged, and Discard Changes..., which first copies the file to `discarded/` in Bratty's state folder.
+- **Steps**: what the agent in the pane did, step by step, with Copy Input, Copy Output and Show in Terminal.
+- **Session info**: the session's overview, trace, prompt, context, tasks and raw data, for Claude Code, Codex, pi and omp. Cost comes from a dated price table; a model not in it shows none.
+- **Terminals**: what is running for the workspace: panes, tmux sessions, windows and panes (on this Mac and on the pane's ssh host), subagents, background shells and servers.
+- **Board**: your open tasks, the open items of `TODO.md`, `ROADMAP.md` and `docs/ROADMAP.md` in the project, and the to-do lists of its agent sessions. Edit, tick off, copy, or hand an item to an agent.
+
+## Agent Setup
+
+A page of the Dashboard; **Settings > Agents > Open Agent Setup** goes there too. One list across claude, codex, omp and pi. The same item in several agents is one row with a column per agent: the agent's mark when it is on, a dashed outline when off, a dot when the versions differ, and a plus on hover to copy it there; click a mark to switch it. The switch shows a middle position when an item is on for some agents only. Above the list, each agent shows how many items it has on; click one to see only its items. Search (`⌘F`), filter by state, tick rows (shift-click for a range) and use the floating bar for Turn On, Turn Off, Copy to and Remove.
+
+- Turning on or off happens at once and has Undo. Removing, copying and syncing show one sheet first: what happens to each item, with the technical steps and paths behind Show details. Removed files go to the Trash; for a link only the link is removed.
+- The details pane shows where an item lives and how the agents differ, and edits the file (with line numbers and an edited mark, naming the agents that share it), the MCP command or URL, or the hook. A broken JSON or TOML file is not saved.
+- **Library** is one folder of skills and agents linked into each agent, in `~/.config/bratty/library` or a folder you choose, grouped by kind, with the filters On anywhere, Off everywhere, Different from the list and Missing source. Removing a library item from one agent keeps the original. **Review and Sync** shows the differences per agent and you pick which to apply. **Clean Up Missing Entries** drops list entries whose source is gone. A folder your agents only link into is never used on its own: **Move the library into Bratty** copies it, points the links and the paths in agent config files at the copy, and leaves the old folder untouched.
+- **Settings** shows each agent's keys, with secret-looking values hidden until you reveal them. Keys that loosen safety carry a warning.
+- Add skills, agents, hooks, MCP servers, plugins and marketplaces from the Add button, for one or several agents.
 
 Limits:
 
-- Items managed by osprey are read-only.
-- A setting that looks like a secret or loosens permissions is not edited; open the file instead.
-- The table compares a server's command, URL and on/off state, a skill's files, an agent's name, description and prompt, and a hook's event, matcher and command. Env and header values are not compared, and Bratty's own hooks are not listed.
-- A server that differs only in being disabled has no Replace.
-- A hook command that may hold a secret is shown as "(hidden: may hold a secret)" and is not copied or added; have the command read the value from a file or the keychain. This errs on the side of hiding (any `-H` header, for one).
-- Replacing a custom agent lists what the replaced one loses, such as its tool or sandbox limits.
-- For claude and codex, editing an MCP server removes it and adds it again. It is refused when env variables, headers or other fields would be lost; if the add fails, the server is put back as it was. Before a removal Bratty checks that the server is still the one previewed and keeps the first original of the file, plus one rolling copy (`.previous`) of the version just before the latest removal or edit.
-- For omp and pi, the command or URL of a server with env variables, headers or a bearer setting is not changed (they would go to the new address); open the file.
+- Values of env variables and headers are never copied. Plugins are not converted between agents.
+- Library commands and hook folders are linked as one folder and cannot be switched one by one.
 
-## Syncing agents
+## Browser tabs
 
-Settings > Agents, **Sync** copies MCP servers, skills, custom agents and command hooks (claude and codex) from one agent to others, and can change one setting in each target. **Preview** lists every step and everything that will not carry over. Nothing runs or is written until you press **Apply...** and confirm.
-
-Limits:
-
-- Values of env variables and headers are never copied; the preview names the ones to set yourself. A server whose URL or arguments look like they hold a secret is not copied.
-- An existing server, skill or custom agent with the same name is left alone unless **Replace existing** is on (off by default). A server is then replaced by the edit above; the old skill or agent goes to the Trash. A skill that an agent only reads from another agent's folder is not replaced from there.
-- Plugins are not converted.
-- One setting can be changed per run, in claude, codex, omp or pi; setting it overwrites the old value.
-- One file is edited once per run: if two changes need the same file, the preview says which to run again after Apply.
-- Files managed by osprey are not touched. A skill with a link that leads outside its folder is not copied.
-- Skill removal moves folders to the Trash.
-- Apply stops at the first failure; steps already done are not undone, except that a replacement that fails puts the old copy back from the Trash (or says it is in the Trash). When Bratty edits a file itself, it keeps the first original in `sync-pristine` (in Bratty's Application Support folder). From the second change on, it also writes the version just before that change to one rolling `.previous` file beside it (readable only by you).
+A new tab shows a start page with the servers started from the workspace's panes (not those inside a detached tmux) and the pages visited since Bratty started. The address field takes a URL or a search; `⌘L` goes to it, `⌘R` reloads, `⌘F` finds in the page. See [SSH and remote files](#ssh-and-remote-files) for tabs that go through a host.
 
 ## Settings
 
-`⌘,` opens a real Settings window: a gallery of 26 popular themes (Nord by default; Catppuccin, Tokyo Night, Gruvbox, Solarized, Dracula and more), fonts, appearance, notifications and general options.
+`⌘,` opens a real Settings window: a gallery of 68 themes (16 light, 52 dark; Nord by default; Bratty Graphite, Catppuccin, Tokyo Night, Gruvbox, Solarized, Dracula and more; pointing at one previews it on the whole app, Esc goes back), fonts, appearance, notifications and general options.
 
 **Colors** (in Settings) lists each color so you can set it by hand on top of the theme:
 
@@ -259,7 +271,7 @@ Claude Code's own theme defaults to dark, so it paints its prompt row dark whate
 
 ### What does Bratty write to disk, and how do I remove it?
 
-Its state dir `~/Library/Application Support/bratty` (layout, settings, the sessions index, the History archive, any `forgotten/` backups left by older versions (deleted after 7 days), `hooks-pristine/`, and between a quit and the next launch `scrollback/`, your shell panes' last output), `~/.config/bratty/config`, and the hooks it adds to `~/.claude/settings.json` (and `~/.codex/hooks.json` if you use Codex). To remove it all: Bratty → Uninstall Claude Code Hooks… (and Uninstall Codex Hooks…), delete the app, then delete those two paths and its preferences (`defaults delete io.github.w159.bratty`: the hooks offer you answered and Secure Keyboard Entry). Bratty has no telemetry; its own network use is Check for Updates, browser tabs and Remote Files.
+Its state dir `~/Library/Application Support/bratty` (layout, settings, the sessions index, the History archive, any `forgotten/` backups left by older versions (deleted after 7 days), `hooks-pristine/`, the Dashboard, Agent Setup and right sidebar files listed in [Privacy and files on disk](guide/privacy.md), and between a quit and the next launch `scrollback/`, your shell panes' last output), `~/.config/bratty/config`, and the hooks it adds to `~/.claude/settings.json` (and `~/.codex/hooks.json` if you use Codex). To remove it all: Bratty → Uninstall Claude Code Hooks… (and Uninstall Codex Hooks…), delete the app, then delete those two paths and its preferences (`defaults delete io.github.w159.bratty`: the hooks offer you answered and Secure Keyboard Entry). Bratty has no telemetry; its own network use is Check for Updates, browser tabs, `ssh`, and git fetch, pull and push when you ask (or every 15 minutes if you turn that on).
 
 ### The sidebar never updates for a `claude`
 

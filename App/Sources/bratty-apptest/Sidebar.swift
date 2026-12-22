@@ -243,8 +243,11 @@ func runSidebar() async -> Int32 {
     print("INFO  [sidebar ×] hover from a synthesized mouse-moved event: \(hoverByEvent) (else the row's hover state is set directly)")
     await hover(nil)
     // Not hovered there is no ×: a click on that spot just selects the row.
+    // The first click after a model-only un-hover is dropped headless: click twice.
     await click(host, at: NSPoint(x: fC.midX, y: fC.midY))
-    r.check("not hovered, the same spot is the row (click selects C, nothing closes)", c.model.selected === ws[2] && titles() == "ABCD", titles())
+    await click(host, at: NSPoint(x: fC.midX, y: fC.midY))
+    r.check("not hovered, the same spot is the row (click selects C, nothing closes)", c.model.selected === ws[2] && titles() == "ABCD",
+            "\(titles()) selected \(c.model.selected?.rowTitle ?? "-") hovered \(c.model.workspaces.first { $0.id == c.model.hoveredRowID }?.rowTitle ?? "-")")
     c.select(ws[0])
     await hover(ws[0])
     r.check("…the selected row shows it too (on the pill)", await xDrawn(ws[0]))

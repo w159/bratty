@@ -477,8 +477,8 @@ final class TabDropPreview: NSView {
     override init(frame: NSRect) {
         super.init(frame: frame)
         wantsLayer = true
-        layer?.backgroundColor = NSColor.controlAccentColor.withAlphaComponent(0.25).cgColor
-        layer?.borderColor = NSColor.controlAccentColor.withAlphaComponent(0.6).cgColor
+        layer?.backgroundColor = BrattyTokens.Colors.accent.nsColor.withAlphaComponent(0.25).cgColor
+        layer?.borderColor = BrattyTokens.Colors.accent.nsColor.withAlphaComponent(0.6).cgColor
         layer?.borderWidth = 1
     }
     required init?(coder: NSCoder) { fatalError() }
@@ -536,6 +536,8 @@ public final class TabStripView: NSView {
         let badge: Bool
         let pinned: Bool
         let width: CGFloat
+        /// A preview tab: slanted title.
+        var preview = false
     }
     private(set) var items: [Item] = []
     private(set) var selected = 0
@@ -586,7 +588,8 @@ public final class TabStripView: NSView {
             let full = Self.padX + Self.iconSize + Self.spacing + w + Self.spacing + Self.slot + Self.padX
             return Item(id: p.id, title: title, symbol: p.content?.icon ?? (p.runsClaude ? "sparkle" : "terminal"), toolTip: p.content?.toolTip,
                         badge: (p.needsInput || p.unread > 0) && !(p === shown && p.isFocused), pinned: p.pinned,
-                        width: min(Self.maxTabWidth, max(Self.minTabWidth, full)))
+                        width: min(Self.maxTabWidth, max(Self.minTabWidth, full)),
+                        preview: (p.content as? RemoteEditor)?.isPreview ?? false)
         }
         let sel = tabs.firstIndex { $0 === shown } ?? 0
         let bg = shown?.surface.terminalBackground ?? T.Colors.windowBackground.nsColor
@@ -724,7 +727,8 @@ public final class TabStripView: NSView {
             para.lineBreakMode = .byTruncatingTail
             let h = ceil(Self.font.ascender - Self.font.descender) + 2
             (item.title as NSString).draw(in: NSRect(x: tx, y: (r.height - h) / 2, width: max(0, right - tx), height: h),
-                                          withAttributes: [.font: Self.font, .foregroundColor: color, .paragraphStyle: para])
+                                          withAttributes: [.font: item.preview ? NSFontManager.shared.convert(Self.font, toHaveTrait: .italicFontMask) : Self.font,
+                                                           .foregroundColor: color, .paragraphStyle: para])
             if let z = zoomRect(i) { symbol("arrow.up.left.and.arrow.down.right", 9, inactive, in: z) }
             let c = closeRect(i)
             if showsClose(i) {
@@ -732,7 +736,7 @@ public final class TabStripView: NSView {
             } else if item.pinned && (sel || i == hovered || !item.badge) {
                 symbol("pin.fill", 9, inactive, in: c)
             } else if item.badge {
-                NSColor.systemBlue.setFill()
+                BrattyTokens.Colors.stateNeedsInput.nsColor.setFill()
                 NSBezierPath(ovalIn: NSRect(x: c.midX - 3, y: c.midY - 3, width: 6, height: 6)).fill()
             }
         }
@@ -743,7 +747,7 @@ public final class TabStripView: NSView {
         NSRect(x: 0, y: y, width: max(0, sr.minX), height: 1).fill()
         NSRect(x: sr.maxX, y: y, width: max(0, tabsWidth - sr.maxX), height: 1).fill()
         if items.indices.contains(selected) {
-            (focused ? NSColor.controlAccentColor : NSColor.systemGray).setFill()
+            (focused ? BrattyTokens.Colors.accent.nsColor : BrattyTokens.Colors.textTertiary.nsColor).setFill()
             NSRect(x: sr.minX, y: 0, width: max(0, sr.width - 1), height: Self.indicator).fill()
         }
         NSGraphicsContext.restoreGraphicsState()

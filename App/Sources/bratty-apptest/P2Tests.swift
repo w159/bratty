@@ -821,7 +821,7 @@ func runP2(_ r: Report, _ c: BrattyController, _ w: NSWindow) async {
             wsH.rowDetail(now: Date())?.text ?? "nil")
     hookEvent(c, h1, "Notification", session: "s", ["message": "Allow pnpm db:migrate?", "notification_type": "permission_prompt"])
     r.check("needs input: the question, in the loud color, with the dot", wsH.rowState == .needsInput("Allow pnpm db:migrate?")
-            && wsH.rowDetail(now: Date()) == .init(text: "Allow pnpm db:migrate?", tone: .needsInput), "\(wsH.rowState)")
+            && wsH.rowDetail(now: Date()) == .init(text: "Allow pnpm db:migrate?", tone: .needsInput, kind: .question), "\(wsH.rowState)")
     hookEvent(c, h1, "SessionEnd", session: "s")
     h1.agent = PaneAgent(); h1.claudeSessionID = nil; h1.title = "/Users/x/Desktop/workspace/bratty"
     wsH.notification = "built"

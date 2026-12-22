@@ -146,12 +146,12 @@ public final class BrattyController: NSObject, NSWindowDelegate {
     var secureInputMenuItem: NSMenuItem?
     /// Shell > Close Pane (⌘W): with a multi-selection its shortcut closes the selected workspaces.
     var closePaneMenuItem: NSMenuItem?
-    /// The remote file explorer, built on first show and kept while hidden so transfers stay listed.
-    var remoteFilesPanel: RemoteFilesPanel?
-    /// The panel was opened from the menu (it stays without ssh), and the sessions it was hidden for (by pane).
-    var remoteFilesByHand = false
+    var sidePanel: SidePanel?
+    var sidePanelMenuItem: NSMenuItem?
+    /// The sidebar opened by itself for ssh, and the sessions Files was hidden for (by pane).
+    var autoOpenedFiles: Set<String> = []  // workspace ids
     var remoteFilesDismissed: [String: AnyHashable] = [:]
-    /// View > Remote Files: checked while the panel is shown.
+    /// View > Files: checked while the sidebar shows Files.
     var remoteFilesMenuItem: NSMenuItem?
     /// Tests: what a pane's remote files are, instead of its ssh process.
     var remoteFilesProvider: ((Pane) -> RemoteFilesTarget?)?
@@ -199,6 +199,8 @@ public final class BrattyController: NSObject, NSWindowDelegate {
     /// Config reloads done by Bratty (Theme / Font / import), for tests.
     public internal(set) var configReloads = 0
     var settingsWindow: NSWindow?
+    var dashboardWindow: NSWindow?
+    var dashboardModel: DashboardModel?
     var aboutWindow: NSWindow?
     /// The one deadline timer of reminders, quiet hints and usage-limit waits (only while one is
     /// pending; rescheduled in place, never stacked) and test hooks.
@@ -236,6 +238,8 @@ public final class BrattyController: NSObject, NSWindowDelegate {
             runtime.reloadConfig()
         }
         history = HistoryModel(paths: paths, controller: self)
+        runtime.onConfigLoaded = { [weak self] extra in MainActor.assumeIsolated { self?.refreshChromeTheme(extra: extra) } }
+        refreshChromeTheme()
         notifier.onActivate = { [weak self] paneID in
             guard let self, let p = self.panesByID[paneID] else { return }
             // The window may be closed (red button) or minimized: bring it back first.
@@ -416,6 +420,7 @@ public final class BrattyController: NSObject, NSWindowDelegate {
             w.makeKeyAndOrderFront(nil)
             if let titlebarView = w.standardWindowButton(.closeButton)?.superview { root.attachTitlebar(titlebarView) }
         }
+        installSidePanelButton()
     }
 
     public func windowDidBecomeKey(_ notification: Notification) {
@@ -550,7 +555,7 @@ public final class BrattyController: NSObject, NSWindowDelegate {
     /// ponytail: "moved" = cursor, row count or busy state; an in-place redraw that leaves all three
     /// alone shows when the command ends. A libghostty output counter would be exact.
     func refreshRows() {
-        // ssh starting or ending in the focused pane opens or closes the remote file panel.
+        // ssh starting or ending in the focused pane opens or closes the Files page.
         syncRemoteFiles()
         guard windowShown, model.sidebarVisible else { return }
         for ws in model.workspaces where !model.isHidden(ws) {
@@ -686,7 +691,6 @@ public final class BrattyController: NSObject, NSWindowDelegate {
         ]
         // (the workspace the pane starts in; a pane moved to another one keeps this id)
         if let workspaceID { env["BRATTY_WORKSPACE_ID"] = workspaceID }
-        Self.addLegacyNames(&env)
         if let bin = paths.binDir?.path {
             let path = ProcessInfo.processInfo.environment["PATH"] ?? "/usr/bin:/bin:/usr/sbin:/sbin"
             env["PATH"] = bin + ":" + path
@@ -778,12 +782,6 @@ public final class BrattyController: NSObject, NSWindowDelegate {
         return pane
     }
 
-    /// The names hooks and scripts installed by lmux read, so they keep reporting until replaced.
-    nonisolated static func addLegacyNames(_ env: inout [String: String]) {
-        for name in ["PANE_ID", "WORKSPACE_ID", "PANE_NONCE", "SOCKET", "CONTROL_SOCKET"] {
-            if let value = env["BRATTY_" + name] { env["LMUX_" + name] = value }
-        }
-    }
 
     /// Variables that describe the process Bratty was launched FROM (a Claude Code session, cmux,
     /// another terminal or multiplexer) and would mislead programs in Bratty's panes: a claude
@@ -798,8 +796,6 @@ public final class BrattyController: NSObject, NSWindowDelegate {
         "ITERM_SESSION_ID", "ITERM_PROFILE", "WT_SESSION", "VSCODE_INJECTION", "COLORFGBG",
         "BRATTY_PANE_ID", "BRATTY_PANE_NONCE", "BRATTY_PANE_TOKEN", "BRATTY_SOCKET", "BRATTY_CONTROL_SOCKET", "CLAUDE_PID",
         "BRATTY_SSH_CONTROL_DIR", "BASH_FUNC_ssh%%",
-        "LMUX_PANE_ID", "LMUX_WORKSPACE_ID", "LMUX_PANE_NONCE", "LMUX_PANE_TOKEN", "LMUX_SOCKET", "LMUX_CONTROL_SOCKET",
-        "LMUX_SSH_CONTROL_DIR",
     ]
     nonisolated static let inheritedPrefixes = ["CLAUDE_CODE_", "CMUX_", "GHOSTTY_", "ITERM_", "KITTY_", "WEZTERM_", "VSCODE_",
                                     "TERMINAL_EMULATOR"]
@@ -1275,8 +1271,8 @@ public final class BrattyController: NSObject, NSWindowDelegate {
         let fr = window.firstResponder
         if fr is NSText { return }
         if let v = fr as? NSView, ws.visiblePanes.contains(where: { $0.content.map { v.isDescendant(of: $0.view) } == true }) { return }
-        // The user clicked into the remote file list.
-        if let v = fr as? NSView, let panel = remoteFilesPanel, !panel.isHidden, v.isDescendant(of: panel) { return }
+        // The user clicked into the sidebar (the file tree).
+        if let v = fr as? NSView, let panel = sidePanel, !panel.isHidden, v.isDescendant(of: panel) { return }
         if let s = fr as? SurfaceView, ws.visiblePanes.contains(where: { $0.surface === s }) { return }
         window.makeFirstResponder(pane.focusTarget)
     }

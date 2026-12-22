@@ -480,7 +480,7 @@ private func writeShot(_ image: CGImage, _ url: URL) {
     print("wrote \(url.lastPathComponent)")
 }
 
-/// The table at the top of Settings > Agents, over made-up agents in a temp home of its own.
+/// Agent Setup, over made-up agents in a temp home of its own.
 @MainActor
 private func shootAgents(_ out: URL) async {
     let fm = FileManager.default
@@ -500,12 +500,10 @@ private func shootAgents(_ out: URL) async {
     write(".codex/skills/code-review/SKILL.md", skill("code-review", "Review the diff, tests first."))
     write(".claude/agents/test-writer.md", skill("test-writer", "Writes the failing test first."))
     write(".claude/settings.json", #"{"enabledPlugins": {"linter@acme": true}, "hooks": {"Stop": [{"hooks": [{"type": "command", "command": "say done"}]}]}}"#)
-    let model = AgentManagerModel(environment: ["HOME": home.path, "PATH": home.path + "/bin"]) {}
-    model.reloadOverview()
-    let view = AgentOverviewView(model: model).padding(16).frame(width: 700)
-        .fixedSize(horizontal: false, vertical: true)
-        .background(Color(nsColor: .windowBackgroundColor))
-    let size = NSHostingView(rootView: view).fittingSize
+    let model = AgentSetupModel(environment: ["HOME": home.path, "PATH": home.path + "/bin"])
+    await model.load()
+    let size = NSSize(width: 900, height: 420)
+    let view = AgentSetupView(model: model).frame(width: size.width, height: size.height)
     if let image = await viewImage(view, size: size) { writeShot(image, out.appendingPathComponent("settings-agents.png")) }
 }
 

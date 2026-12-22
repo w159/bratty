@@ -26,13 +26,32 @@ public enum BrattyThemes {
         ("GitHub", "GitHub Light Default", "GitHub Dark Default"),
         ("Ayu", "Ayu Light", "Ayu"),
         ("Dracula", "Dracula", "Dracula"),
+        ("Tokyo Night Moon", "TokyoNight Day", "TokyoNight Moon"),
+        ("Rosé Pine Moon", "Rose Pine Dawn", "Rose Pine Moon"),
+        ("Kanagawa Dragon", "Kanagawa Lotus", "Kanagawa Dragon"),
+        ("Everforest Hard", "Everforest Light Med", "Everforest Dark Hard"),
+        ("GitHub Dimmed", "GitHub Light Default", "GitHub Dark Dimmed"),
+        ("Ayu Mirage", "Ayu Light", "Ayu Mirage"),
+        ("Nightfox", "Dayfox", "Nightfox"),
+        ("Flexoki", "Flexoki Light", "Flexoki Dark"),
+        ("Iceberg", "Iceberg Light", "Iceberg Dark"),
+        ("Melange", "Melange Light", "Melange Dark"),
+        ("Zenwritten", "Zenwritten Light", "Zenwritten Dark"),
     ]
     public static let light = ["Nord Light", "Catppuccin Latte", "TokyoNight Day", "Gruvbox Light", "iTerm2 Solarized Light",
                                "Atom One Light", "Rose Pine Dawn", "Kanagawa Lotus", "Everforest Light Med",
-                               "GitHub Light Default", "Ayu Light"]
-    public static let dark = ["Nord", "Catppuccin Mocha", "Catppuccin Macchiato", "Catppuccin Frappe", "TokyoNight",
-                              "TokyoNight Storm", "Dracula", "Gruvbox Dark", "iTerm2 Solarized Dark", "Atom One Dark",
-                              "Rose Pine", "Kanagawa Wave", "Everforest Dark Med", "GitHub Dark Default", "Ayu"]
+                               "GitHub Light Default", "Ayu Light", "Dayfox", "Flexoki Light", "Iceberg Light",
+                               "Melange Light", "Zenwritten Light"]
+    public static let dark = ["Bratty Graphite", "Bratty Midnight", "Bratty Ember",
+                              "Nord", "Catppuccin Mocha", "Catppuccin Macchiato", "Catppuccin Frappe", "TokyoNight",
+                              "TokyoNight Storm", "TokyoNight Moon", "Dracula", "Gruvbox Dark", "Gruvbox Material Dark",
+                              "iTerm2 Solarized Dark", "Atom One Dark", "OneDark-Pro", "Dark Modern", "Rose Pine", "Rose Pine Moon",
+                              "Kanagawa Wave", "Kanagawa Dragon", "Everforest Dark Med", "Everforest Dark Hard",
+                              "GitHub Dark Default", "GitHub Dark Dimmed", "Ayu", "Ayu Mirage", "Vesper", "Poimandres",
+                              "Carbonfox", "Nightfox", "Duskfox", "Terafox", "Oxocarbon", "Flexoki Dark", "Night Owl",
+                              "Melange Dark", "Moonfly", "Nightfly", "Bamboo", "Cyberdream", "Iceberg Dark", "Mellow",
+                              "Zenwritten Dark", "Horizon", "Jellybeans", "Sonokai", "Srcery", "Aura", "Embark", "Snazzy",
+                              "Challenger Deep"]
     /// Every bundled theme name.
     public static var all: [String] { Array(Set(light + dark)).sorted() }
 
@@ -133,10 +152,14 @@ extension BrattyController {
     }
 
     func applyAppearance() {
+        if let themed = themeAppearance {
+            NSApp.appearance = themed
+        } else {
         switch settings.appearance {
         case .system: NSApp.appearance = nil
         case .light: NSApp.appearance = NSAppearance(named: .aqua)
         case .dark: NSApp.appearance = NSAppearance(named: .darkAqua)
+        }
         }
         applySidebarLook()
     }
@@ -161,6 +184,7 @@ extension BrattyController {
         // Rows and the titlebar buttons on the terminal's (or the user's) color read like the content header.
         root?.sidebarHost.adoptAppearance(on: root?.sidebarBackdrop.readingColor)
         root?.updateClusterAppearance()
+        rethemeContentTabs()
         if appearanceWatch == nil {
             appearanceWatch = NSApp.observe(\.effectiveAppearance) { [weak self] _, _ in
                 DispatchQueue.main.async { MainActor.assumeIsolated { self?.applySidebarLook() } }

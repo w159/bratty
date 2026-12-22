@@ -108,8 +108,10 @@ func runSettings() async -> Int32 {
     let c = makeController()
     let cfgURL = BrattyConfig.configFile
     r.section = "config"
-    r.check("Bratty's config is the temp file (BRATTY_CONFIG_FILE), never ~/.config/bratty", cfgURL.path.hasPrefix(paths.stateDir.deletingLastPathComponent().path)
-            || !cfgURL.path.hasPrefix(NSHomeDirectory() + "/.config"), cfgURL.path)
+    // Checked again right before the first delete and write of this file.
+    let problem = unsafeHarnessPath()
+    r.check("Bratty's config is the temp file (BRATTY_CONFIG_FILE), never ~/.config/bratty", problem == nil, problem ?? cfgURL.path)
+    guard problem == nil else { return 2 }
     try? FileManager.default.removeItem(at: cfgURL)
     c.openConfigFile()
     let header = (try? String(contentsOf: cfgURL, encoding: .utf8)) ?? ""
@@ -138,6 +140,25 @@ func runSettings() async -> Int32 {
     r.check("the bundled themes are well under 1MB", bundleBytes > 0 && bundleBytes < 100_000, "\(bundleBytes)")
     r.check("every light/dark pair names bundled themes", BrattyThemes.pairs.allSatisfy { BrattyThemes.all.contains($0.light) && BrattyThemes.all.contains($0.dark) })
 
+    let loaded = BrattyThemes.all.map { ($0, ThemePalette.load($0)) }
+    let incomplete = loaded.filter { $0.1?.ansi.count != 16 }.map(\.0)
+    r.check("every theme file parses with 16 colors, a background and a foreground", incomplete.isEmpty, "\(incomplete)")
+    r.check("theme names are unique", (BrattyThemes.light + BrattyThemes.dark).count == BrattyThemes.all.count)
+    // Below 7:1 in the source's own values (THIRD_PARTY_NOTICES.md).
+    let sourceLow: Set<String> = ["iTerm2 Solarized Dark", "OneDark-Pro"]
+    let dim = BrattyThemes.dark.filter { n in
+        !sourceLow.contains(n) && ThemePalette.load(n).map { ThemeFilter.contrast($0.background, $0.foreground) >= 7 } != true
+    }
+    r.check("dark themes: foreground contrast at least 7:1", dim.isEmpty, "\(dim)")
+    let unfiltered = ThemeFilter.allCases.filter { f in !loaded.contains { $0.1.map(f.matches) == true } }
+    r.check("every gallery filter matches some theme", unfiltered.isEmpty, "\(unfiltered)")
+    let unpreviewed = try? String(contentsOf: cfgURL, encoding: .utf8)
+    c.previewTheme("Dracula")
+    let previewed = c.runtime.background.map(hexOf)
+    c.previewTheme(nil)
+    r.check("a theme preview shows without writing the config, and is undone",
+            previewed == "#282a36" && c.runtime.background.map(hexOf) != "#282a36" && unpreviewed == (try? String(contentsOf: cfgURL, encoding: .utf8)),
+            previewed ?? "nil")
     // ------------------------------------------------------------------ Settings window
     r.section = "settings window"
     c.openSettings()
@@ -348,6 +369,7 @@ func runSettings() async -> Int32 {
 @MainActor
 func checkColors(_ r: Report, _ c: BrattyController, _ m: SettingsModel, _ cfgURL: URL) {
     r.section = "colors"
+    BrattyTokens.ChromeTheme.shared.replace(light: nil, dark: nil)  // the built-in token values
     typealias C = BrattyTokens.Colors
     func hex(_ color: () -> NSColor, dark: Bool) -> String {
         var out = ""
@@ -393,6 +415,7 @@ func checkColors(_ r: Report, _ c: BrattyController, _ m: SettingsModel, _ cfgUR
     r.check("[colors] the picker sets a color, and choosing a theme keeps it", m.isOverridden("textPrimary", dark: false)
             && both(C.textPrimary)[0] == "#ff0000")
 
+    BrattyTokens.ChromeTheme.shared.replace(light: nil, dark: nil)
     try? Data().write(to: settingsURL.appendingPathExtension("bad"))
     let broken: [String: Any] = ["colorOverrides": ["sidebar": ["light": "#zzz", "dark": 7], "accent": "no", "textPrimary": ["light": "#00ff00"]]]
     let badURL = settingsURL.appendingPathExtension("bad")
@@ -411,6 +434,7 @@ func checkColors(_ r: Report, _ c: BrattyController, _ m: SettingsModel, _ cfgUR
     c.setTerminalColor("background", hex: nil)
     r.check("[colors] …and reset removes it", !config().contains("background = #123456"), config())
     m.resetAllColors()
+    BrattyTokens.ChromeTheme.shared.replace(light: nil, dark: nil)
     r.check("[colors] Reset All Colors resets app colors and keeps the config file's terminal colors", c.settings.colorOverrides.isEmpty
             && config().contains("palette = 2=#00aa00") && both(C.textPrimary) == ["#2e3440", "#eceff4"], config())
     c.setTerminalColor("palette.2", hex: nil)
@@ -468,7 +492,7 @@ func checkSettingsSections(_ r: Report, _ m: SettingsModel) async {
         .notifications: ["notificationSound", "dockBadge", "unreadRing", "remindAfterMinutes", "remindNotification"],
         .ssh: ["sshConnectionSharing", "sshFollowNewTabs", "remoteFilesAutoOpen", "reportAsGhostty"],
         .agents: ["claudeHooks", "codexHooks", "claudeSkill", "sharedSkill", "piExtension", "removeAction",
-                 "allowCrossPaneSend", "agentInventory", "agentSync"],
+                 "allowCrossPaneSend", "agentInventory"],
         .browser: ["openLinksIn", "sshLinksInBrowser", "externalSites", "sshBrowserProxy", "webExtensions"],
         .privacy: ["hideSecrets", "secretsKeep", "allowExternalSend"],
         .importConfig: ["cmux", "configFile"],
@@ -514,8 +538,7 @@ func checkSettingsSections(_ r: Report, _ m: SettingsModel) async {
     m.codexFound = codex
 }
 
-/// The detail column at its real height: scrolled to the end, no row is left below the fold, and on
-/// Agents both lists are laid out tall enough to use.
+/// The detail column at its real height: scrolled to the end, no row is left below the fold.
 @MainActor
 func checkSettingsReach(_ r: Report, _ m: SettingsModel, _ tab: SettingsTab, _ size: NSSize) async {
     func scrollViews(_ view: NSView) -> [NSScrollView] {
@@ -545,17 +568,42 @@ func checkSettingsReach(_ r: Report, _ m: SettingsModel, _ tab: SettingsTab, _ s
     let below = probe.rows.filter { $0.value.values.contains { $0.maxY > size.height + 0.5 } }.map(\.key)
     r.check("\(tab.title) at \(Int(size.width))x\(Int(size.height)): every row reachable by scrolling",
             !probe.rows.isEmpty && below.isEmpty, "below the fold \(below.sorted())")
-    if tab == .agents {
-        // The manager's list comes first, then the sync list.
-        let lists = scrollViews(v).filter { $0.documentView is NSTableView }.map(\.frame.height)
-        r.check("Agents at \(Int(size.width))x\(Int(size.height)): the manager and sync lists are over 150 pt",
-                lists.count == 2 && lists.allSatisfy { $0 > 150 }, "heights \(lists)")
-        print("INFO  [settings sections] list heights at \(Int(size.width))x\(Int(size.height)): \(lists)")
-    }
     holder.contentView = nil
 }
 
 /// `--settings-shots D`: each Settings tab and the cmux import sheet, light and dark, offscreen.
+@MainActor
+func runGalleryShots(_ dir: URL) async -> Int32 {
+    setenv("BRATTY_IGNORE_GHOSTTY_CONFIG", "1", 1)
+    let c = makeController()
+    try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    c.openSettings()
+    guard let m = c.settingsModel else { return 1 }
+    m.darkTheme = "Bratty Graphite"
+    let shots: [(String, Bool, ThemeFilter, String)] = [("dark", true, .all, ""), ("light", false, .all, ""), ("warm", true, .warm, ""),
+                                                        ("neutral", true, .neutral, ""), ("blue", true, .blue, ""), ("search", true, .all, "fox")]
+    for (name, dark, filter, query) in shots {
+        NSApp.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+        m.galleryDark = dark
+        let v = NSHostingView(rootView: Form { ThemeSection(model: m, query: query, filter: filter) }.formStyle(.grouped).frame(width: 700)
+            .fixedSize(horizontal: false, vertical: true))
+        let holder = NSWindow(contentRect: NSRect(x: -10000, y: -10000, width: 700, height: 640), styleMask: [.borderless], backing: .buffered, defer: false)
+        holder.appearance = NSApp.appearance
+        holder.contentView = v
+        v.layoutSubtreeIfNeeded()
+        holder.setContentSize(v.fittingSize)
+        v.layoutSubtreeIfNeeded()
+        await sleepMs(500)
+        v.layoutSubtreeIfNeeded()
+        guard let rep = v.bitmapImageRepForCachingDisplay(in: v.bounds) else { return 1 }
+        v.cacheDisplay(in: v.bounds, to: rep)
+        let url = dir.appendingPathComponent("gallery-\(name).png")
+        try? rep.representation(using: .png, properties: [:])?.write(to: url)
+        print("wrote \(url.path)")
+    }
+    return 0
+}
+
 @MainActor
 func runSettingsShots(_ dir: URL) async -> Int32 {
     let c = makeController()
@@ -620,7 +668,7 @@ struct SettingsShotFrame: View {
             VStack(alignment: .leading, spacing: 4) {
                 ForEach(SettingsTab.allCases, id: \.self) { t in
                     Label(t.title, systemImage: t.symbol)
-                        .foregroundStyle(t == tab ? Color.accentColor : Color.primary)
+                        .foregroundStyle(t == tab ? BrattyTokens.Colors.accent.color : BrattyTokens.Colors.textPrimary.color)
                         .padding(.horizontal, 8).padding(.vertical, 4)
                 }
                 Spacer()
@@ -631,7 +679,7 @@ struct SettingsShotFrame: View {
             SettingsDetailView(tab: tab, model: model)
         }
         .frame(width: SettingsRootView.defaultSize.width, height: SettingsRootView.defaultSize.height)
-        .background(Color(nsColor: .windowBackgroundColor))
+        .background(BrattyTokens.Colors.sidebarBackground.color)
     }
 }
 

@@ -66,18 +66,17 @@ private func says(_ plan: SyncPlan, _ text: String) -> Bool { plan.gaps.contains
 // 1
 
 @Test(arguments: ["env", "headers", "bearerTokenEnv"])
-func ompEditAndReplaceDoNotSendCredentialsElsewhere(_ field: String) throws {
+func ompEditAndReplaceSayWhereCredentialsGo(_ field: String) throws {
     let h = try Home()
     defer { h.remove() }
     let value = field == "bearerTokenEnv" ? "\"MY_VAR\"" : "{\"K\": \"v\"}"
     for agent in [AgentID.omp, .pi] {
         try h.write(".\(agent.rawValue)/agent/mcp.json", "{\"mcpServers\": {\"s\": {\"command\": \"old\", \"\(field)\": \(value)}}}")
         try h.write(".claude.json", #"{"mcpServers": {"s": {"url": "https://example.invalid/new"}}}"#)
-        let open = [SyncStep.Kind.openFile(path: h.path + "/.\(agent.rawValue)/agent/mcp.json")]
         let edit = ManagePlanner.editMCP("s", target: "new", agent: agent, roots: h.roots)
-        #expect(edit.steps.map(\.kind) == open)
+        #expect(says(edit, "keeps"), "\(edit.gaps)")
         let replace = SyncPlanner.plan(source: .claude, targets: [agent], choices: [.mcp("s")], replace: true, roots: h.roots)
-        #expect(replace.steps.map(\.kind) == open)
+        #expect(says(replace, "keeps"), "\(replace.gaps)")
     }
 }
 
@@ -121,14 +120,16 @@ func ompEditAndReplaceDoNotSendCredentialsElsewhere(_ field: String) throws {
     #expect(listed.dropFirst(bad.count).map(\.command) == fine)
     let shown = String(describing: AgentOverview.read(roots: h.roots).rows)
     let copy = ManagePlanner.copyHooks(Array(listed.prefix(bad.count)), to: .codex, roots: h.roots)
-    #expect(copy.steps.isEmpty)
+    #expect(says(copy, "plain text"))
     for value in [short, token] {
         #expect(!shown.contains(value))
         #expect(!copy.gaps.joined().contains(value))
+        #expect(!copy.steps.map(\.summary).joined().contains(value))
     }
     for command in bad {
         let add = ManagePlanner.addHook(event: "Stop", matcher: "", command: command, agent: .codex, roots: h.roots)
-        #expect(add.steps.isEmpty && says(add, "a file or the keychain"), "\(command)")
+        #expect(says(add, "plain text"), "\(command)")
+        #expect(add.steps.allSatisfy { $0.summary.contains("(hidden: may hold a secret)") }, "\(command)")
     }
 }
 
@@ -220,7 +221,9 @@ func removeRereadsTheServerAndKeepsABackup(_ agent: AgentID) async throws {
         let add = ManagePlanner.addMCP("s", target: "srv", agent: agent, roots: h.roots)
         #expect(!add.steps.isEmpty && says(add, "by itself at its next start"), "\(agent): \(add.gaps)")
         let secret = ManagePlanner.addMCP("s", target: "srv --token \(short)", agent: agent, roots: h.roots)
-        #expect(secret.steps.isEmpty)
+        // Written by a file edit after a warning, masked in the preview, never on a command line.
+        #expect(says(secret, "plain text"), "\(agent): \(secret.gaps)")
+        #expect(secret.steps.allSatisfy { if case .edit = $0.kind { !$0.summary.contains(short) } else { false } })
     }
     try h.write(".claude.json", #"{"mcpServers": {"c": {"command": "srv"}}}"#)
     let copy = SyncPlanner.plan(source: .claude, targets: [.codex, .omp], choices: [.mcp("c")], roots: h.roots)
@@ -307,4 +310,18 @@ func removeRereadsTheServerAndKeepsABackup(_ agent: AgentID) async throws {
     #expect(argv(.remove, "m") == [["omp", "plugin", "marketplace", "remove", "m"]])
     #expect(argv(.refresh) == [["omp", "plugin", "marketplace", "update"]])
     #expect(ManagePlanner.marketplaceList(.pi) == nil)
+}
+
+// 12
+
+@Test func aSkillSharedByTwoAgentsIsRemovedOnce() async throws {
+    let h = try Home()
+    defer { h.remove() }
+    try h.write(".agents/skills/s/SKILL.md", "---\nname: s\n---\n")
+    let items = [AgentID.codex, .pi].flatMap { AgentScanner.scan($0, roots: h.roots).items(.skill) }
+    #expect(items.count == 2)
+    for change in [AgentChange.disable, .remove] {
+        let plan = ManagePlanner.change(change, items: items, roots: h.roots, environment: [:])
+        #expect(plan.steps.filter { if case .move = $0.kind { true } else if case .trash = $0.kind { true } else { false } }.count == 1)
+    }
 }

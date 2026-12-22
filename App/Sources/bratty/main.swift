@@ -168,48 +168,6 @@ if ghostty_init(UInt(CommandLine.argc), CommandLine.unsafeArgv) != GHOSTTY_SUCCE
     exit(1)
 }
 
-// Moving from lmux: once, while Bratty has no state of its own (under the lock, before anything reads it,
-// and before the signal handlers: a kill during the copy just ends the process, and it is tried again).
-if !headless, instanceLock >= 0 { importFromLmux() }
-
-@MainActor func importFromLmux() {
-    func show(_ title: String, _ text: String, buttons: [String]) -> NSApplication.ModalResponse {
-        NSApplication.shared.setActivationPolicy(.regular)
-        NSApplication.shared.activate(ignoringOtherApps: true)
-        let alert = NSAlert()
-        alert.messageText = title
-        alert.informativeText = text
-        for button in buttons { alert.addButton(withTitle: button) }
-        if buttons.last == "Quit" { alert.buttons.last?.keyEquivalent = "\u{1b}" }
-        return alert.runModal()
-    }
-    let outcome = LmuxImport.run(stateDir: launchPaths.stateDir, environment: env) { problem in
-        let buttons = ["Try Again", "Start Without Copying", "Quit"]
-        let answer: NSApplication.ModalResponse
-        switch problem {
-        case .lmuxRunning:
-            answer = show("Quit lmux first", "Bratty copies your lmux settings, layout and history at its first "
-                + "start, and can only do that while lmux is not running. Quit lmux, then choose Try Again.", buttons: buttons)
-        case .failed(let why):
-            answer = show("Couldn't copy from lmux", "\(why)\n\nNothing of lmux's was changed. Choose Quit to try "
-                + "again at the next start.", buttons: buttons)
-        }
-        switch answer {
-        case .alertFirstButtonReturn: return .tryAgain
-        case .alertSecondButtonReturn: return .startWithoutCopying
-        default: return .quit
-        }
-    }
-    switch outcome {
-    case .quit: exit(0)
-    case .copied(let notCopied) where !notCopied.isEmpty:
-        let more = notCopied.count > 20 ? "\nand \(notCopied.count - 20) more" : ""
-        _ = show("Some of lmux's files were not copied",
-                 "They are still in lmux's folder:\n\n" + notCopied.prefix(20).joined(separator: "\n") + more, buttons: ["OK"])
-    default: break
-    }
-}
-
 // SIGTERM (kill, logout), SIGINT, SIGHUP: the same shutdown as ⌘Q (without its confirmation),
 // so the panes' processes are hung up instead of orphaned.
 var signalSources: [DispatchSourceSignal] = []

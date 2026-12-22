@@ -7,6 +7,10 @@ import UniformTypeIdentifiers
 
 private typealias T = BrattyTokens
 
+extension RemoteEditor: ThemedContent {
+    func themeChanged(_ background: NSColor?) { retheme(background) }
+}
+
 /// The markdown preview of a host's file: no force-click preview, which would load the link from this Mac.
 final class NoLinkPreviewTextView: NSTextView {
     override func quickLook(with event: NSEvent) {}
@@ -60,6 +64,8 @@ final class RemoteEditor: NSObject, PaneContent, NSTextViewDelegate {
     enum State: Equatable { case loading, loaded, image, refused(String) }
 
     let fileSystem: any RemoteFileSystem
+    /// Opened by a single click in Files: replaced by the next one. Editing keeps it.
+    var isPreview = false
     let path: String
     private(set) var state = State.loading
     private(set) var saving = false
@@ -113,7 +119,7 @@ final class RemoteEditor: NSObject, PaneContent, NSTextViewDelegate {
     var name: String { (path as NSString).lastPathComponent }
     /// The picture shown for an image file.
     var shownImage: NSImage? { root.imageView.image }
-    var directory: String { RemoteFilesPanel.parent(path) }
+    var directory: String { FilesPage.parent(path) }
     var temporaryDirectory: URL { temporary }
     var isMarkdown: Bool { ["md", "markdown", "mdx"].contains((path as NSString).pathExtension.lowercased()) }
     private(set) var hasUnsavedChanges = false
@@ -129,7 +135,7 @@ final class RemoteEditor: NSObject, PaneContent, NSTextViewDelegate {
         self.path = path
         size = font.pointSize
         temporary = Self.directory(in: stateDir).appendingPathComponent(UUID().uuidString)
-        scroll = NSTextView.scrollableTextView()
+        scroll = CodeTextView.scrollableTextView()
         previewScroll = NoLinkPreviewTextView.scrollableTextView()
         textView = scroll.documentView as! NSTextView
         preview = previewScroll.documentView as! NSTextView
@@ -139,10 +145,11 @@ final class RemoteEditor: NSObject, PaneContent, NSTextViewDelegate {
         let dark = (background.usingColorSpace(.sRGB).map { 0.299 * $0.redComponent + 0.587 * $0.greenComponent + 0.114 * $0.blueComponent } ?? 0) < 0.5
         root.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
         root.background = background
-        for t in [textView, preview] {
-            t.backgroundColor = background
-            t.textContainerInset = NSSize(width: 6, height: 8)
-        }
+        for t in [textView, preview] { t.backgroundColor = background }
+        textView.textContainerInset = NSSize(width: 8, height: 12)
+        preview.textContainerInset = NSSize(width: 28, height: 24)
+        preview.linkTextAttributes = [.foregroundColor: T.Colors.accent.nsColor, .cursor: NSCursor.pointingHand]
+        textView.selectedTextAttributes = [.backgroundColor: T.Colors.rowSelected.nsColor]
         textView.font = font
         textView.textColor = T.Colors.textPrimary.nsColor
         textView.insertionPointColor = T.Colors.textPrimary.nsColor
@@ -177,8 +184,22 @@ final class RemoteEditor: NSObject, PaneContent, NSTextViewDelegate {
         root.download.action = #selector(downloadClicked(_:))
         root.modesAvailable = isMarkdown
         root.onSave = { [weak self] in self?.save() }
+        root.onPreviewResize = { [weak self] in self?.renderPreview() }
         setWrap(true)
         show(.loading)
+    }
+
+    fileprivate func retheme(_ background: NSColor?) {
+        guard let background else { return }
+        root.appearance = T.appearance(on: background)
+        root.background = background
+        for t in [textView, preview] { t.backgroundColor = background }
+        (scroll.verticalRulerView as? LineNumberRuler)?.background = background
+        if state == .loaded {
+            SyntaxColors.apply(to: textView, path: path)
+            renderPreview()
+        }
+        root.needsDisplay = true
     }
 
     static func directory(in stateDir: URL) -> URL { stateDir.appendingPathComponent("edit") }
@@ -208,7 +229,7 @@ final class RemoteEditor: NSObject, PaneContent, NSTextViewDelegate {
                 try Task.checkCancellation()
                 self.loaded(data, entry, image)
             } catch {
-                if !Task.isCancelled { self.refuse(RemoteFilesPanel.text(error)) }
+                if !Task.isCancelled { self.refuse(FilesPage.text(error)) }
             }
         }
     }
@@ -219,7 +240,7 @@ final class RemoteEditor: NSObject, PaneContent, NSTextViewDelegate {
                        accept: (RemoteEntry) throws -> Void) async throws -> (Data, RemoteEntry) {
         let fileSystem = self.fileSystem, temporary = self.temporary
         let name = (path as NSString).lastPathComponent
-        let entry = try await fileSystem.list(RemoteFilesPanel.parent(path)).first { $0.name == name }
+        let entry = try await fileSystem.list(FilesPage.parent(path)).first { $0.name == name }
         guard let entry else { throw RemoteFSError.failed("“\(name)” is no longer there.") }
         try accept(entry)
         let local = temporary.appendingPathComponent(localName)
@@ -273,6 +294,7 @@ final class RemoteEditor: NSObject, PaneContent, NSTextViewDelegate {
         textView.string = text
         textView.undoManager?.removeAllActions()
         textView.setSelectedRange(NSRange(location: 0, length: 0))
+        SyntaxColors.apply(to: textView, path: path)
         hasUnsavedChanges = false
         errorText = nil
         show(.loaded)
@@ -291,6 +313,13 @@ final class RemoteEditor: NSObject, PaneContent, NSTextViewDelegate {
         if new != .loaded { root.notice.stringValue = "" }
         root.show(new)
         root.save.isEnabled = new == .loaded && hasUnsavedChanges
+        showSaveState()
+    }
+
+    private func showSaveState() {
+        root.status.stringValue = state != .loaded ? "" : saving ? "Saving\u{2026}" : hasUnsavedChanges ? "Edited" : "Saved"
+        root.status.textColor = (hasUnsavedChanges ? T.Colors.accent : T.Colors.textTertiary).nsColor
+        root.needsLayout = true
     }
 
     // MARK: Editing
@@ -301,6 +330,8 @@ final class RemoteEditor: NSObject, PaneContent, NSTextViewDelegate {
         root.save.isEnabled = dirty
         scroll.verticalRulerView?.needsDisplay = true
         if dirty != hasUnsavedChanges { hasUnsavedChanges = dirty; onChange() }
+        showSaveState()
+        SyntaxColors.apply(to: textView, path: path)
         guard isMarkdown else { return }
         previewWork?.cancel()
         let work = DispatchWorkItem { [weak self] in MainActor.assumeIsolated { self?.renderPreview() } }
@@ -310,9 +341,12 @@ final class RemoteEditor: NSObject, PaneContent, NSTextViewDelegate {
 
     private func renderPreview() {
         guard isMarkdown else { return }
+        // A 72-character measure, centered: the rest of a wide tab is margin.
+        let pane = previewScroll.contentSize.width, measure = max(size, 14) * 36
+        preview.textContainerInset = NSSize(width: max(28, ((pane - measure) / 2).rounded()), height: 24)
         // The text width less the inset and the line padding; a window not yet laid out gets a default.
         let width = previewScroll.contentSize.width - 2 * preview.textContainerInset.width - 10
-        let shown = MarkdownPreview.render(textView.string, size: max(size, 13), color: T.Colors.textPrimary.nsColor,
+        let shown = MarkdownPreview.render(textView.string, size: max(size, 14), color: T.Colors.textPrimary.nsColor,
                                            directory: directory, images: previewImages, width: width > 50 ? width : 600)
         preview.textStorage?.setAttributedString(shown)
         guard root.mode != .edit else { return }
@@ -337,6 +371,8 @@ final class RemoteEditor: NSObject, PaneContent, NSTextViewDelegate {
             self.imageTasks[path] = nil
         }
     }
+
+    func textViewDidChangeSelection(_ notification: Notification) { scroll.verticalRulerView?.needsDisplay = true }
 
     func textView(_ textView: NSTextView, clickedOnLink link: Any, at charIndex: Int) -> Bool {
         if let url = link as? URL, ["http", "https", "mailto"].contains(url.scheme?.lowercased() ?? "") {
@@ -374,6 +410,7 @@ final class RemoteEditor: NSObject, PaneContent, NSTextViewDelegate {
         guard state == .loaded, !saving else { return done(false) }
         saving = true
         setError(nil)
+        showSaveState()
         Task {
             do {
                 // ponytail: a listing gives size and mtime (to the minute over sftp); a same-size change
@@ -407,7 +444,8 @@ final class RemoteEditor: NSObject, PaneContent, NSTextViewDelegate {
                 done(true)
             } catch {
                 saving = false
-                setError(RemoteFilesPanel.text(error))
+                setError(FilesPage.text(error))
+                showSaveState()
                 done(false)
             }
         }
@@ -465,11 +503,14 @@ final class EditorRootView: FlippedView, NSSplitViewDelegate {
     let pathLabel = NSTextField(labelWithString: "")
     let error = NSTextField(labelWithString: "")
     let notice = NSTextField(labelWithString: "")
-    let save = NSButton(title: "Save", target: nil, action: nil)
-    let wrap = NSButton(checkboxWithTitle: "Wrap", target: nil, action: nil)
+    let status = NSTextField(labelWithString: "")
+    let save = ThemedButton(title: "Save", look: .prominent)
+    let wrap = ThemedButton(title: "Wrap", look: .toggle)
     let modes = NSSegmentedControl(labels: ["Edit", "Split", "Preview"], trackingMode: .selectOne, target: nil, action: nil)
     let message = NSTextField(wrappingLabelWithString: "")
-    let download = NSButton(title: "Download", target: nil, action: nil)
+    let download = ThemedButton(title: "Download")
+    var onPreviewResize: () -> Void = {}
+    private var previewWidth: CGFloat = 0
     /// An image file: shown scaled down to fit, never past its own size.
     let imageView = NSImageView()
     /// The Edit / Split / Preview switch applies (a markdown file).
@@ -478,43 +519,62 @@ final class EditorRootView: FlippedView, NSSplitViewDelegate {
     private let editor: NSScrollView
     private let preview: NSScrollView
     var onSave: () -> Void = {}
-    var background: NSColor = .textBackgroundColor
+    var background: NSColor = T.Colors.windowBackground.nsColor
     var mode = Mode.edit { didSet { modes.selectedSegment = mode.rawValue; arrange() } }
-    private static let barHeight: CGFloat = 34
+    private static let barHeight: CGFloat = 40
 
     init(scroll: NSScrollView, preview: NSScrollView, path: String) {
         editor = scroll
         self.preview = preview
         super.init(frame: NSRect(x: 0, y: 0, width: 600, height: 400))
-        pathLabel.stringValue = path
-        pathLabel.lineBreakMode = .byTruncatingMiddle
-        pathLabel.textColor = .secondaryLabelColor
-        pathLabel.font = .systemFont(ofSize: 11)
-        error.textColor = .systemRed
-        error.font = .systemFont(ofSize: 11)
+        pathLabel.attributedStringValue = Self.crumbs(path)
+        pathLabel.toolTip = path
+        error.textColor = T.Colors.stateFailed.nsColor
+        error.font = T.Typography.rowMeta.nsFont
         error.lineBreakMode = .byTruncatingTail
-        notice.textColor = .systemOrange
-        notice.font = .systemFont(ofSize: 11)
+        notice.textColor = T.Colors.stateNeedsInput.nsColor
+        notice.font = T.Typography.rowMeta.nsFont
         notice.lineBreakMode = .byTruncatingTail
+        status.font = T.Typography.rowMeta.nsFont
         message.alignment = .center
+        message.textColor = T.Colors.textSecondary.nsColor
         imageView.imageScaling = .scaleProportionallyDown
         imageView.imageAlignment = .alignCenter
         imageView.isEditable = false
         imageView.animates = false
         imageView.isHidden = true
-        for b in [save, download] { b.bezelStyle = .rounded; b.controlSize = .small }
-        wrap.controlSize = .small
         modes.controlSize = .small
+        modes.selectedSegmentBezelColor = T.Colors.rowSelected.nsColor
         modes.selectedSegment = 0
         split.isVertical = true
         split.dividerStyle = .thin
         split.delegate = self
         split.addArrangedSubview(editor)
         split.addArrangedSubview(preview)
-        for v in [split, imageView, pathLabel, error, notice, save, wrap, modes, message, download] { addSubview(v) }
+        for v in [split, imageView, pathLabel, status, error, notice, save, wrap, modes, message, download] { addSubview(v) }
         arrange()
     }
     required init?(coder: NSCoder) { fatalError() }
+
+    /// "home > me > deploy.sh": the file's name stands out.
+    private static func crumbs(_ path: String) -> NSAttributedString {
+        let p = NSMutableParagraphStyle()
+        p.lineBreakMode = .byTruncatingHead
+        let parts = path.split(separator: "/").map(String.init)
+        let out = NSMutableAttributedString()
+        for (i, part) in parts.enumerated() {
+            let last = i == parts.count - 1
+            out.append(NSAttributedString(string: part, attributes: [
+                .font: (last ? T.Typography.bodyEmphasis : T.Typography.body).nsFont,
+                .foregroundColor: (last ? T.Colors.textPrimary : T.Colors.textTertiary).nsColor]))
+            if !last {
+                out.append(NSAttributedString(string: "  \u{203A}  ", attributes: [
+                    .font: T.Typography.body.nsFont, .foregroundColor: T.Colors.textTertiary.nsColor]))
+            }
+        }
+        out.addAttribute(.paragraphStyle, value: p, range: NSRange(location: 0, length: out.length))
+        return out
+    }
 
     override var acceptsFirstResponder: Bool { true }
 
@@ -529,7 +589,7 @@ final class EditorRootView: FlippedView, NSSplitViewDelegate {
         message.isHidden = state == .loaded || state == .image
         split.isHidden = state != .loaded
         imageView.isHidden = state != .image
-        for v in [save, wrap] { v.isHidden = state == .image }
+        for v in [save, wrap] as [NSView] { v.isHidden = state == .image }
         modes.isHidden = state == .image || !modesAvailable
         if case .refused = state { download.isHidden = false } else { download.isHidden = true }
         needsLayout = true
@@ -548,7 +608,7 @@ final class EditorRootView: FlippedView, NSSplitViewDelegate {
     override func layout() {
         super.layout()
         let w = bounds.width, h = Self.barHeight
-        var x = w - 8
+        var x = w - 10
         for v in [save, wrap, modes] as [NSControl] where !v.isHidden {
             v.sizeToFit()
             x -= v.frame.width
@@ -560,10 +620,18 @@ final class EditorRootView: FlippedView, NSSplitViewDelegate {
         x -= errorWidth == 0 ? 0 : errorWidth + 8
         let noticeWidth = notice.stringValue.isEmpty ? 0 : min(notice.intrinsicContentSize.width, max(0, (x - 10) * 0.7))
         notice.frame = NSRect(x: x - noticeWidth, y: (h - 14) / 2, width: noticeWidth, height: 14)
-        pathLabel.frame = NSRect(x: 10, y: (h - 14) / 2, width: max(0, x - noticeWidth - 18), height: 14)
+        x -= noticeWidth == 0 ? 0 : noticeWidth + 8
+        let statusWidth = status.stringValue.isEmpty ? 0 : ceil(status.intrinsicContentSize.width) + 4
+        let pathWidth = max(0, min(ceil(pathLabel.attributedStringValue.size().width) + 8, x - statusWidth - 30))
+        pathLabel.frame = NSRect(x: 16, y: (h - 16) / 2, width: pathWidth, height: 16)
+        status.frame = NSRect(x: pathLabel.frame.maxX + 12, y: (h - 14) / 2, width: statusWidth, height: 14)
         split.frame = NSRect(x: 0, y: h, width: w, height: max(0, bounds.height - h))
         imageView.frame = split.frame.insetBy(dx: 12, dy: 12)
         if mode == .split, arrangedWidth != w { split.adjustSubviews(); split.setPosition(w / 2, ofDividerAt: 0); arrangedWidth = w }
+        if !preview.isHidden, preview.frame.width != previewWidth {
+            previewWidth = preview.frame.width
+            onPreviewResize()
+        }
         message.frame = NSRect(x: 20, y: bounds.height / 2 - 30, width: max(0, w - 40), height: 34)
         download.sizeToFit()
         download.setFrameOrigin(NSPoint(x: (w - download.frame.width) / 2, y: bounds.height / 2 + 12))
@@ -572,8 +640,8 @@ final class EditorRootView: FlippedView, NSSplitViewDelegate {
     override func draw(_ dirtyRect: NSRect) {
         background.setFill()
         bounds.intersection(dirtyRect).fill()
-        NSColor.separatorColor.setFill()
-        NSRect(x: 0, y: Self.barHeight - 1, width: bounds.width, height: 1).fill()
+        T.Colors.separator.nsColor.setFill()
+        NSRect(x: 0, y: Self.barHeight - 1, width: bounds.width, height: 1).fill(using: .sourceOver)
     }
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
@@ -589,12 +657,12 @@ final class EditorRootView: FlippedView, NSSplitViewDelegate {
 
 /// Line numbers, one per line of the file (a wrapped line is numbered once).
 final class LineNumberRuler: NSRulerView {
-    private let background: NSColor
+    var background: NSColor { didSet { needsDisplay = true } }
     init(textView: NSTextView, background: NSColor) {
         self.background = background
         super.init(scrollView: textView.enclosingScrollView, orientation: .verticalRuler)
         clientView = textView
-        ruleThickness = 40
+        ruleThickness = 48
         clipsToBounds = true
     }
     required init(coder: NSCoder) { fatalError() }
@@ -604,14 +672,17 @@ final class LineNumberRuler: NSRulerView {
         bounds.fill()
         guard let text = clientView as? NSTextView, let layout = text.layoutManager, let container = text.textContainer else { return }
         let s = text.string as NSString
-        let attrs: [NSAttributedString.Key: Any] = [
-            .font: NSFont.monospacedDigitSystemFont(ofSize: 10, weight: .regular), .foregroundColor: NSColor.tertiaryLabelColor,
-        ]
+        let current = s.length == 0 ? 0 : s.substring(to: min(text.selectedRange().location, s.length))
+            .utf16.reduce(0) { $1 == 10 ? $0 + 1 : $0 }
         func label(_ n: Int, _ rect: NSRect) {
             let str = "\(n)" as NSString
+            let attrs: [NSAttributedString.Key: Any] = [
+                .font: NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .regular),
+                .foregroundColor: (n == current + 1 ? T.Colors.textPrimary : T.Colors.textTertiary).nsColor,
+            ]
             let size = str.size(withAttributes: attrs)
             let y = convert(NSPoint(x: 0, y: rect.minY + text.textContainerOrigin.y), from: text).y
-            str.draw(at: NSPoint(x: ruleThickness - size.width - 6, y: y + (rect.height - size.height) / 2), withAttributes: attrs)
+            str.draw(at: NSPoint(x: ruleThickness - size.width - 8, y: y + (rect.height - size.height) / 2), withAttributes: attrs)
         }
         let visible = layout.glyphRange(forBoundingRect: text.visibleRect, in: container)
         let chars = layout.characterRange(forGlyphRange: visible, actualGlyphRange: nil)
@@ -631,7 +702,7 @@ final class LineNumberRuler: NSRulerView {
 }
 
 extension BrattyController {
-    /// Double-click / Edit in Remote Files: the file's editor tab, opened or selected.
+    /// Double-click / Edit in Files: the file's editor tab, opened or selected.
     func openRemoteFile(_ fileSystem: any RemoteFileSystem, path: String) {
         for p in contentPanes {
             if let e = p.content as? RemoteEditor, e.path == path, e.fileSystem.displayName == fileSystem.displayName {
@@ -645,18 +716,19 @@ extension BrattyController {
         guard let tab = openContentTab(editor, in: pane) else { return }
         editor.onChange = { [weak self, weak tab] in
             guard let self, let tab else { return }
+            if let e = tab.content as? RemoteEditor, e.hasUnsavedChanges { e.isPreview = false }
             self.refreshPaneChrome()
             // The loading view had focus; the text takes it.
-            if self.model.selected?.focusedPane === tab { self.focusCurrent() }
+            if self.model.selected?.focusedPane === tab, self.filesPage?.hasKeyFocus != true { self.focusCurrent() }
         }
-        editor.onSaved = { [weak self] in self?.remoteFilesPanel?.userRefresh() }
+        editor.onSaved = { [weak self] in self?.filesPage?.userRefresh() }
         editor.onLink = { [weak self, weak tab] url in
             guard let self, let tab, (linkBrowser ?? .shared).handle(url, in: tab, destination: linkDestination(for: tab))
             else { return GhosttyRuntime.openURL(url) }
         }
         editor.onDownload = { [weak self] in
-            guard let panel = self?.remoteFilesPanel else { return }
-            let name = RemoteFilesPanel.uniqueName(editor.name) {
+            guard let panel = self?.filesPage else { return }
+            let name = FilesPage.uniqueName(editor.name) {
                 FileManager.default.fileExists(atPath: panel.downloadsDirectory.appendingPathComponent($0).path)
             }
             panel.startDownload(fileSystem, path, to: panel.downloadsDirectory.appendingPathComponent(name),

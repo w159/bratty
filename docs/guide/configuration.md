@@ -24,7 +24,7 @@ unfocused-split-opacity = 1
 
 `minimum-contrast = 2` draws text black or white where a theme pair would make it unreadable (Claude Code's dark theme on a light terminal, say).
 
-The font is Ghostty's default (JetBrains Mono), or D2Coding on a Mac whose system language is Korean. Hangul always renders in D2Coding at exactly two cells unless you map it yourself (see [Korean input](korean-input.md)).
+The font is Ghostty's default (JetBrains Mono), or D2Coding on a Mac whose system language is Korean. Hangul always renders in D2Coding at exactly two cells unless you map it yourself.
 
 ## Where new workspaces and splits start
 
@@ -44,7 +44,7 @@ Ghostty's own default for the inherit keys is true; Bratty's, when they're unset
 | tab | setting | default |
 |---|---|---|
 | Appearance | Appearance: System, Light or Dark | System |
-| Appearance | Theme for light mode and for dark mode, from a gallery of 26 (Catppuccin, Tokyo Night, Gruvbox, Solarized, Dracula and more) | Nord Light / Nord |
+| Appearance | Theme for light mode and for dark mode, from a gallery of 68 (Catppuccin, Tokyo Night, Gruvbox, Solarized, Dracula and more) | Nord Light / Nord |
 | Appearance | Sidebar matches the terminal background | off |
 | Appearance | Tab bar on panes with one tab (off: shown only once a pane has two tabs) | on |
 | Font | Family, size and fallbacks (for glyphs the font lacks, such as Nerd Font icons) | JetBrains Mono, or D2Coding on Korean systems |

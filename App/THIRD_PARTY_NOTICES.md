@@ -8,7 +8,7 @@ https://github.com/ghostty-org/ghostty at commit `ff23824`, bundles its
 from Ghostty's macOS app.
 
 **Modified.** The libghostty in Bratty is built from that commit with Bratty's changes applied
-(`scripts/ghostty.patch`, every change marked `lmux:`, the app's earlier name): `src/main_ghostty.zig` (no per-thread
+(`scripts/ghostty.patch`, every change marked `bratty:`): `src/main_ghostty.zig` (no per-thread
 alternate signal stack) and `src/renderer/{Metal,generic,Thread}.zig` (an idle, unfocused surface
 releases its GPU memory). The Swift files below are modified adaptations, not verbatim copies:
 
@@ -4461,6 +4461,26 @@ https://www.nordtheme.com, MIT License.
 `minimum-contrast = 2` keeps `git diff` and `ls` colored instead of drawing them black:
 2 / 10 `#96b17f` -> `#89a76f`, 3 / 11 `#c5a565` -> `#bd9950`, 6 `#7bb3c3` -> `#67a7ba`,
 14 `#82afae` -> `#75a7a6`. Everything else is as in Ghostty's file.
+
+**More dark themes and light partners.** Unmodified colors (comment lines dropped).
+From iTerm2-Color-Schemes' `ghostty/` folder (MIT, as above), originals by their authors:
+Vesper (raunofreiberg/vesper, MIT), Poimandres (drcmda/poimandres-theme, MIT), Rose Pine Moon (rose-pine, MIT),
+Oxocarbon (nyoom-engineering/oxocarbon.nvim, MIT), Flexoki Dark / Light (kepano/flexoki, MIT),
+Night Owl (sdras/night-owl-vscode-theme, MIT), GitHub Dark Dimmed (primer/github-vscode-theme, MIT),
+Ayu Mirage (ayu-theme/ayu-colors, MIT), Everforest Dark Hard (sainnhe/everforest, MIT),
+Gruvbox Material Dark (sainnhe/gruvbox-material, MIT), Iceberg Dark / Light (cocopon/iceberg.vim, MIT),
+Mellow (mellow-theme/mellow.nvim, MIT), Zenwritten Dark / Light (zenbones-theme/zenbones.nvim, MIT),
+Horizon (jolaleye/horizon-theme-vscode, MIT), Jellybeans (nanotech/jellybeans.vim, MIT),
+Dark Modern (microsoft/vscode, MIT), OneDark-Pro (Binaryify/OneDark-Pro, MIT), Sonokai (sainnhe/sonokai, MIT),
+Aura (daltonmenezes/aura-theme, MIT), Embark (embark-theme/vim, MIT), Snazzy (sindresorhus/hyper-snazzy, MIT),
+Challenger Deep (challenger-deep-theme/vim, MIT).
+From the authors' own Ghostty files: TokyoNight Moon (folke/tokyonight.nvim, Apache-2.0),
+Kanagawa Dragon (rebelot/kanagawa.nvim, MIT), Carbonfox, Nightfox, Duskfox, Terafox and Dayfox
+(EdenEast/nightfox.nvim, MIT), Melange Dark / Light (savq/melange-nvim, MIT), Moonfly and Nightfly
+(bluz71, MIT), Bamboo (ribru17/bamboo.nvim, MIT, Copyright (c) 2021 Navarasu, (c) 2023 Riley Bruins),
+Cyberdream (scottmckendry/cyberdream.nvim, MIT), Srcery (srcery-colors/srcery-terminal, MIT).
+Bratty Graphite, Bratty Midnight and Bratty Ember are Bratty's own.
+Foreground contrast below 7:1 in the source's own values: iTerm2 Solarized Dark (4.75), OneDark-Pro (6.57).
 
 Full license texts for the two licenses referenced above:
 

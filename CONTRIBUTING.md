@@ -30,6 +30,8 @@ See [App/README.md](App/README.md) for the app and [release/RELEASING.md](releas
 cd Core && swift test                 # hooks (Claude Code and Codex), transcripts, sessions, security
 App/scripts/apptest.sh                # headless app harness (workspaces, splits, hooks -> sidebar, CLI, persistence)
 App/scripts/apptest.sh --quick        # same, skipping the slower restore / large-transcript / latency runs
+App/scripts/apptest.sh --dashboard    # one mode alone, 180 s limit; also --agent-setup, --settings, --side-panel,
+                                      #   --files-page, --inspector, --theme, --contrast (list: apptest.sh)
 App/scripts/imetest.sh                # IME/font/theme, headless (real-IME checks only run on CI)
 ```
 

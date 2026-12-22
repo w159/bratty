@@ -41,8 +41,6 @@ cp "$BIN" "$OUT/Contents/MacOS/bratty"
 # Helpers on PATH inside panes: `bratty` (CLI) and `bratty-hook` (installed into Claude Code settings).
 cp "$BINDIR/bratty-cli" "$OUT/Contents/Resources/bin/bratty"
 cp "$HOOK" "$OUT/Contents/Resources/bin/bratty-hook"
-# The CLI's earlier name, for scripts and skills written before the rename.
-ln -s bratty "$OUT/Contents/Resources/bin/lmux"
 cp "$APP_DIR/../assets/AppIcon.icns" "$OUT/Contents/Resources/AppIcon.icns"
 # The Settings ▸ App Icon choices (AppIcon.swift).
 mkdir -p "$OUT/Contents/Resources/icons"
@@ -82,7 +80,7 @@ cat > "$OUT/Contents/Info.plist" <<'PLIST'
 	<key>CFBundleName</key><string>Bratty</string>
 	<key>CFBundleDisplayName</key><string>Bratty</string>
 	<key>CFBundlePackageType</key><string>APPL</string>
-	<key>CFBundleShortVersionString</key><string>1.0.0</string>
+	<key>CFBundleShortVersionString</key><string>1.1.0</string>
 	<key>CFBundleVersion</key><string>1</string>
 	<key>CFBundleDocumentTypes</key>
 	<array>

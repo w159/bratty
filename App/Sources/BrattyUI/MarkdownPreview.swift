@@ -1,4 +1,5 @@
 import AppKit
+import BrattyTokens
 
 // Markdown to `NSAttributedString` through Foundation's parser. This code opens no connection: an
 // image whose target has a URL scheme (http, https, data, file, "://") stays its alt text, so a remote
@@ -25,7 +26,7 @@ enum MarkdownPreview {
         for part in decoded.split(separator: "/", omittingEmptySubsequences: true) {
             if part == "." { continue }
             if part == ".." { _ = parts.popLast(); continue }  // at the root it stays the root
-            guard RemoteFilesPanel.isValidName(String(part)) else { return nil }
+            guard FilesPage.isValidName(String(part)) else { return nil }
             parts.append(part)
         }
         return parts.isEmpty ? nil : "/" + parts.joined(separator: "/")
@@ -34,7 +35,13 @@ enum MarkdownPreview {
     /// `images`: fetched pictures by absolute path; `width`: the text width an image is scaled down to.
     static func render(_ markdown: String, size: CGFloat, color: NSColor, directory: String = "/",
                        images: [String: NSImage] = [:], width: CGFloat = 600) -> NSAttributedString {
-        let body = NSFont.systemFont(ofSize: size)
+        // A reading face for prose; headings in the same family.
+        func serif(_ size: CGFloat, _ weight: NSFont.Weight) -> NSFont {
+            let base = NSFont.systemFont(ofSize: size, weight: weight)
+            return base.fontDescriptor.withDesign(.serif).flatMap { NSFont(descriptor: $0, size: size) } ?? base
+        }
+        let body = serif(size + 1, .regular)
+        let hairline = BrattyTokens.Colors.separator.nsColor
         func plain(_ s: String) -> NSAttributedString {
             NSAttributedString(string: s, attributes: [.font: body, .foregroundColor: color])
         }
@@ -43,7 +50,7 @@ enum MarkdownPreview {
         guard let parsed = try? AttributedString(markdown: markdown, options: options) else { return plain(markdown) }
 
         let mono = NSFont.monospacedSystemFont(ofSize: size - 1, weight: .regular)
-        let shade = color.withAlphaComponent(0.08)
+        let shade = BrattyTokens.Colors.codeBlockBackground.nsColor
         let out = NSMutableAttributedString()
 
         // One block per innermost block identity; a table is one block.
@@ -92,6 +99,8 @@ enum MarkdownPreview {
         }
 
         var seenItems: Set<Int> = []
+        // The block after a table or a code box needs air above it.
+        var afterBox = false
         for block in blocks {
             var level = 0, depth = 0, quote = 0, item: (id: Int, number: Int)?, ordered: Bool?
             var code = false, rule = false, columns = 0, table = false
@@ -109,16 +118,22 @@ enum MarkdownPreview {
                 }
             }
             let para = NSMutableParagraphStyle()
-            para.paragraphSpacing = size * 0.6
+            para.paragraphSpacing = size * 0.75
+            para.lineSpacing = size * 0.2
             var indent = CGFloat(quote) * 18
             let text = NSMutableAttributedString()
             var extra: [NSAttributedString.Key: Any] = [:]
 
             if rule {
-                text.append(NSAttributedString(string: String(repeating: "\u{2500}", count: 30),
-                                               attributes: [.font: body, .foregroundColor: color.withAlphaComponent(0.35)]))
+                // A rule is an empty block with a top border.
+                let line = NSTextBlock()
+                line.setWidth(1, type: .absoluteValueType, for: .border, edge: .minY)
+                line.setBorderColor(hairline)
+                line.setValue(100, type: .percentageValueType, for: .width)
+                para.textBlocks = [line]
+                text.append(plain(" "))
             } else if table {
-                // Cells by (row, column), padded to aligned monospaced columns.
+                // Cells by (row, column).
                 var rows: [[String]] = [], rowID = -1
                 for run in block.runs {
                     var column = 0, row = 0
@@ -130,18 +145,27 @@ enum MarkdownPreview {
                     if row != rowID { rows.append(Array(repeating: "", count: max(columns, 1))); rowID = row }
                     if column < rows[rows.count - 1].count { rows[rows.count - 1][column] += String(parsed[run.range].characters) }
                 }
-                let widths = (0 ..< max(columns, 1)).map { i in rows.map { $0[i].count }.max() ?? 0 }
-                var lines = rows.map { r in
-                    r.enumerated().map { $1 + String(repeating: " ", count: widths[$0] - $1.count) }.joined(separator: "  \u{2502}  ")
+                // A real table: hairlines between the rows, cells wrap.
+                let grid = NSTextTable()
+                grid.numberOfColumns = max(columns, 1)
+                grid.collapsesBorders = true
+                grid.hidesEmptyCells = false
+                for (r, cells) in rows.enumerated() {
+                    for (column, cell) in cells.enumerated() {
+                        let box = NSTextTableBlock(table: grid, startingRow: r, rowSpan: 1, startingColumn: column, columnSpan: 1)
+                        box.setWidth(1, type: .absoluteValueType, for: .border, edge: .maxY)
+                        box.setBorderColor(hairline)
+                        box.setWidth(8, type: .absoluteValueType, for: .padding)
+                        box.setWidth(2, type: .absoluteValueType, for: .padding, edge: .minX)
+                        let style = NSMutableParagraphStyle()
+                        style.textBlocks = [box]
+                        // The last row carries the block spacing.
+                        if r == rows.count - 1 { style.paragraphSpacing = size }
+                        text.append(NSAttributedString(string: cell + "\n", attributes: [
+                            .font: r == 0 ? serif(size, .semibold) : serif(size, .regular), .foregroundColor: color,
+                            .paragraphStyle: style]))
+                    }
                 }
-                if lines.count > 1 {
-                    lines.insert(widths.map { String(repeating: "\u{2500}", count: $0) }.joined(separator: "\u{2500}\u{2500}\u{253C}\u{2500}\u{2500}"), at: 1)
-                }
-                para.lineBreakMode = .byClipping
-                text.append(NSAttributedString(string: lines.joined(separator: "\n"),
-                                               attributes: [.font: mono, .foregroundColor: color]))
-                // Only the last line of the table gets the block spacing.
-                para.paragraphSpacing = 0
             } else if code {
                 var s = block.runs.map { String(parsed[$0.range].characters) }.joined()
                 if s.hasSuffix("\n") { s.removeLast() }
@@ -150,12 +174,14 @@ enum MarkdownPreview {
                                                attributes: [.font: mono, .foregroundColor: color]))
                 let box = NSTextBlock()
                 box.backgroundColor = shade
-                box.setWidth(8, type: .absoluteValueType, for: .padding)
+                box.setWidth(12, type: .absoluteValueType, for: .padding)
+                box.setWidth(1, type: .absoluteValueType, for: .border)
+                box.setBorderColor(hairline)
                 box.setValue(100, type: .percentageValueType, for: .width)
                 para.textBlocks = [box]
             } else {
                 let scale: [CGFloat] = [2.0, 1.6, 1.35, 1.2, 1.1, 1.0]
-                let font = level > 0 ? NSFont.systemFont(ofSize: (size * scale[min(level, 6) - 1]).rounded(), weight: .bold) : body
+                let font = level > 0 ? serif((size * scale[min(level, 6) - 1]).rounded(), .bold) : body
                 for run in block.runs { text.append(inline(run, font: font)) }
                 if let item {
                     let marker = seenItems.insert(item.id).inserted ? (ordered == true ? "\(item.number)." : "\u{2022}") : ""
@@ -173,7 +199,7 @@ enum MarkdownPreview {
                     let bar = NSTextBlock()
                     bar.setWidth(3, type: .absoluteValueType, for: .border, edge: .minX)
                     bar.setWidth(10, type: .absoluteValueType, for: .padding, edge: .minX)
-                    bar.setBorderColor(.systemTeal)
+                    bar.setBorderColor(BrattyTokens.Colors.accent.nsColor)
                     bar.setValue(100, type: .percentageValueType, for: .width)
                     para.textBlocks = [bar] + para.textBlocks
                 } else {
@@ -181,10 +207,15 @@ enum MarkdownPreview {
                     para.headIndent = indent
                 }
             }
-            if level > 0, out.length > 0 { para.paragraphSpacingBefore = size * 0.6 }
-            extra[.paragraphStyle] = para
-            text.append(plain("\n"))
-            text.addAttributes(extra, range: NSRange(location: 0, length: text.length))
+            if level > 0, out.length > 0 { para.paragraphSpacingBefore = size * 1.2 }
+            if afterBox { para.paragraphSpacingBefore = max(para.paragraphSpacingBefore, size * 0.9) }
+            afterBox = table || code
+            // A table's cells are already whole paragraphs with their own blocks.
+            if !table {
+                extra[.paragraphStyle] = para
+                text.append(plain("\n"))
+                text.addAttributes(extra, range: NSRange(location: 0, length: text.length))
+            }
             out.append(text)
         }
         return out

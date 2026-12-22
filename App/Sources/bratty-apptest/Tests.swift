@@ -481,7 +481,9 @@ func runMain() async -> Int32 {
     let envNames = Set(envText.split(separator: "\n").compactMap { $0.split(separator: "=", maxSplits: 1).first.map(String.init) })
     // libghostty sets TERM_PROGRAM(_VERSION) and GHOSTTY_BIN_DIR / _SHELL_FEATURES / _SURFACE_ID for its child, as in Ghostty.
     let ghosttyOwn: Set<String> = ["TERM_PROGRAM", "TERM_PROGRAM_VERSION", "GHOSTTY_BIN_DIR", "GHOSTTY_SHELL_FEATURES", "GHOSTTY_SURFACE_ID"]
-    let leaked = envNames.filter { BrattyController.isInherited($0) && !ghosttyOwn.contains($0) && !$0.hasPrefix("BRATTY_") }
+    // With connection sharing on, Bratty itself exports `ssh` for bash (SSHSession.paneEnvironment), over any inherited one.
+    let ownSSH: Set<String> = envNames.contains("BRATTY_SSH_CONTROL_DIR") ? ["BASH_FUNC_ssh%%"] : []
+    let leaked = envNames.filter { BrattyController.isInherited($0) && !ghosttyOwn.union(ownSSH).contains($0) && !$0.hasPrefix("BRATTY_") }
     r.check("a pane's environment has no inherited CLAUDECODE / CLAUDE_CODE_* / CMUX_* / other-terminal vars", leaked.isEmpty,
             leaked.sorted().joined(separator: ","))
     r.check("…set by Bratty's parent, they're dropped at startup", ProcessInfo.processInfo.environment["CLAUDE_CODE_CHILD_SESSION"] == nil
@@ -745,12 +747,8 @@ func runMain() async -> Int32 {
     r.check("panes accept file promises (the screenshot thumbnail) and recognize one on the pasteboard",
             promiseTypes.isSubset(of: Set(pD.surface.registeredDraggedTypes)) && receivers.count == 1
             && PasteContents.dropString(from: dropPB) == nil)
-    // The promised file itself is only written inside a real drag session (window server):
-    // the manual checklist covers dragging the screenshot thumbnail.
-    var promised: [URL]?
-    PasteContents.receive(receivers) { promised = $0 }
-    _ = await waitFor(2) { promised != nil }
-    print("INFO  [drop-paste] file promise outside a drag session: \(promised.map { "\($0.count) file(s)" } ?? "not delivered (expected)")")
+    // The promised file is only written inside a real drag session (window server), and asking for it
+    // outside one never returns here (PasteContents.receive hung the run): the manual checklist covers it.
     // Dropping on a pane that isn't focused: it goes there, and that pane gets the keyboard.
     let pD2 = c.split(pD, .right)!
     _ = await sinks.waitReady(pD2.id)
@@ -1092,8 +1090,14 @@ func runRestore() async -> Int32 {
     r.check("…its env goes to the pane's shell environment, never typed (nothing in shell history)",
             !typed.contains("CLAUDE_CONFIG_DIR") && !typed.contains("SECRET"), typed)
     let shellEnv = (try? String(contentsOf: sinks.dir.appendingPathComponent("\(claudePane).env"), encoding: .utf8)) ?? ""
+    // "SECRET-" is in every planted value; the bare word is also in names like FOO_CLIENT_SECRET that a user may have.
     r.check("…the restored shell has CLAUDE_CONFIG_DIR of that session, and no credential",
-            shellEnv.contains("CLAUDE_CONFIG_DIR=/tmp/bratty test claude\n") && !shellEnv.contains("SECRET"))
+            shellEnv.contains("CLAUDE_CONFIG_DIR=/tmp/bratty test claude\n") && !shellEnv.contains("SECRET-"),
+            // Names only for anything secret-looking: the value must not reach a log.
+            "\(shellEnv.utf8.count) bytes; " + shellEnv.split(separator: "\n")
+                .filter { $0.hasPrefix("CLAUDE_CONFIG_DIR=") || $0.contains("SECRET-") }
+                .map { $0.hasPrefix("CLAUDE_CONFIG_DIR=") ? String($0) : "SECRET in \($0.prefix { $0 != "=" })" }
+                .joined(separator: ", "))
     // Every state file Bratty writes is private.
     var loose: [String] = []
     for sub in ["layout.json", "sessions.db", "archive", "forgotten", "hooks-pristine", "paste"] {

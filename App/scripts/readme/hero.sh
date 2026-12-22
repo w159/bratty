@@ -27,6 +27,8 @@ done
 # A steady cursor (a blinking one would come and go at random between frames), and type a
 # size up from the default so the text reads at the README's width.
 export BRATTY_CONFIG_FILE="$T/hero-config"
+# The harness refuses to start without these (never the real user files).
+export CLAUDE_CONFIG_DIR="$T/claude" CODEX_HOME="$T/codex" BRATTY_CODEX_HOME="$T/codex"
 printf "cursor-style-blink = false\nfont-size = 15\n" > "$BRATTY_CONFIG_FILE"
 
 # Where the README's cut ends (film seconds; Hero.swift writes its frames up to there).

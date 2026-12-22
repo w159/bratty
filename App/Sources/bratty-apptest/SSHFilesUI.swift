@@ -2,7 +2,7 @@ import AppKit
 import BrattyTerminal
 @testable import BrattyUI
 
-// `bratty-apptest --ssh-files-ui`: the remote file panel against an in-memory file system. No ssh,
+// `bratty-apptest --ssh-files-ui`: the Files page over ssh, against an in-memory file system. No ssh,
 // no sheet, no Finder; "Downloads" is a temp folder.
 
 /// A remote tree in memory that records every call.
@@ -94,7 +94,7 @@ final class FakeRemoteFS: RemoteFileSystem, @unchecked Sendable {
     func remove(_ entry: RemoteEntry, in directory: String) async throws {
         try lock.withLock {
             log.append("remove \(entry.name) in \(directory)")
-            if entry.isDirectory, !(tree[RemoteFilesPanel.join(directory, entry.name)] ?? []).isEmpty {
+            if entry.isDirectory, !(tree[FilesPage.join(directory, entry.name)] ?? []).isEmpty {
                 throw RemoteFSError.failed("Directory not empty")
             }
             tree[directory]?.removeAll { $0.name == entry.name }
@@ -114,13 +114,6 @@ private func key(_ c: BrattyController, _ code: UInt16, _ chars: String, _ mods:
 @MainActor
 func runSSHFilesUI() async -> Int32 {
     let r = Report()
-    // Column widths a previous run left behind.
-    func forgetColumns() {
-        for k in UserDefaults.standard.dictionaryRepresentation().keys where k.hasSuffix(" remoteFiles") {
-            UserDefaults.standard.removeObject(forKey: k)
-        }
-    }
-    forgetColumns()
     let c = makeController()
     r.section = "ssh-files-ui"
     let fm = FileManager.default
@@ -138,20 +131,18 @@ func runSSHFilesUI() async -> Int32 {
     let pane = firstWorkspace.focusedPane!
     _ = await sinks.waitReady(pane.id)
 
-    // Menu and empty state.
-    let item = NSApp.mainMenu?.items.compactMap(\.submenu).first { $0.title == "View" }?.items.first { $0.title == "Remote Files" }
-    r.check("View > Remote Files is ⌥⌘F, unchecked", item?.keyEquivalent == "f"
+    // Menu, and the local folder of a pane without ssh.
+    let item = NSApp.mainMenu?.items.compactMap(\.submenu).first { $0.title == "View" }?.items.first { $0.title == "Files" }
+    r.check("View > Files is Opt-Cmd-F, unchecked", item?.keyEquivalent == "f"
             && item?.keyEquivalentModifierMask == [.command, .option] && item?.state == .off)
     let fullWidth = c.root.content.frame.width
     await cmd("f", option: true, window: c.window)
-    guard let panel = c.remoteFilesPanel else { r.check("⌥⌘F shows the panel", false); return finish(r, c) }
-    r.check("⌥⌘F shows the panel and checks the item", !panel.isHidden && item?.state == .on)
-    r.check("…320pt on the trailing side, the terminal narrowed", panel.frame.width == 320
-            && abs(panel.frame.maxX - c.root.bounds.width) < 0.5 && abs(c.root.content.frame.width - (fullWidth - 320)) < 0.5,
-            "\(panel.frame) \(c.root.content.frame)")
-    r.check("…the terminal keeps the keyboard", c.window.firstResponder === pane.surface)
-    r.check("a pane without ssh shows the empty state", panel.messageLabel.stringValue == RemoteFilesPanel.noSessionText
-            && !panel.messageLabel.isHidden && !panel.hintLabel.stringValue.isEmpty && panel.scroll.isHidden)
+    guard let panel = c.filesPage, let side = c.sidePanel else { r.check("Opt-Cmd-F opens the sidebar", false); return finish(r, c) }
+    r.check("Opt-Cmd-F opens the sidebar on Files and checks the item", c.filesShown && item?.state == .on)
+    r.check("...on the trailing side, the terminal narrowed", abs(side.frame.maxX - c.root.bounds.width) < 0.5
+            && abs(c.root.content.frame.width - (fullWidth - side.frame.width)) < 0.5, "\(side.frame) \(c.root.content.frame)")
+    r.check("...the terminal keeps the keyboard", c.window.firstResponder === pane.surface)
+    r.check("a pane without ssh shows its own folder", panel.isLocal && panel.directory != nil)
 
     // A session (the fake).
     let fake = FakeRemoteFS()
@@ -161,9 +152,9 @@ func runSSHFilesUI() async -> Int32 {
     panel.downloadsDirectory = downloads
     panel.transferLinger = .milliseconds(200)
     c.syncRemoteFiles()
-    func names(_ nodes: [RemoteNode]) -> [String] { nodes.filter { $0.kind == .entry }.map(\.entry.name) }
-    func node(_ name: String) -> RemoteNode? {
-        var found: RemoteNode?
+    func names(_ nodes: [FileNode]) -> [String] { nodes.filter { $0.kind == .entry }.map(\.entry.name) }
+    func node(_ name: String) -> FileNode? {
+        var found: FileNode?
         panel.forEachNode { if $0.kind == .entry && $0.entry.name == name { found = $0 } }
         return found
     }
@@ -172,13 +163,12 @@ func runSSHFilesUI() async -> Int32 {
         panel.forEachNode { if case .error(let m) = $0.kind { all.append(m) } }
         return all
     }
-    func titles() -> [String] { panel.pathControl.pathItems.map(\.title) }
+    func titles() -> [String] { panel.crumbs.map(\.title) }
     _ = await waitFor { names(panel.roots).count == 5 }
     r.check("the root is home, folders first, then by name",
             names(panel.roots) == ["docs", "src", "a b's.txt", "notes.txt", "zeta.bin"], "\(names(panel.roots))")
-    r.check("…titled by the destination, path as components", panel.titleLabel.stringValue == "me@fake"
-            && titles() == ["/", "home", "me"], "\(panel.titleLabel.stringValue) \(titles())")
-    r.check("…the terminal still has the keyboard", c.window.firstResponder === pane.surface)
+    r.check("...crumbs: the destination, then ~", titles() == ["me@fake", "~"], "\(titles())")
+    r.check("...the terminal still has the keyboard", c.window.firstResponder === pane.surface)
 
     // Expand.
     let docs = node("docs")!
@@ -196,8 +186,8 @@ func runSSHFilesUI() async -> Int32 {
     r.check("…elsewhere, into the current folder", panel.dropTarget(node("notes.txt"))?.folder == "/home/me"
             && panel.dropTarget(nil)?.folder == "/home/me")
     let writer = panel.outlineView(panel.outline, pasteboardWriterForItem: node("notes.txt")!) as? NSFilePromiseProvider
-    r.check("dragging a file out promises it, a folder is refused", writer != nil
-            && panel.outlineView(panel.outline, pasteboardWriterForItem: docs) == nil)
+    r.check("dragging a file out promises it, a folder drags its path", writer != nil
+            && panel.outlineView(panel.outline, pasteboardWriterForItem: docs) as? NSString == "'/home/me/docs'")
     if let writer, let promise = writer.userInfo as? RemotePromise {
         let url = tmp.appendingPathComponent("dragged.txt")
         var done = false, failure: Error?
@@ -209,7 +199,7 @@ func runSSHFilesUI() async -> Int32 {
 
     // Context menu.
     func row(_ name: String) -> Int { node(name).map { panel.outline.row(forItem: $0) } ?? -1 }
-    let order = ["Download to Downloads", "Download To…", "Upload Files…", "New Folder", "Rename", "Delete",
+    let order = ["Download to Downloads", "Download To...", "Upload Files...", "New File", "New Folder", "Rename", "Delete",
                  "Copy Path", "Insert Path in Terminal", "Refresh"]
     let menu = NSMenu()
     menu.autoenablesItems = false
@@ -221,13 +211,13 @@ func runSSHFilesUI() async -> Int32 {
     func states(_ items: [NSMenuItem]) -> String { items.map { $0.isEnabled ? "1" : "0" }.joined() }
     var items = menuFor(row("notes.txt"))
     r.check("the context menu's items, in order", items.map(\.title) == ["Edit"] + order, "\(items.map(\.title))")
-    r.check("…for a file: everything", states(items) == "1111111111", states(items))
+    r.check("…for a file: everything", states(items) == "11111111111", states(items))
     items = menuFor(row("docs"))
-    r.check("…for a folder: no download", states(items) == "001111111", states(items))
+    r.check("…for a folder: no download", states(items) == "0011111111", states(items))
     items = menuFor(row("notes.txt"), select: ["notes.txt", "zeta.bin"])
-    r.check("…for two files: no upload, new folder or rename", states(items) == "110001111", states(items))
+    r.check("…for two files: no upload, new folder or rename", states(items) == "1100001111", states(items))
     items = menuFor(-1, select: ["notes.txt"])
-    r.check("…on empty space: upload, new folder, refresh", states(items) == "001100001", states(items))
+    r.check("…on empty space: upload, new folder, refresh", states(items) == "0011100001", states(items))
     func choose(_ title: String, on name: String?) {
         let items = menuFor(name.map(row) ?? -1)
         if let i = items.first(where: { $0.title == title }), let action = i.action { NSApp.sendAction(action, to: i.target, from: i) }
@@ -347,9 +337,9 @@ func runSSHFilesUI() async -> Int32 {
     }
     let many = (1...14).map { "file\($0)" }
     r.check("[ssh-files-ui] the delete sheet lists every name",
-            (RemoteFilesPanel.nameList(many).documentView as? NSTextView)?.string == many.joined(separator: "\n"))
+            (FilesPage.nameList(many).documentView as? NSTextView)?.string == many.joined(separator: "\n"))
     r.check("[ssh-files-ui] a backslash is quoted the same for POSIX shells and fish",
-            RemoteFilesPanel.shellQuoted(#"a\'b"#) == #"'a'\\''\''b'"#, RemoteFilesPanel.shellQuoted(#"a\'b"#))
+            FilesPage.shellQuoted(#"a\'b"#) == #"'a'\\''\''b'"#, FilesPage.shellQuoted(#"a\'b"#))
     changes = fake.changes.count
     panel.upload([local], into: "/home/me")
     await sleepMs(100)
@@ -397,19 +387,20 @@ func runSSHFilesUI() async -> Int32 {
     // Navigation and keys.
     panel.open(node("docs")!)
     _ = await waitFor { names(panel.roots) == ["readme.md"] }
-    r.check("opening a folder makes it the root", panel.directory == "/home/me/docs" && titles() == ["/", "home", "me", "docs"],
+    r.check("opening a folder makes it the root", panel.directory == "/home/me/docs" && titles() == ["me@fake", "~", "docs"],
             "\(titles())")
     c.window.makeFirstResponder(panel.outline)
     c.ensureFocus()
     r.check("a click into the list keeps the keyboard there", c.window.firstResponder === panel.outline)
     let before = fake.count("list /home/me/docs")
     await key(c, 15, "r", .command)
-    r.check("⌘R refreshes while the panel has the keyboard", fake.count("list /home/me/docs") == before + 1)
+    _ = await waitFor { fake.count("list /home/me/docs") > before }
+    r.check("Cmd-R refreshes while the tree has the keyboard", fake.count("list /home/me/docs") == before + 1)
     await key(c, 126, String(UnicodeScalar(NSUpArrowFunctionKey)!), [.command, .function, .numericPad])
     _ = await waitFor { node("docs") != nil }
-    r.check("⌘↑ goes up", panel.directory == "/home/me" && titles() == ["/", "home", "me"])
-    panel.showPathComponent(1)
-    r.check("a path component re-roots there", panel.directory == "/home", "\(panel.directory ?? "nil")")
+    r.check("Cmd-Up goes up", panel.directory == "/home/me" && titles() == ["me@fake", "~"])
+    panel.showCrumb(0)
+    r.check("a crumb re-roots there", panel.directory == "/home", "\(panel.directory ?? "nil")")
     panel.show(directory: "/home/me")
 
     // Errors.
@@ -420,132 +411,57 @@ func runSSHFilesUI() async -> Int32 {
     let message = "Not connected. Log in with ssh in this pane first."
     fake.fail(list: "/home/me/src", with: .notConnected(message))
     panel.userRefresh()
-    _ = await waitFor { !panel.messageLabel.isHidden }
+    _ = await waitFor { !panel.retryButton.isHidden }
     r.check("no shared connection shows its text", panel.messageLabel.stringValue == message && !panel.messageLabel.isHidden)
     fake.fail(list: "/home/me/src", with: nil)
 
-    // Pane focus.
-    let other = c.newWorkspace()
-    _ = await waitFor { panel.messageLabel.stringValue == RemoteFilesPanel.noSessionText }
-    r.check("focusing a pane without ssh empties the panel", panel.messageLabel.stringValue == RemoteFilesPanel.noSessionText
-            && panel.roots.isEmpty)
-    var lists = fake.count("list /home/me/src")
-    c.select(firstWorkspace)
-    _ = await waitFor { fake.count("list /home/me/src") > lists }
-    r.check("…focusing it again lists the same folder", panel.directory == "/home/me/src" && fake.count("list /home/me/src") > lists)
-
-    // Width.
-    panel.width = 450
-    c.root.layoutSubtreeIfNeeded()
-    r.check("the width is remembered", panel.frame.width == 450 && c.defaults.double(forKey: RemoteFilesPanel.widthKey) == 450
-            && RemoteFilesPanel(controller: c).width == 450, "\(panel.frame)")
-    panel.width = 50
-    let narrow = panel.width
-    panel.width = 900
-    r.check("…between 200 and 600", narrow == 200 && panel.width == 600)
-
     // Hidden.
+    panel.userRefresh()
+    _ = await waitFor { panel.messageLabel.isHidden || !panel.roots.isEmpty }
     await cmd("f", option: true, window: c.window)
-    r.check("⌥⌘F hides the panel and unchecks the item", panel.isHidden && item?.state == .off
+    r.check("Opt-Cmd-F hides the sidebar and unchecks the item", !c.sidePanelShown && item?.state == .off
             && abs(c.root.content.frame.width - fullWidth) < 0.5)
-    lists = fake.calls.count
-    c.select(other)
-    c.select(firstWorkspace)
+    var lists = fake.calls.count
     c.syncRemoteFiles()
     panel.reload()
     await sleepMs(700)
-    r.check("a hidden panel reads nothing", fake.calls.count == lists, "\(fake.calls.suffix(3))")
+    r.check("a hidden page reads nothing", fake.calls.count == lists, "\(fake.calls.suffix(3))")
 
     // Auto-open: follows the pane's foreground ssh, from the once-a-second tick.
     let provider = c.remoteFilesProvider
     func tick() { c.refreshRows(); c.root.layoutSubtreeIfNeeded() }
     tick()
-    r.check("[ssh-files-ui] a manual hide is respected while the session lasts", panel.isHidden)
+    r.check("[ssh-files-ui] a manual hide is respected while the session lasts", !c.sidePanelShown)
     c.remoteFilesProvider = { _ in nil }
     tick()
     c.remoteFilesProvider = provider
     tick()
-    r.check("[ssh-files-ui] the panel opens by itself for an ssh pane, the terminal keeps the keyboard",
-            !panel.isHidden && item?.state == .on && c.window.firstResponder === pane.surface)
-    c.select(other)
-    r.check("[ssh-files-ui] …and hides on a pane without ssh", panel.isHidden && item?.state == .off)
-    c.select(firstWorkspace)
-    r.check("[ssh-files-ui] …and is back with the ssh pane", !panel.isHidden)
-    c.settings.remoteFilesAutoOpen = false
-    tick()
-    let offHidden = panel.isHidden
-    c.select(other)
-    c.select(firstWorkspace)
-    r.check("[ssh-files-ui] with the setting off nothing opens by itself", offHidden && panel.isHidden)
-    c.settings.remoteFilesAutoOpen = true
-    tick()
-
-    // Collapse.
-    panel.width = 420
-    c.toggleRemoteFiles(fromKeyboard: true)
-    c.root.layoutSubtreeIfNeeded()
-    r.check("[ssh-files-ui] ⌥⌘F collapses an auto-shown panel to a 28pt rail", panel.isCollapsed && !panel.isHidden
-            && panel.frame.width == 28 && abs(c.root.content.frame.width - (fullWidth - 28)) < 0.5, "\(panel.frame)")
-    lists = fake.calls.count
-    c.select(other)
-    c.select(firstWorkspace)
-    tick()
-    panel.reload()
-    await sleepMs(700)
-    r.check("[ssh-files-ui] collapsed, the panel makes no remote calls", panel.isCollapsed && fake.calls.count == lists,
-            "\(fake.calls.suffix(3))")
-    r.check("[ssh-files-ui] collapsed survives pane switches and a new panel", panel.isCollapsed
-            && RemoteFilesPanel(controller: c).isCollapsed)
-    panel.railButton.performClick(nil)
-    c.root.layoutSubtreeIfNeeded()
+    r.check("[ssh-files-ui] the sidebar opens by itself for an ssh pane, the terminal keeps the keyboard",
+            c.filesShown && item?.state == .on && c.window.firstResponder === pane.surface,
+            "shown=\(c.filesShown) item=\(item?.state.rawValue ?? -1) fr=\(String(describing: c.window.firstResponder))")
     _ = await waitFor { fake.calls.count > lists }
-    r.check("[ssh-files-ui] the rail expands to the remembered width and lists again", !panel.isCollapsed
-            && panel.frame.width == 420 && fake.calls.count > lists && panel.railButton.toolTip == "Show Remote Files",
-            "\(panel.frame)")
-    panel.collapseButton.performClick(nil)
-    let byChevron = panel.isCollapsed
-    c.toggleRemoteFiles()
-    r.check("[ssh-files-ui] the chevron collapses, the menu item expands", byChevron && !panel.isCollapsed && !panel.isHidden)
+    r.check("[ssh-files-ui] ...and lists the remembered folder", fake.calls.count > lists && panel.directory == "/home/me/src")
+    let other = c.newWorkspace()
+    r.check("[ssh-files-ui] a workspace without ssh has no sidebar of its own", !c.sidePanelShown && item?.state == .off)
+    lists = fake.count("list /home/me/src")
+    c.select(firstWorkspace)
+    r.check("[ssh-files-ui] ...and it is back with the ssh pane", c.filesShown)
+    c.remoteFilesProvider = { _ in nil }
+    tick()
+    r.check("[ssh-files-ui] the session ending closes what opened by itself", !c.sidePanelShown)
+    c.settings.remoteFilesAutoOpen = false
+    c.remoteFilesProvider = provider
+    tick()
+    c.select(other)
+    c.select(firstWorkspace)
+    r.check("[ssh-files-ui] with the setting off nothing opens by itself", !c.sidePanelShown)
+    c.settings.remoteFilesAutoOpen = true
 
-    // Columns.
-    panel.show(directory: "/home/me")
-    _ = await waitFor { !names(panel.roots).isEmpty }
-    let columns = panel.outline.tableColumns
-    func resize(_ w: CGFloat) {
-        panel.width = w
-        c.root.layoutSubtreeIfNeeded()
-        panel.layoutSubtreeIfNeeded()
-    }
-    for w: CGFloat in [240, 320, 520] {
-        resize(w)
-        let visible = columns.filter { !$0.isHidden }
-        let total = visible.reduce(0) { $0 + $1.width + panel.outline.intercellSpacing.width }
-        let clip = panel.scroll.contentView.bounds.width
-        let body = NSRect(x: 1, y: 58, width: w - 1, height: panel.bounds.height - 58 - panel.footer.frame.height)
-        r.check("[ssh-files-ui] at \(Int(w)) the list fills the body and nothing overflows", panel.scroll.frame == body
-                && total <= clip + 0.5 && panel.outline.frame.width <= clip + 0.5 && columns[0].width >= 120
-                && columns[2].isHidden == (w < 280),
-                "\(panel.scroll.frame) total \(total) clip \(clip) outline \(panel.outline.frame.width) \(columns.map(\.width))")
-        let cells = columns.indices.filter { !columns[$0].isHidden }.map { i -> Bool in
-            guard let cell = panel.outline.view(atColumn: i, row: 0, makeIfNecessary: true) as? NSTableCellView,
-                  let field = cell.textField else { return false }
-            cell.layoutSubtreeIfNeeded()
-            return field.alignment == columns[i].headerCell.alignment && field.frame.minX >= 0
-                && field.frame.maxX <= cell.bounds.width + 0.5
-        }
-        r.check("[ssh-files-ui] at \(Int(w)) cells align with their headers and stay inside", cells.allSatisfy { $0 }, "\(cells)")
-    }
-    resize(320)
-    let at320 = columns.map(\.width)
-    resize(520)
-    r.check("[ssh-files-ui] widening the panel grows Name only", abs(columns[0].width - at320[0] - 200) < 1
-            && columns[1].width == at320[1] && columns[2].width == at320[2], "\(at320) \(columns.map(\.width))")
-    columns[1].width = 90
+    // Width.
+    c.toggleFiles()
+    c.sidePanel?.setWidth(640)
     c.root.layoutSubtreeIfNeeded()
-    let again = RemoteFilesPanel(controller: c)
-    r.check("[ssh-files-ui] a column width persists", again.outline.tableColumns[1].width == 90,
-            "\(again.outline.tableColumns.map(\.width))")
-    forgetColumns()
-
+    r.check("a wide sidebar gives the tree the room", panel.frame.width > 520 && panel.outline.frame.width <= panel.frame.width,
+            "\(panel.frame) \(panel.outline.frame)")
     return finish(r, c)
 }

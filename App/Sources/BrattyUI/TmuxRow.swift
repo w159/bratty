@@ -1,4 +1,5 @@
 import AppKit
+import BrattyTokens
 import SwiftUI
 
 // The sidebar's tmux line under a workspace row, its menu, and the menu entry for unowned sessions.
@@ -84,7 +85,7 @@ struct TmuxRow: View {
                 monitor.acknowledge(workspace: workspaceID)
                 if !menu.items.isEmpty { menu.popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil) }
             } label: {
-                Text(verbatim: line).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                Text(verbatim: line).font(.caption).foregroundStyle(BrattyTokens.Colors.textSecondary.color).lineLimit(1)
             }
             .buttonStyle(.plain)
         }

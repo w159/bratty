@@ -13,8 +13,10 @@ import UniformTypeIdentifiers
 public enum PasteContents {
     private static let escapeCharacters = "\\ ()[]{}<>\"'`!#$&;|*?\t"
 
-    /// Escape shell-sensitive characters with a backslash (for inserting at the cursor).
-    public static func shellEscape(_ str: String) -> String {
+    /// Escape shell-sensitive characters with a backslash (for inserting at the cursor). nil for a
+    /// path with a newline or another control character: typed raw it could run as a command.
+    public static func shellEscape(_ str: String) -> String? {
+        guard !str.unicodeScalars.contains(where: { $0.properties.generalCategory == .control }) else { return nil }
         var result = str
         for char in escapeCharacters {
             result = result.replacingOccurrences(of: String(char), with: "\\\(char)")
@@ -38,6 +40,8 @@ public enum PasteContents {
             return item.string(forType: .string)
         }
         if !strings.isEmpty { return strings.joined(separator: " ") }
+        // Refused files: their icon is on the pasteboard too and must not be pasted in their place.
+        if items.contains(where: { $0.types.contains(.fileURL) }) { return nil }
         if let url = saveImage(from: pb) { return shellEscape(url.path) }
         return nil
     }

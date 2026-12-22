@@ -167,7 +167,7 @@ public final class BrattySettings {
         get { get("contextWarnAt") as? Int ?? 0 }
         set { put("contextWarnAt", newValue) }
     }
-    /// The remote file panel shows by itself while the focused pane runs ssh. Default on.
+    /// The sidebar opens on Files by itself while the focused pane runs ssh. Default on.
     public var remoteFilesAutoOpen: Bool {
         get { get("remoteFilesAutoOpen") as? Bool ?? true }
         set { put("remoteFilesAutoOpen", newValue) }

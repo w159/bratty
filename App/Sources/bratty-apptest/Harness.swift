@@ -276,3 +276,41 @@ func runProcess(_ path: String, _ args: [String], env: [String: String] = [:], s
         }
     }
 }
+
+/// Why this run could write a real user file, or nil: each variable must be set and must not resolve
+/// into the real folder it replaces (the account's home, whatever $HOME says).
+func unsafeHarnessPath() -> String? {
+    guard let pw = getpwuid(getuid()) else { return "cannot find the real home folder" }
+    let home = String(cString: pw.pointee.pw_dir)
+    let guarded = [("BRATTY_CONFIG_FILE", ".config"), ("BRATTY_STATE_DIR", "Library/Application Support"),
+                   ("CLAUDE_CONFIG_DIR", ".claude"), ("CODEX_HOME", ".codex"), ("BRATTY_CODEX_HOME", ".codex")]
+    for (name, folder) in guarded {
+        // getenv: ProcessInfo's copy can lag behind a setenv.
+        let value = getenv(name).map { String(cString: $0) } ?? ""
+        if value.isEmpty { return "set \(name) to a temp path" }
+        let real = resolvedPath(home + "/" + folder).lowercased(), path = resolvedPath(value).lowercased()
+        if path == real || path.hasPrefix(real + "/") { return "\(name)=\(value) is inside the real ~/\(folder)" }
+    }
+    return nil
+}
+
+/// `path` made absolute with every symlink followed, also when its last parts do not exist yet.
+private func resolvedPath(_ path: String) -> String {
+    var done = "/"
+    var rest = URL(fileURLWithPath: path).pathComponents.dropFirst().map { $0 }
+    var links = 0
+    while !rest.isEmpty {
+        let part = rest.removeFirst()
+        if part == "." { continue }
+        if part == ".." { done = (done as NSString).deletingLastPathComponent; continue }
+        let next = (done as NSString).appendingPathComponent(part)
+        if links < 40, let target = try? FileManager.default.destinationOfSymbolicLink(atPath: next) {
+            links += 1
+            if target.hasPrefix("/") { done = "/" }
+            rest = (target as NSString).pathComponents.filter { $0 != "/" } + rest
+        } else {
+            done = next
+        }
+    }
+    return done
+}

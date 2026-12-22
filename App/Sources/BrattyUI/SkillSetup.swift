@@ -60,7 +60,6 @@ extension BrattyController {
         let a = NSAlert()
         a.messageText = "\(install ? (plan.before == nil ? "Install" : "Update") : "Uninstall") \(name)?"
         var detail = plan.before == plan.after ? "" : "\(install ? "Writes" : "Removes") \(abbreviateHome(plan.path))."
-        if let old = plan.legacy { detail += "\(detail.isEmpty ? "" : " ")Removes the old \(abbreviateHome(old))." }
         if plan.outsideRoot {
             detail += "\n\nThat path is a link. The real file is \(plan.realPath), outside \(abbreviateHome(item.root()))."
             a.alertStyle = .warning

@@ -15,14 +15,31 @@ The agent features live in three small libraries (`Core/`), each usable and test
   out the original markdown of a reply.
 - **sessions** (`BrattySessions`): indexes every session with full-text search (Korean too),
   archives the ones Claude Code is about to clean up, and resumes them from anywhere.
+- **inspect** (`BrattyInspect`): the data for the Session info and Steps pages (conversations,
+  usage and cost, trace, steps, prompt, context, tasks, raw entries) from Claude Code, Codex, pi
+  and omp session files, read incrementally; `SessionInspector` is the entry point. Prices are
+  dated in `InspectPrices`; an unlisted model has no cost.
 
-The app (`App/`) is two more layers:
+Further libraries in `Core/` serve the Dashboard, Agent Setup and the right sidebar:
+
+- **agents** (`BrattyAgents`): the inventory of each agent's skills, agents, hooks, MCP servers,
+  plugins and settings, the changes to them, and the asset library (`AgentLibrary`, `Library.swift`
+  and `LibraryPlans.swift`): one folder with a `library.json` (an `osprey.json` folder is read when chosen), linked into the agents; `LibraryMove.swift` copies such a folder into `~/.config/bratty/library`.
+- **projects** (`BrattyProjects`): finds git repositories, runs git, keeps `projects.json`
+  (`ProjectStore`) and counts usage.
+- **workspace** (`BrattyWorkspace`): the local file system, the changes of a repository
+  (`ChangesReader`), the project board (`ProjectBoard`), the process tree and tmux status.
+
+The app (`App/`) adds these layers:
 
 - **BrattyTerminal**: libghostty glue. One `SurfaceView` per pane (rendering, keyboard and the
   Korean IME fixes), config loading (Bratty defaults → your Ghostty config →
   `~/.config/bratty/config`) and live config reload.
+- **BrattyTokens**: design tokens. `ChromePalette` derives the app's colors from the terminal
+  theme.
 - **BrattyUI**: the window, the sidebar, splits, the hover actions over a turn, cards and
-  toasts, History, the bell's notification list, Settings and the cmux import. The sidebar,
+  toasts, History, the bell's notification list, the Dashboard, the right sidebar (each page implements
+  `SidePanelPage` and registers in `SidePanelPages`), Settings and the cmux import. The sidebar,
   the bell list and Settings are SwiftUI; the terminal path never touches it.
 
 ## Listening, not wrapping

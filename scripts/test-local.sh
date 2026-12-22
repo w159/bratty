@@ -47,6 +47,8 @@ if [ -d App/build/Bratty.app ]; then
     step perf       python3 App/scripts/perf_budget.py
   fi
 fi
+if [ -d App/build/Bratty.app ]; then step old-name scripts/check-old-name.sh App/build/Bratty.app
+else step old-name scripts/check-old-name.sh; fi
 if [ -f scripts/build-docs.py ]; then step docs python3 scripts/build-docs.py --check
 else echo "SKIP docs (scripts/build-docs.py not in this fork)"; fi
 

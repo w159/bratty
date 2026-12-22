@@ -35,6 +35,8 @@ private func animationKeys(_ layer: CALayer) -> [String] {
 @MainActor
 func checkBrand(_ r: Report, _ c: BrattyController) async {
     typealias C = BrattyTokens.Colors
+    // The built-in tokens (no theme loaded); `--theme` checks the themed ones.
+    BrattyTokens.ChromeTheme.shared.replace(light: nil, dark: nil)
     for dark in [false, true] {
         let side = dark ? "dark" : "light"
         let accent = C.accent.resolved(dark: dark).hex

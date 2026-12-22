@@ -99,7 +99,16 @@ func runEscIdle() async -> Int32 {
     r.check(String(format: "Esc (no hook, marker in the transcript): row idle within 1.5 s (%.2f s)", took),
             idle && !isRunning(p1) && { if case .running = p1.workspace!.display { return false }; return true }(), "\(p1.agent.state)")
     await sleepMs(200)
-    r.check("…spinner stopped", spinningViews(c) == 0, "spin \(spinningViews(c))")
+    do { func walk(_ v: NSView, _ path: String) {
+            if (v.layer?.sublayers ?? []).contains(where: { $0.animation(forKey: "spin") != nil }) {
+                print("DBG spin \(v.convert(v.bounds, to: nil)) hidden=\(v.isHiddenOrHasHiddenAncestor) alpha=\(v.alphaValue) win=\(v.window != nil) \(path)") }
+            for s in v.subviews { walk(s, path + "/" + String(describing: type(of: s)).prefix(60)) } }
+        walk(c.root.sidebarHost, "")
+        for ws in c.model.workspaces { let q = ws.panes[0]; let line: String = "DBG rows " + String(describing: ws.rowIndicator) + " busy=" + String(q.shellBusy) + " claude=" + String(q.runsClaude) + " p1=" + String(q.id == p1.id); print(line) } }
+    // The other workspace's shell is running a command (the test's sink), so its row spins: only those do.
+    let busyRows = c.model.workspaces.filter { if case .running = $0.rowIndicator { return true }; return false }
+    r.check("…spinner stopped", !busyRows.contains { $0 === p1.workspace } && spinningViews(c) == busyRows.count,
+            "spin \(spinningViews(c)) busy rows \(busyRows.count)")
     r.check("…no notification, no done ✓, nothing unread", c.notifier.postedCount == posted0 && c.model.notifications.count == notes0
             && p1.unread == 0 && p1.lastAlertAt == nil, "posted \(c.notifier.postedCount - posted0) notes \(c.model.notifications.count - notes0)")
     r.check("…the check is gone (nothing pending)", c.interruptChecks.isEmpty)

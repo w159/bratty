@@ -1,4 +1,5 @@
 import AppKit
+import BrattyTokens
 import SwiftUI
 
 // The sidebar's context menus as real `NSMenu`s: a SwiftUI `.contextMenu` cannot host a view, and
@@ -95,13 +96,13 @@ final class RowMenuCell: NSButton {
             color.setFill()
             NSBezierPath(roundedRect: bounds, xRadius: 6, yRadius: 6).fill()
         }
-        if hovered { fill(NSColor.selectedContentBackgroundColor.withAlphaComponent(0.25)) }
+        if hovered { fill(BrattyTokens.Colors.rowSelected.nsColor) }
         if let swatch = item.swatch {
             let dot = bounds.insetBy(dx: 4, dy: 4)  // 18 pt
             swatch.setFill()
             NSBezierPath(ovalIn: dot).fill()
             guard item.checked else { return }
-            NSColor.white.setStroke()
+            BrattyTokens.Colors.inkOnTint.nsColor.setStroke()
             let ring = NSBezierPath(ovalIn: dot.insetBy(dx: 1, dy: 1))
             ring.lineWidth = 1.5
             ring.stroke()
@@ -110,10 +111,10 @@ final class RowMenuCell: NSButton {
             let outline = NSBezierPath(ovalIn: dot.insetBy(dx: -1, dy: -1))
             outline.lineWidth = 1.5
             outline.stroke()
-            draw("checkmark", size: 9, weight: .bold, color: .white)
+            draw("checkmark", size: 9, weight: .bold, color: BrattyTokens.Colors.onAccent.nsColor)
         } else if let symbol = item.symbol {
-            if item.checked { fill(.controlAccentColor) }
-            draw(symbol, size: 15, weight: .regular, color: item.checked ? .white : .controlTextColor)
+            if item.checked { fill(BrattyTokens.Colors.accent.nsColor) }
+            draw(symbol, size: 15, weight: .regular, color: item.checked ? BrattyTokens.Colors.onAccent.nsColor : BrattyTokens.Colors.textPrimary.nsColor)
         }
     }
 

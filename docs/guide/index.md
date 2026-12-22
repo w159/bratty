@@ -25,7 +25,7 @@ Help me set up Bratty. Read https://raw.githubusercontent.com/w159/bratty/main/d
 ## What's in here
 
 - **Start**: [Install](install.md), then [Quick start](quick-start.md) for the first launch and five things to try.
-- **Using Bratty**: [Workspaces & panes](workspaces.md), every [shortcut](shortcuts.md), [configuration](configuration.md) and [Korean input](korean-input.md).
+- **Using Bratty**: [Workspaces & panes](workspaces.md), every [shortcut](shortcuts.md) and [configuration](configuration.md).
 - **Moving in**: how [Bratty compares to cmux](vs-cmux.md), and [moving over from cmux](from-cmux.md) in one click.
 - **Agents**: [Claude Code](claude-code.md) (status, rewind, History), [Codex](codex.md), [other agents](any-agent.md) and the [`bratty` CLI](cli.md).
 - **Reference**: [performance](performance.md), [privacy and every file Bratty writes](privacy.md), [troubleshooting](troubleshooting.md) and the [FAQ](faq.md).

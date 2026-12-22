@@ -16,7 +16,7 @@ body:
     attributes:
       label: Bratty version
       description: "Bratty menu > About Bratty, or `bratty --version` in a Bratty pane"
-      placeholder: "1.0.0"
+      placeholder: "1.1.0"
     validations:
       required: true
 

@@ -21,6 +21,11 @@ import BrattyTerminal
     func didClose()
 }
 
+/// Content that redraws when the theme or the terminal's background changes.
+@MainActor protocol ThemedContent {
+    func themeChanged(_ background: NSColor?)
+}
+
 extension Pane {
     /// What takes keyboard focus for this tab.
     var focusTarget: NSView { content?.focusView ?? surface }
@@ -43,6 +48,12 @@ extension BrattyController {
     }
 
     var contentPanes: [Pane] { model.workspaces.flatMap(\.panes).filter { $0.content != nil } }
+
+    func rethemeContentTabs() {
+        for pane in contentPanes {
+            (pane.content as? any ThemedContent)?.themeChanged(pane.surface.terminalBackground ?? runtime.background)
+        }
+    }
 
     /// Ask once before `panes` (about to go) take unsaved changes with them. `proceed` runs only
     /// on "discard".

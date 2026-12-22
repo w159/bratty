@@ -45,7 +45,7 @@
 //   bratty-apptest --e2e-hover     real Claude Code: the hover band, pill and × on each turn, see E2EHover.swift
 //   bratty-apptest --e2e-running   real Claude Code: ✎ / × on the turn Claude is still on, see E2ERunning.swift
 //   Also: --regressions, --real-window (CI only), --updater, --browser, --browser-shots D, --ssh-editor, --editor-shots D,
-//         --ssh-follow, --ssh-files, --ssh-files-ui, --remote-files-shots D, --esc-idle, --latency, --contrast-cost,
+//         --ssh-follow, --ssh-files, --ssh-files-ui, --remote-files-shots D, --files-page, --files-page-shots D, --esc-idle, --latency, --contrast-cost,
 //         --settings-shots D, --bell-shots D, --feedback-shots D, --polish-shots D. An unknown --flag exits 2 with this list.
 //
 // Needs (set by App/scripts/apptest.sh): BRATTY_HEADLESS=1, BRATTY_STATE_DIR,
@@ -66,6 +66,11 @@ if (ProcessInfo.processInfo.environment["BRATTY_STATE_DIR"] ?? "").isEmpty {
     exit(2)
 }
 
+// Nor the user's config or agent folders (a direct --settings run once overwrote ~/.config/bratty/config).
+if let problem = unsafeHarnessPath() {
+    print("bratty-apptest: \(problem) (App/scripts/apptest.sh sets it)")
+    exit(2)
+}
 // Same clean pane environment as the app (before ghostty_init, see sanitizeInheritedEnvironment).
 BrattyController.sanitizeInheritedEnvironment()
 // --security: variables Hide secrets is checked against (made-up values; ghostty_init below sees them).
@@ -138,7 +143,15 @@ final class Delegate: NSObject, NSApplicationDelegate {
                 code = await runContrastCost()
             } else if let i = args.firstIndex(of: "--remote-files-shots") {
                 let dir = i + 1 < args.count ? args[i + 1] : "/tmp/bratty-scratch/files-shots"
-                code = await runRemoteFilesShots(URL(fileURLWithPath: dir))
+                code = await runFilesPageShots(URL(fileURLWithPath: dir))
+            } else if args.contains("--files-page") {
+                code = await runFilesPage()
+            } else if let i = args.firstIndex(of: "--files-page-shots"), i + 1 < args.count {
+                code = await runFilesPageShots(URL(fileURLWithPath: args[i + 1]))
+            } else if let i = args.firstIndex(of: "--side-panel-shots"), i + 1 < args.count {
+                code = await runSidePanel(shots: URL(fileURLWithPath: args[i + 1]))
+            } else if args.contains("--side-panel") {
+                code = await runSidePanel()
             } else if args.contains("--contrast") {
                 code = await runContrast()
             } else if let i = args.firstIndex(of: "--contrast-matrix"), i + 1 < args.count {
@@ -155,6 +168,8 @@ final class Delegate: NSObject, NSApplicationDelegate {
                 code = await runBrowserShots(URL(fileURLWithPath: args[i + 1]))
             } else if args.contains("--ssh-editor") {
                 code = await runSSHEditor()
+            } else if let i = args.firstIndex(of: "--content-shots"), i + 1 < args.count {
+                code = await runContentShots(URL(fileURLWithPath: args[i + 1]))
             } else if let i = args.firstIndex(of: "--editor-shots"), i + 1 < args.count {
                 code = await runEditorShots(URL(fileURLWithPath: args[i + 1]))
             } else if args.contains("--ssh-follow") {
@@ -179,10 +194,28 @@ final class Delegate: NSObject, NSApplicationDelegate {
                 code = runIconBuild()
             } else if let i = args.firstIndex(of: "--icon-shots") {
                 code = await runIconShots(i + 1 < args.count ? URL(fileURLWithPath: args[i + 1]) : nil)
+            } else if let i = args.firstIndex(of: "--gallery-shots"), i + 1 < args.count {
+                code = await runGalleryShots(URL(fileURLWithPath: args[i + 1]))
             } else if let i = args.firstIndex(of: "--settings-shots"), i + 1 < args.count {
                 code = await runSettingsShots(URL(fileURLWithPath: args[i + 1]))
             } else if let i = args.firstIndex(of: "--cmux-real"), i + 1 < args.count {
                 code = await runCmuxReal(URL(fileURLWithPath: args[i + 1]))
+            } else if let i = args.firstIndex(of: "--dashboard-shots"), i + 1 < args.count {
+                code = await runDashboardShots(URL(fileURLWithPath: args[i + 1]))
+            } else if args.contains("--dashboard") {
+                code = await runDashboard()
+            } else if let i = args.firstIndex(of: "--agent-setup-shots"), i + 1 < args.count {
+                code = await runAgentSetupShots(URL(fileURLWithPath: args[i + 1]))
+            } else if args.contains("--agent-setup") {
+                code = await runAgentSetup()
+            } else if let i = args.firstIndex(of: "--inspector-shots"), i + 1 < args.count {
+                code = await runInspectorShots(URL(fileURLWithPath: args[i + 1]))
+            } else if args.contains("--inspector") {
+                code = await runInspector()
+            } else if args.contains("--theme") {
+                code = await runTheme()
+            } else if let i = args.firstIndex(of: "--theme-shots"), i + 1 < args.count {
+                code = await runThemeShots(URL(fileURLWithPath: args[i + 1]))
             } else if args.contains("--bell") {
                 code = await runBell()
             } else if let i = args.firstIndex(of: "--bell-shots"), i + 1 < args.count {
@@ -240,13 +273,13 @@ final class Delegate: NSObject, NSApplicationDelegate {
 
 /// Every dispatched mode, for the unknown-flag message. Keep in step with the chain above.
 let modeNames = """
-    --agent-manager --agent-sync --agents --attention --bell --bell-shots --big --browser --browser-shots --browser-ssh --cmux-real --codex --codex-real \
+    --agent-manager --agent-setup --agent-setup-shots --agent-sync --dashboard --dashboard-shots --agents --attention --bell --bell-shots --big --browser --browser-shots --browser-ssh --cmux-real --codex --codex-real --content-shots \
     --codex-real-restore --codex-restore --command-finished --compat --context-fill --contrast --contrast-cost --contrast-matrix --e2e --e2e-bench \
-    --e2e-hover --e2e-running --editor-shots --esc-idle --feedback-shots --gpu-idle --hero --icon-build --icon-shots --images \
+    --e2e-hover --e2e-running --editor-shots --esc-idle --feedback-shots --files-page --files-page-shots --gallery-shots --gpu-idle --hero --icon-build --icon-shots --images --inspector --inspector-shots \
     --latency --new-workspace-dir --new-workspace-dir-restore --newuser --pane-tabs --pane-tabs-restore --parity \
     --polish-shots --power --readme --readme-light --real-window --regressions --remote-files-shots --restore --rewind \
-    --row-shots --screenshots --scrollback --scrollback-restore --security --settings --settings-shots --sidebar \
-    --ssh-editor --ssh-files --ssh-files-ui --ssh-follow --status-extras --status-extras-shots --titlebar --tmux --updater --web-extensions \
+    --row-shots --screenshots --scrollback --scrollback-restore --security --settings --settings-shots --side-panel --side-panel-shots --sidebar \
+    --ssh-editor --ssh-files --ssh-files-ui --ssh-follow --status-extras --status-extras-shots --theme --theme-shots --titlebar --tmux --updater --web-extensions \
     --zoom-clear-reorder (no flag: the main pass)
     """
 

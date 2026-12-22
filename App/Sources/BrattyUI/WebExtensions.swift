@@ -1,5 +1,6 @@
 import AppKit
 import os
+import BrattyTokens
 import SwiftUI
 import UniformTypeIdentifiers
 @preconcurrency import WebKit
@@ -617,15 +618,15 @@ struct WebExtensionsView: View {
             Toggle("Browser extensions", isOn: Binding(get: { model.isEnabled }, set: { model.setEnabled($0) }))
             Text(WebExtensions.warning + " Changes to the main switch apply to new browser tabs. "
                  + WebExtensions.hostTabNote)
-                .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                .font(.callout).foregroundStyle(BrattyTokens.Colors.textSecondary.color).fixedSize(horizontal: false, vertical: true)
             if let notice = model.reloadNotice {
-                Text(notice).font(.callout).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
+                Text(notice).font(.callout).foregroundStyle(BrattyTokens.Colors.warning.color).fixedSize(horizontal: false, vertical: true)
             }
             ForEach(model.records) { record in
                 Divider()
                 HStack {
                     Text(record.name).bold()
-                    Text(record.version).foregroundStyle(.secondary)
+                    Text(record.version).foregroundStyle(BrattyTokens.Colors.textSecondary.color)
                     Spacer()
                     Toggle("On", isOn: Binding(get: { record.enabled }, set: { model.setEnabled($0, id: record.id) }))
                     Button("Remove") {
@@ -637,11 +638,11 @@ struct WebExtensionsView: View {
                 Text(WebExtensions.describe(record))
                     .font(.caption).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
                 if let error = model.loadErrors[record.id] {
-                    Text(error).font(.caption).foregroundStyle(.red)
+                    Text(error).font(.caption).foregroundStyle(BrattyTokens.Colors.stateFailed.color)
                 }
             }
             Button("Install from Folder or Zip...") { choose() }
-            if let failure { Text(failure).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true) }
+            if let failure { Text(failure).foregroundStyle(BrattyTokens.Colors.stateFailed.color).fixedSize(horizontal: false, vertical: true) }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }

@@ -61,7 +61,7 @@
 
 ### SSH
 
-- **Remote files.** When a pane runs `ssh`, a file panel opens beside it over the same login. Browse, upload, download, rename, delete, and edit files in a tab.
+- **Files.** A file tree in the right sidebar for the pane's folder, on this Mac or over the pane's `ssh` login. Preview, edit, upload, download, rename and delete.
 - **Links through the host.** A link clicked in an `ssh` pane opens in a Bratty browser tab that reaches the network, and the host's localhost, through that pane's connection.
 - **New tabs follow.** A split or tab opened from an `ssh` pane connects to the same host.
 
@@ -76,11 +76,13 @@ tmux sessions started from a pane are listed under its workspace, with Watch (re
 
 <img src="assets/screenshots/launcher.png" alt="The sidebar with a tmux line under a workspace, and the launcher menu's items" width="800">
 
-### Settings > Agents
+### Agent Setup and Dashboard
 
-One manager for Claude Code, Codex, omp and pi: a side-by-side table of MCP servers, skills, custom agents, hooks and plugins, with copy and sync between agents. Changes are previewed, and nothing runs or is written until you confirm.
+**View > Dashboard** (`⇧⌘O`) shows the agents at work, your repositories, past sessions and tasks. Its Agent Setup page is one list of skills, agents, hooks, MCP servers, plugins and settings across claude, codex, omp and pi, with a shared library, copy and sync.
 
-<img src="assets/screenshots/settings-agents.png" alt="The table in Settings > Agents comparing what claude, codex, omp and pi have" width="700">
+### Right sidebar
+
+`⌥⌘R` opens six pages that follow the focused pane: Files (`⌥⌘F`), Changes, Steps, Session info, Terminals and Board.
 
 ### Settings
 
@@ -136,7 +138,9 @@ A `keybind` line in your Ghostty config overrides these.
 | copy the last reply as markdown | `⌥⌘C` |
 | find in scrollback | `⌘F` |
 | new browser tab | `⌥⌘B` |
-| show or hide Remote Files | `⌥⌘F` |
+| show or hide Files | `⌥⌘F` |
+| show or hide the right sidebar | `⌥⌘R` |
+| Dashboard | `⇧⌘O` |
 | toggle the sidebar | `⌃⌘S` |
 | Settings | `⌘,` |
 
@@ -144,7 +148,7 @@ All of them: [docs/guide/shortcuts.md](docs/guide/shortcuts.md).
 
 ## Privacy
 
-Bratty has no telemetry, no crash reporting and no background update check. The network is used by what you do: Check for Updates reads this repository's latest release, browser tabs load the pages you open, Remote Files talks to your `ssh` host, and the programs you run do what they do. Every file Bratty writes, and how to remove it, is listed in [Privacy and files on disk](docs/guide/privacy.md).
+Bratty has no telemetry, no crash reporting and no background update check. The network is used by what you do: Check for Updates reads this repository's latest release, browser tabs load the pages you open, the Files page and tmux rows talk to your `ssh` host, git fetch, pull and push run when you ask (or every 15 minutes if you turn that on), and the programs you run do what they do. Every file Bratty writes, and how to remove it, is listed in [Privacy and files on disk](docs/guide/privacy.md).
 
 ## Limits
 
@@ -154,10 +158,6 @@ Bratty has no telemetry, no crash reporting and no background update check. The 
 - tmux sessions are listed for this Mac only, not for `ssh` hosts.
 - While a host's browser tab is open, other programs on this Mac can use the same connection.
 - Edit, remove and undo of a sent prompt work with Claude Code only.
-
-## Moving from lmux
-
-lmux cannot update itself to Bratty, so install Bratty by hand once. At its first start Bratty copies your lmux settings, layout, history and terminal config, and leaves lmux's files as they are. Quit lmux first: while it is running, Bratty asks you to quit it, or to start without copying. Details are in [Privacy and files on disk](docs/guide/privacy.md#coming-from-lmux).
 
 ## Build from source
 
@@ -174,7 +174,7 @@ Tests and the ground rules are in [CONTRIBUTING.md](CONTRIBUTING.md). Report sec
 
 ## Credits
 
-Bratty began as a fork of [lmux](https://github.com/sooftware/lmux) by Soohwan Kim, under the MIT license, and is now developed independently. It is built on [Ghostty](https://github.com/ghostty-org/ghostty), and the layout idea comes from [cmux](https://github.com/manaflow-ai/cmux).
+Bratty began as a fork of an MIT-licensed project by Soohwan Kim (see [LICENSE](LICENSE)) and is now developed independently. It is built on [Ghostty](https://github.com/ghostty-org/ghostty), and the layout idea comes from [cmux](https://github.com/manaflow-ai/cmux).
 
 ## License
 

@@ -10,7 +10,7 @@ Walk the person through it step by step. Ask before changing any file, show them
 - One window: a sidebar of **workspaces** (like tabs), each holding one or more **panes** (splits in any direction).
 - It shows each agent's state per pane (running, needs you, done, failed), lets the user take back a Claude Code turn, and resumes every Claude Code and Codex session after a relaunch.
 - It never wraps `claude` or `codex`. It listens to their hooks and reads the files they already write. `✎`, `×` and `⌘Z` drive Claude Code's own rewind menu in the running `claude`; Bratty never edits a transcript.
-- No telemetry, no crash reports and no background network activity. Bratty uses the network only when the user asks: **Check for Updates...** reads this repository's latest release, a browser tab loads the pages the user opens, and Remote Files talks to the host a pane is already connected to over ssh.
+- No telemetry, no crash reports and no background network activity. Bratty uses the network only when the user asks (browser tabs, `ssh`, git fetch, pull and push; fetch every 15 minutes only if turned on in the Dashboard): **Check for Updates...** reads this repository's latest release, a browser tab loads the pages the user opens, and Remote Files talks to the host a pane is already connected to over ssh.
 
 ## Requirements
 
@@ -48,6 +48,8 @@ Ask the user to run `claude` in an Bratty pane and send a prompt. The sidebar ro
 | jump to the agent that needs you | `⇧⌘J` |
 | latest unread | `⇧⌘U` |
 | History (search past sessions) | `⇧⌘H` |
+| Dashboard | `⇧⌘O` |
+| right sidebar / its Files page | `⌥⌘R` / `⌥⌘F` |
 | copy / edit & resend / remove a turn | hover it, then `⧉` / `✎` / `×` |
 | copy last reply as markdown | `⌥⌘C` |
 | undo the prompt just sent | `⌘Z` while the "Sent to …" toast is up |
@@ -98,4 +100,4 @@ The commands, flags, JSON fields, exit codes and the socket protocol are in [doc
 ## Links
 
 - Docs: https://github.com/w159/bratty#readme
-- Source and issues: https://github.com/w159/bratty (Bratty began as lmux, by Soohwan Kim: https://github.com/sooftware/lmux)
+- Source and issues: https://github.com/w159/bratty (Bratty began as a fork of an MIT-licensed project by Soohwan Kim, see LICENSE)

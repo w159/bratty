@@ -134,6 +134,9 @@ final class GestureWebView: WKWebView {
     /// A work site was already opened outside without a user's input.
     private var openedByPage = false
     private var rules: WKContentRuleList?
+    /// The workspace the tab is in, for the start page's recent pages and servers.
+    var workspaceKey = ""
+    var workspaceFolders: [String] = []
     private var refused: String?
 
     /// A host's tab brings that host's data store and the "via" badge.
@@ -159,6 +162,7 @@ final class GestureWebView: WKWebView {
         web.uiDelegate = self
         webView = web
         browserView.install(web)
+        browserView.start.open = { [weak self] in self?.load($0) }
         browserView.via = via
         browserView.more.target = self
         browserView.more.action = #selector(showPageMenu)
@@ -168,11 +172,19 @@ final class GestureWebView: WKWebView {
         browserView.forward.action = #selector(goForward)
         browserView.reload.target = self
         browserView.reload.action = #selector(reloadOrStop)
+        browserView.tryAgain.target = self
+        browserView.tryAgain.action = #selector(reloadOrStop)
         browserView.retryHTTPS.target = self
         browserView.retryHTTPS.action = #selector(tryHTTPS)
         browserView.address.target = self
         browserView.address.action = #selector(submitAddress)
         browserView.address.delegate = self
+        browserView.findBar.search = { [weak self] in self?.find($0, backwards: $1) }
+        browserView.findBar.close = { [weak self] in
+            guard let self else { return }
+            browserView.showFind(false)
+            if let web = webView { browserView.window?.makeFirstResponder(web) }
+        }
         browserView.onKey = { [weak self] in self?.handleKey($0) ?? false }
         func watch<V>(_ path: KeyPath<WKWebView, V>) {
             observers.append(web.observe(path) { [weak self] _, _ in MainActor.assumeIsolated { self?.sync() } })
@@ -276,6 +288,8 @@ final class GestureWebView: WKWebView {
         // Refused here too: WebKit runs some schemes without asking the delegate.
         guard BrowserPolicy.decide(url, mainFrame: true, linkClicked: false) == .allow else { return block(url) }
         clearError()
+        // The first page: keep the themed cover until it has painted.
+        browserView.start.blank = true
         appData = url.scheme?.lowercased() == "data" ? url : nil
         webView?.load(URLRequest(url: url))
     }
@@ -307,9 +321,30 @@ final class GestureWebView: WKWebView {
         if let url = parts.url { load(url, trusted: failedTrusted) }
     }
 
-    /// ⌘L, ⌘R, ⌘[, ⌘] while this tab has the keyboard (BrowserView checks that).
+    private func find(_ text: String, backwards: Bool) {
+        let configuration = WKFindConfiguration()
+        configuration.backwards = backwards
+        configuration.wraps = true
+        webView?.find(text, configuration: configuration) { [weak self] result in
+            self?.browserView.findBar.found(result.matchFound || text.isEmpty)
+        }
+    }
+
+    /// Fills the start page; servers are looked up off the main thread.
+    func refreshStartPage() {
+        let key = workspaceKey, folders = workspaceFolders, local = via == nil
+        browserView.start.show(servers: [], recent: RecentPages.list(key))
+        guard local else { return }
+        Task { [weak self] in
+            let servers = await Task.detached { LocalServers.find(folders: folders) }.value
+            self?.browserView.start.show(servers: servers, recent: RecentPages.list(key))
+        }
+    }
+
+    /// ⌘F, ⌘L, ⌘R, ⌘[, ⌘] while this tab has the keyboard (BrowserView checks that).
     private func handleKey(_ key: String) -> Bool {
         switch key {
+        case "f": browserView.showFind(true)
         case "l": focusAddress()
         case "r": reloadOrStop()
         case "[": goBack()
@@ -324,7 +359,7 @@ final class GestureWebView: WKWebView {
     private func sync() {
         guard let webView else { return }
         let v = browserView
-        if v.address.currentEditor() == nil { v.address.stringValue = currentURL?.absoluteString ?? "" }
+        if v.address.currentEditor() == nil { v.showAddress(currentURL?.absoluteString ?? "") }
         v.back.isEnabled = webView.canGoBack || (failedURL != nil && webView.url != nil)
         v.forward.isEnabled = webView.canGoForward
         v.setLoading(webView.isLoading, progress: webView.estimatedProgress)
@@ -351,7 +386,7 @@ final class GestureWebView: WKWebView {
     private func showError(_ reason: String, _ url: URL?) {
         failedURL = url
         failedTrusted = false
-        browserView.showError(reason, offerHTTPS: url?.scheme?.lowercased() == "http" && reason != Self.noDownloads)
+        browserView.showError(reason, offerHTTPS: url?.scheme?.lowercased() == "http" && reason != Self.noDownloads, url: url)
         sync()
     }
 
@@ -399,7 +434,19 @@ final class GestureWebView: WKWebView {
         }
     }
 
-    func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) { stall?.cancel() }
+    func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+        stall?.cancel()
+        // A moment for the first paint, then uncover.
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(150))
+            self?.browserView.start.isHidden = true
+        }
+    }
+
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        browserView.start.isHidden = true
+        if let url = webView.url, LinkRules.isWeb(url), via == nil { RecentPages.add(url, title: webView.title ?? "", to: workspaceKey) }
+    }
 
     // MARK: WebKit
 
@@ -503,14 +550,18 @@ final class GestureWebView: WKWebView {
     }
 }
 
-/// Toolbar, progress bar, page and error page.
+/// Toolbar, progress line, find bar, page, start page and error page, in the theme's colors.
 final class BrowserView: FlippedView {
-    static let barHeight: CGFloat = 36
-    let back = BrowserView.button("chevron.left", "Back (⌘[)")
-    let forward = BrowserView.button("chevron.right", "Forward (⌘])")
-    let reload = BrowserView.button("arrow.clockwise", "Reload (⌘R)")
+    static let barHeight: CGFloat = 40
+    let back = ThemedButton(symbol: "chevron.left", label: "Back (⌘[)")
+    let forward = ThemedButton(symbol: "chevron.right", label: "Forward (⌘])")
+    let reload = ThemedButton(symbol: "arrow.clockwise", label: "Reload (⌘R)")
     let address = AddressField()
-    let more = BrowserView.button("ellipsis.circle", "Page Menu")
+    let more = ThemedButton(symbol: "ellipsis", label: "Page Menu")
+    let findBar = PageFindBar()
+    let start = BrowserStartPage(frame: .zero)
+    private let lock = NSImageView()
+    private var fieldRect = NSRect.zero
     private let badge = NSTextField(labelWithString: "")
     /// The host a tab goes through ("via host" beside the address); nil: an ordinary tab.
     var via: String? {
@@ -522,8 +573,11 @@ final class BrowserView: FlippedView {
     }
     let progress = NSBox()
     let errorPage = FlippedView()
+    private let errorTitle = NSTextField(labelWithString: "This page can’t be opened")
+    private let errorHost = NSTextField(labelWithString: "")
     let errorLabel = NSTextField(wrappingLabelWithString: "")
-    let retryHTTPS = NSButton(title: "Try https", target: nil, action: nil)
+    let retryHTTPS = ThemedButton(title: "Try https")
+    let tryAgain = ThemedButton(title: "Try Again", look: .prominent)
     /// The error page's own buttons (a host tab without a connection).
     private(set) var choiceButtons: [NSButton] = []
     private var choices: [LinkChoice] = []
@@ -533,41 +587,89 @@ final class BrowserView: FlippedView {
 
     init() {
         super.init(frame: .zero)
-        address.placeholderString = "Search or enter address"
-        address.bezelStyle = .roundedBezel
+        address.setThemedPlaceholder("Search or enter address")
+        address.isBordered = false
+        address.drawsBackground = false
+        address.focusRingType = .none
+        address.font = BrattyTokens.Typography.field.nsFont
+        address.textColor = BrattyTokens.Colors.textPrimary.nsColor
         address.usesSingleLineMode = true
         address.lineBreakMode = .byTruncatingTail
         address.cell?.isScrollable = true
         address.cell?.sendsActionOnEndEditing = false
         address.setAccessibilityLabel("Address")
+        address.onFocus = { [weak self] in self?.needsDisplay = true }
         progress.boxType = .custom
         progress.borderWidth = 0
-        progress.fillColor = .controlAccentColor
+        progress.fillColor = BrattyTokens.Colors.accent.nsColor
         progress.isHidden = true
-        errorLabel.alignment = .center
-        errorLabel.textColor = .secondaryLabelColor
+        errorTitle.font = BrattyTokens.Typography.pageTitle.nsFont
+        errorTitle.textColor = BrattyTokens.Colors.textPrimary.nsColor
+        errorHost.font = BrattyTokens.Typography.body.nsFont
+        errorHost.textColor = BrattyTokens.Colors.textSecondary.nsColor
+        errorHost.lineBreakMode = .byTruncatingMiddle
+        errorLabel.textColor = BrattyTokens.Colors.textTertiary.nsColor
+        errorLabel.font = BrattyTokens.Typography.body.nsFont
+        for label in [errorTitle, errorHost, errorLabel] { label.alignment = .center }
         errorPage.isHidden = true
-        errorPage.addSubview(errorLabel)
-        errorPage.addSubview(retryHTTPS)
-        badge.font = .systemFont(ofSize: 11)
-        badge.textColor = .secondaryLabelColor
+        for v in [errorTitle, errorHost, errorLabel, tryAgain, retryHTTPS] as [NSView] { errorPage.addSubview(v) }
+        badge.font = BrattyTokens.Typography.rowMeta.nsFont
+        badge.textColor = BrattyTokens.Colors.textSecondary.nsColor
         badge.lineBreakMode = .byTruncatingMiddle
-        for v in [back, forward, reload, address, badge, more, errorPage, progress] as [NSView] { addSubview(v) }
+        findBar.isHidden = true
+        for v in [back, forward, reload, lock, address, badge, more, start, errorPage, findBar, progress] as [NSView] { addSubview(v) }
     }
     required init?(coder: NSCoder) { fatalError() }
 
-    private static func button(_ symbol: String, _ label: String) -> NSButton {
-        let b = NSButton(image: NSImage(systemSymbolName: symbol, accessibilityDescription: label)!, target: nil, action: nil)
-        b.isBordered = false
-        b.toolTip = label
-        b.setAccessibilityLabel(label)
-        return b
-    }
-
     func install(_ web: NSView) {
         page = web
-        addSubview(web, positioned: .below, relativeTo: errorPage)
+        addSubview(web, positioned: .below, relativeTo: start)
+        underPage()
         needsLayout = true
+    }
+
+    /// What shows behind a page that has not painted.
+    private func underPage() {
+        guard let web = page as? WKWebView else { return }
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            web.underPageBackgroundColor = NSColor(cgColor: BrattyTokens.Colors.windowBackground.nsColor.cgColor)
+        }
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        retheme()
+    }
+
+    func retheme() {
+        underPage()
+        showAddress(address.stringValue)
+        for v in [self, start, back, forward, reload, more] as [NSView] { v.needsDisplay = true }
+    }
+
+    /// The lock and the host stand out; the rest of the address is quiet.
+    func showAddress(_ text: String) {
+        let url = URL(string: text)
+        let secure = url?.scheme?.lowercased() == "https"
+        let symbol = text.isEmpty ? "magnifyingglass" : secure ? "lock.fill" : "globe"
+        lock.image = NSImage(systemSymbolName: symbol, accessibilityDescription: secure ? "Secure" : "Address")
+        lock.contentTintColor = (secure ? BrattyTokens.Colors.textSecondary : BrattyTokens.Colors.textTertiary).nsColor
+        guard address.currentEditor() == nil else { return }
+        let p = NSMutableParagraphStyle()
+        p.lineBreakMode = .byTruncatingTail
+        let out = NSMutableAttributedString(string: text, attributes: [
+            .font: BrattyTokens.Typography.field.nsFont, .paragraphStyle: p,
+            .foregroundColor: (url?.host == nil ? BrattyTokens.Colors.textPrimary : BrattyTokens.Colors.textTertiary).nsColor])
+        if let host = url?.host, let range = text.range(of: host, options: .caseInsensitive) {
+            out.addAttribute(.foregroundColor, value: BrattyTokens.Colors.textPrimary.nsColor, range: NSRange(range, in: text))
+        }
+        address.attributedStringValue = out
+    }
+
+    func showFind(_ on: Bool) {
+        findBar.isHidden = !on
+        needsLayout = true
+        if on { findBar.focus() }
     }
 
     func setLoading(_ loading: Bool, progress value: Double) {
@@ -580,16 +682,20 @@ final class BrowserView: FlippedView {
         needsLayout = true
     }
 
-    func showError(_ reason: String?, offerHTTPS: Bool, choices: [LinkChoice] = []) {
+    func showError(_ reason: String?, offerHTTPS: Bool, choices: [LinkChoice] = [], url: URL? = nil) {
         choiceButtons.forEach { $0.removeFromSuperview() }
         self.choices = choices
         choiceButtons = choices.enumerated().map { i, choice in
-            let button = NSButton(title: choice.title, target: self, action: #selector(choose(_:)))
+            let button = ThemedButton(title: choice.title, look: i == 0 ? .prominent : .bordered)
+            button.target = self
+            button.action = #selector(choose(_:))
             button.tag = i
             errorPage.addSubview(button)
             return button
         }
         errorLabel.stringValue = reason ?? ""
+        errorHost.stringValue = url?.host.map { host in url?.port.map { "\(host):\($0)" } ?? host } ?? ""
+        tryAgain.isHidden = !choices.isEmpty || url.map(LinkRules.isWeb) != true
         errorPage.isHidden = reason == nil
         page?.isHidden = reason != nil
         retryHTTPS.isHidden = !offerHTTPS
@@ -604,37 +710,62 @@ final class BrowserView: FlippedView {
         super.layout()
         let w = bounds.width, h = Self.barHeight
         for (i, b) in [back, forward, reload].enumerated() {
-            b.frame = NSRect(x: 6 + CGFloat(i) * 28, y: (h - 24) / 2, width: 24, height: 24)
+            b.frame = NSRect(x: 8 + CGFloat(i) * 28, y: (h - 26) / 2, width: 26, height: 26)
         }
+        more.frame = NSRect(x: w - 34, y: (h - 26) / 2, width: 26, height: 26)
         let badgeWidth = via == nil ? 0 : min(160, ceil(badge.intrinsicContentSize.width))
-        address.frame = NSRect(x: 96, y: (h - 22) / 2, width: max(0, w - 134 - (via == nil ? 0 : badgeWidth + 6)), height: 22)
-        badge.frame = NSRect(x: address.frame.maxX + 6, y: (h - 15) / 2, width: badgeWidth, height: 15)
-        more.frame = NSRect(x: w - 30, y: (h - 24) / 2, width: 24, height: 24)
+        let left: CGFloat = 100, right = w - 42 - (via == nil ? 0 : badgeWidth + 6)
+        let width = max(0, min(680, right - left))
+        // Centered in the tab when there is room, else between the buttons.
+        let x = min(max(left, (w - width) / 2), max(left, right - width))
+        fieldRect = NSRect(x: x, y: (h - 28) / 2, width: width, height: 28)
+        lock.frame = NSRect(x: x + 9, y: (h - 13) / 2, width: 13, height: 13)
+        address.frame = NSRect(x: x + 28, y: (h - 16) / 2, width: max(0, width - 36), height: 16)
+        badge.frame = NSRect(x: fieldRect.maxX + 6, y: (h - 15) / 2, width: badgeWidth, height: 15)
         progress.frame = NSRect(x: 0, y: h - 2, width: w * fraction, height: 2)
-        let body = NSRect(x: 0, y: h, width: w, height: max(0, bounds.height - h))
+        let find: CGFloat = findBar.isHidden ? 0 : PageFindBar.height
+        findBar.frame = NSRect(x: 0, y: h, width: w, height: find)
+        let body = NSRect(x: 0, y: h + find, width: w, height: max(0, bounds.height - h - find))
         page?.frame = body
+        start.frame = body
         errorPage.frame = body
-        let textWidth = max(0, min(420, w - 40))
-        let textHeight = errorLabel.sizeThatFits(NSSize(width: textWidth, height: 1000)).height
-        let top = max(20, body.height / 3)
-        errorLabel.frame = NSRect(x: (w - textWidth) / 2, y: top, width: textWidth, height: textHeight)
-        retryHTTPS.sizeToFit()
-        retryHTTPS.frame.origin = NSPoint(x: (w - retryHTTPS.frame.width) / 2, y: top + textHeight + 12)
+        let textWidth = max(0, min(440, w - 48))
+        var y = max(24, body.height * 0.2)
+        for (label, gap) in [(errorTitle, 10.0), (errorHost, 6.0), (errorLabel, 20.0)] {
+            guard !label.stringValue.isEmpty else { continue }
+            let height = label.sizeThatFits(NSSize(width: textWidth, height: 1000)).height
+            label.frame = NSRect(x: (w - textWidth) / 2, y: y, width: textWidth, height: height)
+            y += height + gap
+        }
+        let row = [tryAgain, retryHTTPS].filter { !$0.isHidden }
+        row.forEach { $0.sizeToFit() }
+        var rx = (w - row.reduce(-8) { $0 + $1.frame.width + 8 }) / 2
+        for button in row {
+            button.setFrameOrigin(NSPoint(x: rx, y: y))
+            rx += button.frame.width + 8
+        }
+        if !row.isEmpty { y += 32 }
         // Stacked: a host name can make a title wide.
-        var y = top + textHeight + 12
         for button in choiceButtons {
             button.sizeToFit()
             let width = min(button.frame.width, max(0, w - 16))
             button.frame = NSRect(x: (w - width) / 2, y: y, width: width, height: button.frame.height)
             y += button.frame.height + 8
         }
+        needsDisplay = true
     }
 
     override func draw(_ dirtyRect: NSRect) {
-        NSColor.windowBackgroundColor.setFill()
+        BrattyTokens.Colors.windowBackground.nsColor.setFill()
         bounds.intersection(dirtyRect).fill()
-        NSColor.separatorColor.setFill()
-        NSRect(x: 0, y: Self.barHeight - 1, width: bounds.width, height: 1).fill()
+        let field = NSBezierPath(roundedRect: fieldRect.insetBy(dx: 0.5, dy: 0.5),
+                                 xRadius: BrattyTokens.Radius.field, yRadius: BrattyTokens.Radius.field)
+        BrattyTokens.Colors.fieldBackground.nsColor.setFill()
+        field.fill()
+        (address.currentEditor() == nil ? BrattyTokens.Colors.border : BrattyTokens.Colors.focusRing).nsColor.setStroke()
+        field.stroke()
+        BrattyTokens.Colors.separator.nsColor.setFill()
+        NSRect(x: 0, y: Self.barHeight - 1, width: bounds.width, height: 1).fill(using: .sourceOver)
     }
 
     /// Ahead of the menu, and only while this tab has the keyboard: the terminal keeps these keys.
@@ -648,12 +779,98 @@ final class BrowserView: FlippedView {
     }
 }
 
+/// Find in page: Return for the next match, Escape to close.
+final class PageFindBar: FlippedView, NSTextFieldDelegate {
+    static let height: CGFloat = 34
+    var search: (String, Bool) -> Void = { _, _ in }
+    var close: () -> Void = {}
+    private let field = NSTextField()
+    private let status = NSTextField(labelWithString: "")
+    private let previous = ThemedButton(symbol: "chevron.up", label: "Previous Match")
+    private let next = ThemedButton(symbol: "chevron.down", label: "Next Match")
+    private let done = ThemedButton(symbol: "xmark", label: "Close Find Bar")
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        field.setThemedPlaceholder("Find in page")
+        field.isBordered = false
+        field.drawsBackground = false
+        field.focusRingType = .none
+        field.font = BrattyTokens.Typography.field.nsFont
+        field.textColor = BrattyTokens.Colors.textPrimary.nsColor
+        field.delegate = self
+        status.font = BrattyTokens.Typography.rowMeta.nsFont
+        status.textColor = BrattyTokens.Colors.textTertiary.nsColor
+        for b in [previous, next, done] { b.target = self; b.action = #selector(pressed(_:)) }
+        for v in [field, status, previous, next, done] as [NSView] { addSubview(v) }
+    }
+    required init?(coder: NSCoder) { fatalError() }
+
+    func focus() {
+        window?.makeFirstResponder(field)
+        field.selectText(nil)
+    }
+    func found(_ yes: Bool) { status.stringValue = yes ? "" : "No matches" }
+
+    @objc private func pressed(_ sender: NSButton) {
+        if sender === done { close() } else { search(field.stringValue, sender === previous) }
+    }
+
+    func controlTextDidChange(_ notification: Notification) { search(field.stringValue, false) }
+
+    func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
+        if selector == #selector(cancelOperation(_:)) { close(); return true }
+        if selector == #selector(insertNewline(_:)) { search(field.stringValue, false); return true }
+        return false
+    }
+
+    override func layout() {
+        super.layout()
+        let w = bounds.width
+        for (i, b) in [done, next, previous].enumerated() { b.frame = NSRect(x: w - 34 - CGFloat(i) * 28, y: 4, width: 26, height: 26) }
+        status.frame = NSRect(x: w - 180, y: 10, width: 84, height: 14)
+        field.frame = NSRect(x: 16, y: 9, width: max(0, w - 204), height: 16)
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        BrattyTokens.Colors.fieldBackground.nsColor.setFill()
+        bounds.fill()
+        BrattyTokens.Colors.separator.nsColor.setFill()
+        NSRect(x: 0, y: bounds.height - 1, width: bounds.width, height: 1).fill(using: .sourceOver)
+    }
+}
+
+extension NSTextField {
+    /// The system's placeholder gray follows the appearance, not the theme: unreadable on themed fields.
+    func setThemedPlaceholder(_ text: String) {
+        placeholderAttributedString = NSAttributedString(string: text, attributes: [
+            .foregroundColor: BrattyTokens.Colors.textTertiary.nsColor,
+            .font: font ?? BrattyTokens.Typography.field.nsFont])
+    }
+}
+
 /// Selects all when clicked into.
 final class AddressField: NSTextField {
+    var onFocus: () -> Void = {}
+    override func becomeFirstResponder() -> Bool {
+        defer { onFocus() }
+        return super.becomeFirstResponder()
+    }
+    override func textDidEndEditing(_ notification: Notification) {
+        super.textDidEndEditing(notification)
+        onFocus()
+    }
     override func mouseDown(with event: NSEvent) {
         let editing = currentEditor() != nil
         super.mouseDown(with: event)
         if !editing { currentEditor()?.selectAll(nil) }
+    }
+}
+
+extension BrowserTab: ThemedContent {
+    func themeChanged(_ background: NSColor?) {
+        browserView.adoptAppearance(on: background)
+        browserView.retheme()
     }
 }
 
@@ -667,7 +884,7 @@ extension BrowserTab: SSHBrowserTab {
         webView?.stopLoading()
         failedURL = url
         failedTrusted = true
-        browserView.showError(text, offerHTTPS: false, choices: choices)
+        browserView.showError(text, offerHTTPS: false, choices: choices, url: url)
         sync()
     }
 
@@ -718,6 +935,9 @@ extension BrattyController {
     func showBrowser(_ browser: BrowserTab, in pane: Pane) -> Pane? {
         browser.browserView.adoptAppearance(on: pane.surface.terminalBackground ?? runtime.background)
         guard let tab = openContentTab(browser, in: pane) else { return nil }
+        browser.workspaceKey = pane.workspace.map { "\($0.id)" } ?? ""
+        browser.workspaceFolders = pane.workspace?.panes.compactMap(\.cwd) ?? []
+        browser.refreshStartPage()
         browser.onChange = { [weak self] in self?.refreshPaneChrome() }
         return tab
     }

@@ -8,13 +8,11 @@ import BrattyPrivateFile
 /// A Bratty entry is any hook handler whose `command` contains `marker`.
 public enum HookInstaller {
     public static let marker = "# bratty-managed"
-    /// lmux, the app's earlier name, marked its entries with this.
-    static let legacyMarker = "# lmux-managed"
 
-    /// Bratty's hook command, or one lmux installed. Only the marker says so: an unmarked entry,
-    /// even one that runs `lmux-hook`, is the user's.
+    /// Bratty's hook command. Only the marker says so: an unmarked entry, even one that runs
+    /// `bratty-hook`, is the user's.
     public static func isOurs(command c: String) -> Bool {
-        c.contains(marker) || c.contains(legacyMarker)
+        c.contains(marker)
     }
 
     /// Which agent's file is edited: the events Bratty listens to there, the argument the
@@ -44,12 +42,9 @@ public enum HookInstaller {
         case duplicateKey(String)
         /// The file is no longer what the change was planned from (edited since): plan again.
         case changedSincePlanned(String)
-        /// The settings file really lives in an osprey checkout.
-        case osprey(String)
         public var description: String {
             switch self {
             case .changedSincePlanned(let p): return "\(p) changed since the change was shown; nothing was written"
-            case .osprey(let p): return "\(p) is managed by osprey, change it there."
             case .notAnObject(let w): return "unexpected settings shape: \(w) is not what Claude Code expects; refusing to edit"
             case .duplicateKey(let k):
                 return "\"\(k)\" appears more than once in settings.json (Claude Code only reads the last one); "
@@ -63,8 +58,6 @@ public enum HookInstaller {
         public var missingEvents: [String]
         public var commands: [String]
         public var isComplete: Bool { missingEvents.isEmpty }
-        /// Some of the entries are lmux's: an update replaces them.
-        public var installedByLmux: Bool { commands.contains { $0.contains(HookInstaller.legacyMarker) } }
         /// Bratty's entries are there but run another `command`, or miss events this Bratty listens to.
         public func needsUpdate(command: String) -> Bool {
             !installedEvents.isEmpty && (!missingEvents.isEmpty || commands.contains { $0 != command })
@@ -228,19 +221,7 @@ public enum HookInstaller {
         let before = try read(settingsPath)
         let change = Change(path: settingsPath, before: before,
                             after: try install(into: before, hookPath: hookPath, target: target))
-        // An install already there stays usable; only a write is refused.
-        if change.changed { try refuseOsprey(settingsPath) }
         return change
-    }
-
-    /// As `ManagedFile`: nothing under a folder holding osprey.json is written.
-    static func refuseOsprey(_ path: String) throws {
-        let real = ManagedFile.resolve(path)
-        var dir = real
-        while dir.count > 1 {
-            dir = (dir as NSString).deletingLastPathComponent
-            if FileManager.default.fileExists(atPath: dir + "/osprey.json") { throw InstallError.osprey(real) }
-        }
     }
 
     /// Uninstall plan. If the file is exactly what Bratty wrote at install, the pristine copy
@@ -271,7 +252,6 @@ public enum HookInstaller {
     /// a change shown for confirmation is never written over edits made meanwhile.
     public static func apply(_ change: Change, pristineDirectory: URL? = defaultPristineDirectory()) throws {
         guard change.changed else { return }
-        try refuseOsprey(change.path)
         guard try read(change.path) == change.before else { throw InstallError.changedSincePlanned(change.path) }
         let url = URL(fileURLWithPath: change.path).resolvingSymlinksInPath()
         if change.removesFile {
@@ -290,7 +270,7 @@ public enum HookInstaller {
             let prev = Pristine.load(dir, change.path)
             let original = prev.flatMap { p in change.before.map(Pristine.digest) == p.installed ? p : nil }
             let pristine = original.map { $0.original } ?? change.before
-            // Entries already there (lmux's): no copy, so uninstall cuts them out instead of restoring them.
+            // Bratty entries already there: no copy, so uninstall cuts them out instead of restoring them.
             if let pristine, (try? status(of: pristine))?.commands.isEmpty == false {
                 Pristine.remove(dir, change.path)
                 return

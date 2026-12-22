@@ -51,7 +51,7 @@ struct AppIconSection: View {
             Text("App Icon")
         } footer: {
             Text("Changes the Dock icon while Bratty is running. Finder and a quit Bratty show the default icon.")
-                .font(.system(size: 11)).foregroundStyle(.secondary)
+                .font(.system(size: 11)).foregroundStyle(BrattyTokens.Colors.textSecondary.color)
         }
     }
 }
@@ -77,11 +77,11 @@ private struct AppIconTile: View {
                 .padding(3)
                 .overlay(
                     RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        .strokeBorder(selected ? BrattyTokens.Colors.accent.color : Color.primary.opacity(hover ? 0.25 : 0),
+                        .strokeBorder(selected ? BrattyTokens.Colors.accent.color : BrattyTokens.Colors.textPrimary.color.opacity(hover ? 0.25 : 0),
                                       lineWidth: selected ? 2 : 1))
                 Text(name)
                     .font(.system(size: 11, weight: selected ? .semibold : .regular))
-                    .foregroundStyle(selected ? Color.primary : Color.secondary)
+                    .foregroundStyle(selected ? BrattyTokens.Colors.textPrimary.color : BrattyTokens.Colors.textSecondary.color)
                     .lineLimit(1)
             }
             .contentShape(Rectangle())

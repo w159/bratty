@@ -38,12 +38,6 @@ public enum HooksSetup {
         return !ours.isEmpty && ours.contains { $0 != HookInstaller.command(hookPath: hookBinary) }
     }
 
-    /// The hooks file (Claude Code's or Codex's: the same shape) holds entries lmux installed.
-    public static func installedByLmux(settingsPath: String) -> Bool {
-        guard let text = try? HookInstaller.read(settingsPath) else { return false }
-        return (try? HookInstaller.status(of: text))?.installedByLmux ?? false
-    }
-
     /// Bratty's hooks are there but stale (another `bratty-hook`) or miss events this release added.
     public static func installedHookNeedsUpdate(settingsPath: String, hookBinary: String) -> Bool {
         guard let text = try? HookInstaller.read(settingsPath), let status = try? HookInstaller.status(of: text) else { return false }
@@ -178,8 +172,7 @@ extension BrattyController {
             !(codex ? CodexHooksSetup.installedHookIsStale(hooksPath: settings, hookBinary: $0)
                     : HooksSetup.installedHookIsStale(settingsPath: settings, hookBinary: $0))
         } == true
-        let fromLmux = install && HooksSetup.installedByLmux(settingsPath: settings)
-        let sheet = HooksSheet.window(install: install, update: update, addsEvents: addsEvents, fromLmux: fromLmux, diff: HooksSetup.diff(ch), settingsPath: settings,
+        let sheet = HooksSheet.window(install: install, update: update, addsEvents: addsEvents, diff: HooksSetup.diff(ch), settingsPath: settings,
                                       cancelTitle: firstRun || install ? "Not Now" : "Cancel", agent: agent) { [weak self] confirmed in
             guard let self, let s = self.window.attachedSheet else { return }
             self.window.endSheet(s, returnCode: confirmed ? .OK : .cancel)
@@ -241,11 +234,10 @@ extension BrattyController {
 /// The hooks sheet: shows the payoff (three sidebar rows), says what changes in one paragraph,
 /// and keeps the exact diff one click away. The uninstall variant has no preview and opens the diff.
 enum HooksSheet {
-    @MainActor static func window(install: Bool, update: Bool = false, addsEvents: Bool = false, fromLmux: Bool = false,
+    @MainActor static func window(install: Bool, update: Bool = false, addsEvents: Bool = false, 
                                   diff: String, settingsPath: String, cancelTitle: String,
                                   agent: AgentKind = .claude, done: @escaping (Bool) -> Void) -> NSWindow {
-        let vc = NSHostingController(rootView: HooksSheetView(install: install, update: update, addsEvents: addsEvents, fromLmux: fromLmux,
-                                                              diff: diff, settingsPath: settingsPath,
+        let vc = NSHostingController(rootView: HooksSheetView(install: install, update: update, addsEvents: addsEvents, diff: diff, settingsPath: settingsPath,
                                                               cancelTitle: cancelTitle, agent: agent, done: done))
         vc.sizingOptions = .preferredContentSize
         let w = NSWindow(contentViewController: vc)
@@ -265,8 +257,6 @@ struct HooksSheetView: View {
     var update = false
     /// The update adds events this release listens to (the path is the same).
     var addsEvents = false
-    /// The installed entries are lmux's: the install replaces them.
-    var fromLmux = false
     let diff: String
     let settingsPath: String
     let cancelTitle: String
@@ -275,12 +265,11 @@ struct HooksSheetView: View {
     let done: (Bool) -> Void
     @State private var showDiff: Bool
 
-    init(install: Bool, update: Bool = false, addsEvents: Bool = false, fromLmux: Bool = false, diff: String,
+    init(install: Bool, update: Bool = false, addsEvents: Bool = false, diff: String,
          settingsPath: String, cancelTitle: String, agent: AgentKind = .claude, done: @escaping (Bool) -> Void) {
         self.install = install
         self.update = update
         self.addsEvents = addsEvents
-        self.fromLmux = fromLmux
         self.diff = diff
         self.settingsPath = settingsPath
         self.cancelTitle = cancelTitle
@@ -359,10 +348,6 @@ struct HooksSheetView: View {
     private var bodyText: Text {
         // (Text + Text is deprecated in macOS 26: the path Text goes in as an interpolation.)
         let path = Text(shownPath).font(.system(size: 11.5, design: .monospaced))
-        if fromLmux {
-            let trust = agent == .codex ? " Codex asks once to trust the new ones." : ""
-            return Text("The hooks in \(path) were installed by lmux. Updating replaces them with Bratty’s; everything else in the file stays the same.\(trust)")
-        }
         if update, addsEvents {
             let trust = agent == .codex ? " Codex asks once to trust the new ones." : ""
             return Text("This Bratty listens to more events than the hooks in \(path) send. Updating adds the missing ones; everything else in the file stays the same.\(trust)")

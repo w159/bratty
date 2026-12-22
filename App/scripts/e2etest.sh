@@ -91,6 +91,8 @@ trap cleanup EXIT
 for v in $(env | grep -o '^CLAUDE[A-Z_]*=' | tr -d '=' | grep -v '^CLAUDE_CONFIG_DIR$'); do unset "$v"; done
 export TMPDIR="$T/tmp"
 export BRATTY_HEADLESS=1 BRATTY_STATE_DIR="$T/state" BRATTY_BIN_DIR="$T/bin"
+# The harness refuses to start without these (never the real user files).
+export BRATTY_CONFIG_FILE="$T/bratty-config" CLAUDE_CONFIG_DIR="$CFG" CODEX_HOME="$T/codex" BRATTY_CODEX_HOME="$T/codex"
 export BRATTY_FONTS_DIR="$APP_DIR/Resources/Fonts" BRATTY_CLAUDE_PROJECTS="$CFG/projects"
 export BRATTY_E2E_CWD="$WORK" BRATTY_E2E_API_LOG="$T/api.log" BRATTY_E2E_CLAUDE_CMD="'$T/bin/claude-e2e'"
 # Plain zsh (no rc files, so no history), from an isolated environment (temp ZDOTDIR / HISTFILE).

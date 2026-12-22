@@ -65,27 +65,6 @@ import Testing
         #expect(FileManager.default.fileExists(atPath: other.appendingPathComponent("skills/bratty/SKILL.md").path))
     }
 
-    @Test func ospreyFolderIsRefused() throws {
-        let (h, env) = try home()
-        let checkout = TestTemp.dir("osprey")
-        try FileManager.default.createDirectory(at: checkout.appendingPathComponent("assets"),
-                                                withIntermediateDirectories: true)
-        try FileManager.default.createSymbolicLink(at: h.appendingPathComponent(".claude"),
-                                                   withDestinationURL: checkout.appendingPathComponent("assets"))
-        // Planned while free, then osprey takes the folder over.
-        let install = try ManagedFile.planInstall(.claudeSkill, content: skill, environment: env)
-        try ManagedFile.apply(install, allowOutside: true)
-        let uninstall = try ManagedFile.planUninstall(.claudeSkill, environment: env)
-        try "{}".write(to: checkout.appendingPathComponent("osprey.json"), atomically: true, encoding: .utf8)
-
-        let refusal = ManagedFile.Failure.osprey(install.realPath)
-        #expect(refusal.description.contains("managed by osprey, change it there"))
-        #expect(throws: refusal) { try ManagedFile.planInstall(.claudeSkill, content: skill + "x\n", environment: env) }
-        #expect(throws: refusal) { try ManagedFile.planUninstall(.claudeSkill, environment: env) }
-        #expect(throws: refusal) { try ManagedFile.apply(uninstall, allowOutside: true) }
-        #expect(FileManager.default.fileExists(atPath: install.realPath))
-    }
-
     @Test func changedSincePlannedWritesNothing() throws {
         let (_, env) = try home()
         let plan = try ManagedFile.planInstall(.piExtension, content: "// bratty-managed\n", environment: env)

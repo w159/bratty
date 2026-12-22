@@ -84,6 +84,7 @@ done
 
 export HOME="$T/home" CFFIXED_USER_HOME="$T/home" CLAUDE_CONFIG_DIR="$T/home/.claude"
 export BRATTY_HEADLESS=1 BRATTY_BIN_DIR="$T/bin" BRATTY_FONTS_DIR="$APP_DIR/Resources/Fonts"
+export BRATTY_CONFIG_FILE="$T/bratty-config" CODEX_HOME="$T/home/.codex" BRATTY_CODEX_HOME="$T/home/.codex"
 export BRATTY_CLAUDE_PROJECTS="$T/home/.claude/projects" FAKE_CLAUDE_DIR="$T/home/.claude/projects"
 # Pane shell: zsh with only a `~/code/x %` prompt (no global rc files, no host name, no login banner).
 mkdir -p "$T/home/.zdot"

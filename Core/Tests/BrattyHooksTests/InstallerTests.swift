@@ -67,21 +67,17 @@ let foreignSettings = """
 @Suite struct InstallerTests {
     let hookPath = "/Applications/Bratty.app/Contents/MacOS/bratty-hook"
 
-    @Test func ospreyCheckoutIsNotWritten() throws {
-        let dir = TestTemp.dir("bratty-osprey")
+    @Test func linkedSettingsAreWrittenThroughTheLink() throws {
+        let dir = TestTemp.dir("bratty-linked")
         defer { try? FileManager.default.removeItem(at: dir) }
         let settings = dir.appendingPathComponent("repo/settings.json")
         try FileManager.default.createDirectory(at: settings.deletingLastPathComponent(), withIntermediateDirectories: true)
         try "{}".write(to: settings, atomically: false, encoding: .utf8)
         let link = dir.appendingPathComponent("settings.json")
         try FileManager.default.createSymbolicLink(at: link, withDestinationURL: settings)
-        let planned = try HookInstaller.planInstall(settingsPath: link.path, hookPath: hookPath)
-        try "{}".write(to: dir.appendingPathComponent("repo/osprey.json"), atomically: false, encoding: .utf8)
-        #expect(throws: HookInstaller.InstallError.self) {
-            try HookInstaller.planInstall(settingsPath: link.path, hookPath: hookPath)
-        }
-        #expect(throws: HookInstaller.InstallError.self) { try HookInstaller.apply(planned, pristineDirectory: nil) }
-        #expect(try String(contentsOf: settings, encoding: .utf8) == "{}")
+        try HookInstaller.apply(HookInstaller.planInstall(settingsPath: link.path, hookPath: hookPath), pristineDirectory: nil)
+        #expect(try String(contentsOf: settings, encoding: .utf8).contains("bratty-hook"))
+        #expect(try FileManager.default.destinationOfSymbolicLink(atPath: link.path) == settings.path)
     }
 
     @Test func renderRoundTripsStringifyFormat() throws {

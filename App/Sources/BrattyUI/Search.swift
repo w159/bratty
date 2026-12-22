@@ -33,8 +33,8 @@ final class FindBar: PanelView, NSTextFieldDelegate {
         next = OverlayButton(symbol: "chevron.down", style: .icon, help: "Next match (⌘G)")
         close = OverlayButton(symbol: "xmark", style: .icon, help: "Close (esc)")
         super.init(frame: frame)
-        field.placeholderString = "Find"
         field.font = .systemFont(ofSize: 12.5)
+        field.setThemedPlaceholder("Find")
         field.focusRingType = .none
         field.isBordered = false
         field.drawsBackground = false

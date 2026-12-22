@@ -832,7 +832,7 @@ struct CmuxImportView: View {
             HStack {
                 if !model.choosing {
                     Button("Choose what to import…") { model.choosing = true }
-                        .buttonStyle(.link)
+                        .buttonStyle(.plain).foregroundStyle(T.Colors.link.color)
                         .font(.system(size: 12))
                 }
                 Spacer()
@@ -900,7 +900,7 @@ private struct PrimaryButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(.system(size: 13.5, weight: .semibold))
-            .foregroundStyle(T.DynamicColor(light: 0xFFFFFF, dark: T.Nord.nord0).color)
+            .foregroundStyle(T.Colors.onAccent.color)
             .padding(.vertical, 9)
             .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(T.Colors.accent.color))
             .opacity(enabled ? (configuration.isPressed ? 0.8 : 1) : 0.4)

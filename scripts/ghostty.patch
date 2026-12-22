@@ -6,7 +6,7 @@ index 9a12b9c..8131d3a 100644
    int8_t progress;
  } ghostty_action_progress_report_s;
  
-+// apprt.action.ProgramStatus (lmux: OSC 7501)
++// apprt.action.ProgramStatus (bratty: OSC 7501)
 +typedef enum {
 +  GHOSTTY_PROGRAM_STATUS_IDLE,
 +  GHOSTTY_PROGRAM_STATUS_WORKING,
@@ -62,7 +62,7 @@ index 9a12b9c..8131d3a 100644
  GHOSTTY_API void ghostty_surface_text(ghostty_surface_t, const char*, uintptr_t);
  GHOSTTY_API void ghostty_surface_paste_text(ghostty_surface_t, const char*, uintptr_t);
  GHOSTTY_API void ghostty_surface_preedit(ghostty_surface_t, const char*, uintptr_t);
-+// lmux: the preedit with the input method's caret (a UTF-8 byte offset into it).
++// bratty: the preedit with the input method's caret (a UTF-8 byte offset into it).
 +GHOSTTY_API void ghostty_surface_preedit_caret(ghostty_surface_t, const char*, uintptr_t, uintptr_t);
  GHOSTTY_API bool ghostty_surface_mouse_captured(ghostty_surface_t);
  GHOSTTY_API bool ghostty_surface_mouse_button(ghostty_surface_t,
@@ -75,7 +75,7 @@ index 369bb23..386729f 100644
          log.warn("failed to wake up renderer err={}", .{err});
  }
  
-+/// lmux: cap how often this surface updates its frame (0: no cap); the last
++/// bratty: cap how often this surface updates its frame (0: no cap); the last
 +/// state is always drawn when the interval ends.
 +pub fn setDrawInterval(self: *Surface, ms: u32) void {
 +    _ = self.renderer_thread.mailbox.push(global.io(), .{ .draw_interval = ms }, .forever);
@@ -90,7 +90,7 @@ index 369bb23..386729f 100644
              };
          },
  
-+        // lmux
++        // bratty
 +        .program_status => |v| {
 +            _ = self.rt_app.performAction(
 +                .{ .surface = self },
@@ -111,7 +111,7 @@ index 369bb23..386729f 100644
 +    return self.preeditCaretCallback(preedit_, null);
 +}
 +
-+/// lmux: `preeditCallback` with the input method's caret, a UTF-8 byte offset into the
++/// bratty: `preeditCallback` with the input method's caret, a UTF-8 byte offset into the
 +/// preedit (null: none). See `renderer.State.Preedit.caret`.
 +pub fn preeditCaretCallback(self: *Surface, preedit_: ?[]const u8, caret_byte: ?usize) !void {
      // log.debug("text preeditCallback value={any}", .{preedit_});
@@ -148,7 +148,7 @@ index 708898e..69776ac 100644
      /// split or the window is fullscreen.
      resize_window: ResizeWindow,
  
-+    /// lmux: the running program reported its status (OSC 7501).
++    /// bratty: the running program reported its status (OSC 7501).
 +    program_status: ProgramStatus,
 +
      /// Sync with: ghostty_action_tag_e
@@ -167,7 +167,7 @@ index 708898e..69776ac 100644
      _ = compat_testing.refAllDeclsRecursive(@This());
  }
 +
-+/// lmux: an OSC 7501 program status report (what the running program says it is
++/// bratty: an OSC 7501 program status report (what the running program says it is
 +/// doing; `clear`: it stopped reporting). `app` is its name ("codex", up to 15 bytes), empty if none.
 +pub const ProgramStatus = struct {
 +    pub const State = enum(c_int) { idle, working, done, blocked, @"error", clear };
@@ -202,7 +202,7 @@ index 697f0a7..179febb 100644
 +        self.preeditCaretCallback(preedit_, null);
 +    }
 +
-+    /// lmux: see CoreSurface.preeditCaretCallback.
++    /// bratty: see CoreSurface.preeditCaretCallback.
 +    pub fn preeditCaretCallback(self: *Surface, preedit_: ?[]const u8, caret_byte: ?usize) void {
 +        _ = self.core_surface.preeditCaretCallback(preedit_, caret_byte) catch |err| {
              log.err("error in preedit callback err={}", .{err});
@@ -212,7 +212,7 @@ index 697f0a7..179febb 100644
          surface.occlusionCallback(visible);
      }
  
-+    /// lmux: the least ms between frame updates of a surface (0: no cap).
++    /// bratty: the least ms between frame updates of a surface (0: no cap).
 +    export fn ghostty_surface_set_draw_interval(surface: *Surface, ms: u32) void {
 +        surface.core_surface.setDrawInterval(ms);
 +    }
@@ -224,7 +224,7 @@ index 697f0a7..179febb 100644
          surface.preeditCallback(if (len == 0) null else ptr[0..len]);
      }
  
-+    /// lmux: `ghostty_surface_preedit` with the input method's caret, a UTF-8 byte offset
++    /// bratty: `ghostty_surface_preedit` with the input method's caret, a UTF-8 byte offset
 +    /// into the text; drawn as a bar when it is inside the preedit.
 +    export fn ghostty_surface_preedit_caret(
 +        surface: *Surface,
@@ -246,7 +246,7 @@ index 3b1a04d..21e2ab3 100644
      /// Report the progress of an action using a GUI element
      progress_report: terminal.osc.Command.ProgressReport,
  
-+    /// lmux: the running program reported its status (OSC 7501).
++    /// bratty: the running program reported its status (OSC 7501).
 +    program_status: apprt.action.ProgramStatus,
 +
      /// A command has started in the shell, start a timer.
@@ -260,7 +260,7 @@ index edc7d28..a0ffb4f 100644
  
      .logFn = logFn,
  
-+    // lmux: no 256 KB alternate signal stack in every thread's TLS (a pane
++    // bratty: no 256 KB alternate signal stack in every thread's TLS (a pane
 +    // has 5 threads: ~6-10 MB of footprint at 40 panes). Without it the
 +    // Sentry/Zig handlers can't run on a stack overflow in a libghostty
 +    // thread; macOS still writes the crash report.
@@ -279,10 +279,10 @@ index 581b0ce..d87db9f 100644
  
 -/// MTLCommandQueue
 -queue: objc.Object,
-+/// MTLCommandQueue. lmux: null after `releaseIdle`; `beginFrame` makes a new one.
++/// MTLCommandQueue. bratty: null after `releaseIdle`; `beginFrame` makes a new one.
 +queue: ?objc.Object,
 +
-+/// lmux: the IOSurface of the target last handed to the layer (see
++/// bratty: the IOSurface of the target last handed to the layer (see
 +/// `isPresented`); written on Metal's completion thread.
 +presented: std.atomic.Value(usize) = .init(0),
  
@@ -309,7 +309,7 @@ index 581b0ce..d87db9f 100644
      );
  }
  
-+/// lmux: release the command queue of a surface that stopped drawing (the renderer
++/// bratty: release the command queue of a surface that stopped drawing (the renderer
 +/// releases its swap chain first, which waits for in-flight frames). The process's first
 +/// GPU submission makes Metal set up ~80-110 MB of driver memory (Apple silicon, macOS
 +/// 26) that lives as long as the queue that submitted it; with every queue gone it is
@@ -319,7 +319,7 @@ index 581b0ce..d87db9f 100644
 +    self.queue = null;
 +}
 +
-+/// lmux: whether `target` is the one last handed to the layer.
++/// bratty: whether `target` is the one last handed to the layer.
 +pub fn isPresented(self: *const Metal, target: Target) bool {
 +    return self.presented.load(.seq_cst) == @intFromPtr(target.surface);
 +}
@@ -352,7 +352,7 @@ index 1184221..ed8475a 100644
      /// The codepoints to render as preedit text.
      codepoints: []const Codepoint = &.{},
  
-+    /// lmux: the input method's caret, as the index of the codepoint it sits before, when it
++    /// bratty: the input method's caret, as the index of the codepoint it sits before, when it
 +    /// is inside the preedit (moving through a composition with the arrow keys). null: none.
 +    caret: ?usize = null,
 +
@@ -371,7 +371,7 @@ index 1184221..ed8475a 100644
          return result;
      }
  
-+    /// lmux: the cell (x) the caret is drawn at for a preedit starting at `start`, or null
++    /// bratty: the cell (x) the caret is drawn at for a preedit starting at `start`, or null
 +    /// (no caret, at the end, or scrolled out of the visible part of the preedit).
 +    pub fn caretCell(
 +        self: *const Preedit,
@@ -399,7 +399,7 @@ index 19d43f5..a0acf8b 100644
  
  const CURSOR_BLINK_INTERVAL = 600;
  
-+/// lmux: a surface that hasn't drawn for this long releases its GPU
++/// bratty: a surface that hasn't drawn for this long releases its GPU
 +/// resources (see `Renderer.releaseIdleGpuResources`).
 +const IDLE_GPU_RELEASE_MS = 3000;
 +
@@ -410,11 +410,11 @@ index 19d43f5..a0acf8b 100644
  cursor_c: xev.Completion = .{},
  cursor_c_cancel: xev.Completion = .{},
  
-+/// lmux: the timer that releases GPU resources after drawing stops.
++/// bratty: the timer that releases GPU resources after drawing stops.
 +idle_h: xev.Timer,
 +idle_c: xev.Completion = .{},
 +
-+/// lmux: the least time between two frame updates (0: no cap). A request inside
++/// bratty: the least time between two frame updates (0: no cap). A request inside
 +/// the interval arms `throttle_h` for the rest of it, so the last state is always
 +/// drawn. Focus, resize, visibility and interval changes draw at once.
 +draw_interval_ms: u32 = 0,
@@ -498,7 +498,7 @@ index 19d43f5..a0acf8b 100644
 +    self.armIdleTimer();
 +}
 +
-+/// lmux: one idle timer per burst of drawing, not one per frame. Also armed
++/// bratty: one idle timer per burst of drawing, not one per frame. Also armed
 +/// after every wakeup: a sync draw on the main thread (layer display, resize)
 +/// doesn't come through here.
 +fn armIdleTimer(self: *Thread) void {
@@ -546,7 +546,7 @@ index 19d43f5..a0acf8b 100644
      // Kitty graphics animations pause with us and resume on visibility.
      if (!t.flags.visible) return .disarm;
  
-+    // lmux: inside the interval, come back when it ends.
++    // bratty: inside the interval, come back when it ends.
 +    if (t.throttled()) return .disarm;
 +    t.last_render = .now(global.io(), .awake);
 +
@@ -557,7 +557,7 @@ index 19d43f5..a0acf8b 100644
      return .disarm;
  }
  
-+/// lmux: true (and the rest of the interval armed) when a frame update came
++/// bratty: true (and the rest of the interval armed) when a frame update came
 +/// sooner than `draw_interval_ms` after the last one.
 +fn throttled(self: *Thread) bool {
 +    if (self.draw_interval_ms == 0) return false;
@@ -598,11 +598,11 @@ index df70aa3..f7a469e 100644
          /// Custom shader uniform values.
          custom_shader_uniforms: shadertoy.Uniforms,
  
-+        /// lmux: when the last frame was drawn (see `releaseIdleGpuResources`);
++        /// bratty: when the last frame was drawn (see `releaseIdleGpuResources`);
 +        /// null once the idle resources have been released.
 +        last_gpu_frame: ?std.Io.Timestamp = null,
 +
-+        /// lmux: the render target of the frame on screen, kept when the
++        /// bratty: the render target of the frame on screen, kept when the
 +        /// swap chain is released while visible: `Target.deinit` empties the
 +        /// IOSurface (purgeable) and the layer would show a blank frame.
 +        idle_target: ?Target = null,
@@ -617,7 +617,7 @@ index df70aa3..f7a469e 100644
 +                self.deinitExceptTarget();
 +            }
 +
-+            /// lmux: everything but the render target (see `idle_target`).
++            /// bratty: everything but the render target (see `idle_target`).
 +            fn deinitExceptTarget(self: *FrameState) void {
                  self.uniforms.deinit();
                  self.cells.deinit();
@@ -626,10 +626,10 @@ index df70aa3..f7a469e 100644
              if (!visible) {
                  self.draw_mutex.lockUncancelable(global.io());
                  defer self.draw_mutex.unlock(global.io());
-+                // lmux: the target on screen is set aside first, so that it is
++                // bratty: the target on screen is set aside first, so that it is
 +                // let go of without being emptied (`releaseIdleTarget`): the
 +                // layer keeps it, and a window that can't be seen still has
-+                // its last frame in Mission Control and Stage Manager. lmux
++                // its last frame in Mission Control and Stage Manager. bratty
 +                // clears the layer of a pane that left the window. Not while
 +                // frames fail: which one is on screen is unknown.
 +                if (self.health.load(.seq_cst) == .healthy) _ = self.releaseSwapChainKeepingTarget();
@@ -648,7 +648,7 @@ index df70aa3..f7a469e 100644
              }
          }
  
-+        /// lmux: once nothing has been drawn for `idle_ms`, release the swap
++        /// bratty: once nothing has been drawn for `idle_ms`, release the swap
 +        /// chain (the layer keeps showing the last frame, which it retains) and
 +        /// the graphics API's per-surface objects (Metal: the command queue, see
 +        /// `Metal.releaseIdle`). The next draw rebuilds both, like a surface that
@@ -673,7 +673,7 @@ index df70aa3..f7a469e 100644
 +            return null;
 +        }
 +
-+        /// lmux: release the swap chain but the target last presented (the one
++        /// bratty: release the swap chain but the target last presented (the one
 +        /// on screen), which becomes `idle_target`. False when it can't tell
 +        /// which one that is: the swap chain stays.
 +        fn releaseSwapChainKeepingTarget(self: *Self) bool {
@@ -698,8 +698,8 @@ index df70aa3..f7a469e 100644
 +            return true;
 +        }
 +
-+        /// lmux: let go of `idle_target` without emptying its IOSurface: the
-+        /// layer keeps it until a new frame replaces it (or lmux clears it).
++        /// bratty: let go of `idle_target` without emptying its IOSurface: the
++        /// layer keeps it until a new frame replaces it (or bratty clears it).
 +        fn releaseIdleTarget(self: *Self) void {
 +            if (comptime !@hasDecl(GraphicsAPI, "releaseIdle")) return;
 +            const t = self.idle_target orelse return;
@@ -732,7 +732,7 @@ index df70aa3..f7a469e 100644
  
                  // If we have preedit text, we don't setup a cursor
 -                if (preedit != null) break :cursor;
-+                // lmux: unless the input method's caret is inside the preedit: a bar there.
++                // bratty: unless the input method's caret is inside the preedit: a bar there.
 +                if (preedit) |p| {
 +                    if (p.caretCell(cursor_vp.x, state.cols - 1)) |x| {
 +                        var caret = state.cursor;
@@ -753,7 +753,7 @@ index 16d3b32..e49eb78 100644
      /// the renderer. On GTK, this can be caused by failing to import a DMABUF.
      presentation_health: renderer.Health,
  
-+    /// lmux: the least ms between frame updates (0: no cap).
++    /// bratty: the least ms between frame updates (0: no cap).
 +    draw_interval: u32,
 +
      pub const SearchMatches = struct {
@@ -778,7 +778,7 @@ index 7fbd442..f605534 100644
          self.surfaceMessageWriter(.{ .progress_report = report });
      }
 +
-+    /// lmux: pass a program status report (OSC 7501) on to the apprt. Queries
++    /// bratty: pass a program status report (OSC 7501) on to the apprt. Queries
 +    /// get no reply (programs may report anyway, as Codex does).
 +    fn programStatus(self: *StreamHandler, cmd: terminal.osc.Command.ProgramStatus) void {
 +        const report = switch (cmd) {

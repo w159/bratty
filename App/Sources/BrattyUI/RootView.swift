@@ -180,16 +180,21 @@ final class RootView: FlippedView {
             cluster.frame = NSRect(x: clusterX, y: (tb - bs) / 2, width: cw, height: bs)
         }
 
+        // The right sidebar's toggle, level with the other titlebar buttons.
+        if let button = controller?.sidePanelButton, let box = button.superview, let lights {
+            let mid = box.convert(NSPoint(x: 0, y: lights.midY), from: nil).y
+            button.setFrameOrigin(NSPoint(x: button.frame.minX, y: mid - button.frame.height / 2))
+        }
+
         let contentX = visible ? sw : clusterX + cw + 8
         header.frame = NSRect(x: contentX, y: 0, width: W - contentX, height: tb)
-        // The remote file panel takes the trailing side; the terminal keeps at least 240pt.
-        var pw: CGFloat = 0
-        if let panel = controller?.remoteFilesPanel, !panel.isHidden {
-            pw = panel.isCollapsed ? RemoteFilesPanel.railWidth
-                : min(panel.width, max(RemoteFilesPanel.minWidth, W - sw - 240))
-            panel.frame = NSRect(x: W - pw, y: tb, width: pw, height: H - tb)
+        // The right sidebar takes the trailing side; the terminal keeps at least 240pt.
+        var side: CGFloat = 0
+        if let panel = controller?.sidePanel, !panel.isHidden {
+            side = max(0, min(panel.width, W - sw - 240))
+            panel.frame = NSRect(x: W - side, y: tb, width: side, height: H - tb)
         }
-        content.frame = NSRect(x: sw, y: tb, width: max(0, W - sw - pw), height: H - tb)
+        content.frame = NSRect(x: sw, y: tb, width: max(0, W - sw - side), height: H - tb)
     }
 
     /// The titlebar buttons sit on the sidebar, or on the content header when it's hidden: they read

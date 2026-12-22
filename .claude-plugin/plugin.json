@@ -1,5 +1,5 @@
 {
   "name": "bratty",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Drive the Bratty terminal from inside its panes: hand work to another agent in a background workspace, wait for it, read its reply."
 }

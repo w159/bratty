@@ -19,6 +19,9 @@ Bratty is a macOS terminal on libghostty, and these are its default shortcuts. A
 | latest unread / recent notifications | `⇧⌘U` / click the bell |
 | reset a row's status by hand | right-click it, then **Clear Status** |
 | search past sessions | `⇧⌘H` |
+| Dashboard | `⇧⌘O` |
+| right sidebar / its Files page | `⌥⌘R` / `⌥⌘F` |
+| show or hide the sidebar | `⌃⌘S` |
 | copy / edit & resend / remove a turn | hover it, then `⧉` / `✎` / `×` |
 | copy the last reply as markdown | `⌥⌘C` |
 | undo the prompt you just sent | `⌘Z` while the "Sent to …" toast is up |
@@ -53,4 +56,4 @@ keybind = super+shift+n=new_window
 
 `⇧⌘J` is Bratty's own; Ghostty's default binding for it stays off unless your config binds it.
 
-With the Korean input source (or another non-Latin one) on, shortcuts with `⌘` or `⌃` still work: a key the menus miss is retried as the key a Latin layout types there. See [Korean input](korean-input.md).
+With the Korean input source (or another non-Latin one) on, shortcuts with `⌘` or `⌃` still work: a key the menus miss is retried as the key a Latin layout types there.

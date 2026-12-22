@@ -104,8 +104,6 @@ public final class SettingsModel {
     /// Installed hooks miss events this release listens to.
     public var hooksNeedUpdate = false
     public var codexHooksNeedUpdate = false
-    public var hooksFromLmux = false
-    public var codexHooksFromLmux = false
     public var openLinksIn = "system"
     public var sshLinksInBrowser = true
     /// Comma-separated, as typed.
@@ -177,8 +175,6 @@ public final class SettingsModel {
         codexFound = codexHooksInstalled || CodexHookInstaller.isInstalled()
         codexTrust = codexHooksInstalled ? CodexHooksSetup.trust() : .notInstalled
         let hook = controller?.paths.hookBinary
-        hooksFromLmux = HooksSetup.installedByLmux(settingsPath: HooksSetup.settingsPath())
-        codexHooksFromLmux = HooksSetup.installedByLmux(settingsPath: CodexHooksSetup.hooksPath())
         hooksNeedUpdate = hook.map {
             HooksSetup.installedHookNeedsUpdate(settingsPath: HooksSetup.settingsPath(), hookBinary: $0)
         } ?? false
@@ -277,7 +273,7 @@ public final class SettingsModel {
     func setTmuxVisibility(_ on: Bool) { tmuxVisibility = on; controller?.settings.tmuxVisibility = on; controller?.syncTmux() }
 
     static func hexString(_ c: NSColor) -> String {
-        let s = c.usingColorSpace(.sRGB) ?? .black
+        let s = c.usingColorSpace(.sRGB) ?? T.Colors.shadow.nsColor
         func byte(_ v: CGFloat) -> Int { Int((min(max(v, 0), 1) * 255).rounded()) }
         return String(format: "#%02x%02x%02x", byte(s.redComponent), byte(s.greenComponent), byte(s.blueComponent))
     }
@@ -305,11 +301,11 @@ public final class SettingsModel {
     /// What the theme shows for a terminal key that isn't overridden (the shown gallery side).
     func themeColor(_ key: String) -> NSColor {
         let p = palette(galleryDark ? darkTheme : lightTheme)
-        let bg = p?.background ?? .textBackgroundColor, fg = p?.foreground ?? .textColor
+        let bg = p?.background ?? T.Colors.windowBackground.nsColor, fg = p?.foreground ?? T.Colors.terminalForeground.nsColor
         switch key {
         case "background", "selection-foreground": return bg
         case "foreground", "cursor-color", "selection-background": return fg
-        default: return Int(key.dropFirst(8)).flatMap { p?.ansi[$0] } ?? .gray
+        default: return Int(key.dropFirst(8)).flatMap { p?.ansi[$0] } ?? T.Colors.textTertiary.nsColor
         }
     }
 
@@ -368,6 +364,8 @@ extension BrattyController {
         let w = NSWindow(contentViewController: host)
         w.styleMask = [.titled, .closable, .resizable]
         w.title = "Settings"
+        w.titlebarAppearsTransparent = true
+        w.backgroundColor = T.Colors.windowBackground.nsColor
         w.isReleasedWhenClosed = false
         w.setContentSize(SettingsRootView.defaultSize)
         w.contentMinSize = SettingsRootView.minimumSize

@@ -10,6 +10,7 @@ public enum AgentScanner {
         case .omp: s.omp()
         case .pi: s.pi()
         }
+        s.shelved()
         s.out.items.sort { ($0.name, $0.path) < ($1.name, $1.path) }
         return s.out
     }
@@ -20,24 +21,14 @@ public enum AgentScanner {
         return String(cString: p)
     }
 
-    /// Whether `path` resolves through a symlink below the home or config root, and whether its
-    /// real location is inside a directory holding osprey.json.
-    public static func location(of path: String, roots: AgentRoots) -> (symlink: Bool, osprey: Bool) {
+    /// The real path, and whether it is reached through a symlink below the home or config root.
+    public static func location(of path: String, roots: AgentRoots) -> (symlink: Bool, real: String) {
         let real = realPath(path)
         // Compared below a resolved base, so a symlink above the home (/var) doesn't count.
         let bases = [roots.home, parent(roots.claudeDir), parent(roots.codexDir)]
         let base = bases.filter { path.hasPrefix($0 + "/") }.max { $0.count < $1.count }
         let expected = base.map { realPath($0) + path.dropFirst($0.count) } ?? path
-        var dir = real
-        var osprey = false
-        while dir.count > 1 {
-            if FileManager.default.fileExists(atPath: dir + "/osprey.json") {
-                osprey = true
-                break
-            }
-            dir = parent(dir)
-        }
-        return (real != expected, osprey)
+        return (real != expected, real)
     }
 
     private static func parent(_ p: String) -> String { (p as NSString).deletingLastPathComponent }
@@ -48,11 +39,13 @@ private struct Scan {
     let roots: AgentRoots
     var out: AgentInventory
     private let fm = FileManager.default
+    private let owner: ((String) -> LibraryID?)?
 
     init(agent: AgentID, roots: AgentRoots) {
         self.agent = agent
         self.roots = roots
         out = AgentInventory(agent: agent)
+        owner = AgentLibrary.locate(roots: roots)?.owners()
     }
 
     // MARK: Agents
@@ -64,7 +57,7 @@ private struct Scan {
             guard let o = json(path) else { continue }
             add(.settings, file, path, keys: o.keys.sorted())
             for (name, v) in o["enabledPlugins"] as? [String: Any] ?? [:] {
-                add(.plugin, name, path, enabled: v as? Bool)
+                add(.plugin, name, path, enabled: v as? Bool ?? true)
             }
             hooks(o, path)
         }
@@ -89,7 +82,7 @@ private struct Scan {
                     keys: unique(keys))
             }
             for (name, es) in named("plugins") {
-                add(.plugin, name, config, enabled: es.first { $0.path.count == 3 && $0.path[2] == "enabled" }?.flag)
+                add(.plugin, name, config, enabled: es.first { $0.path.count == 3 && $0.path[2] == "enabled" }?.flag ?? true)
             }
             // [hooks.state] holds trust hashes, not an event.
             for (name, _) in named("hooks") where name != "state" { add(.hook, name, config) }
@@ -125,7 +118,7 @@ private struct Scan {
         skills(dir + "/skills")
         for stage in ["pre", "post"] {
             for file in list(dir + "/hooks/" + stage) where file.hasSuffix(".ts") {
-                add(.hook, stage + "/" + String(file.dropLast(3)), dir + "/hooks/\(stage)/\(file)")
+                add(.hook, stage + "/" + String(file.dropLast(3)), dir + "/hooks/\(stage)/\(file)", enabled: true)
             }
         }
     }
@@ -138,7 +131,7 @@ private struct Scan {
             // A package is a source string or {"source": ...}; a URL source may carry a token.
             for p in o["packages"] as? [Any] ?? [] {
                 if let source = p as? String ?? (p as? [String: Any])?["source"] as? String {
-                    add(.plugin, AgentSecrets.mask(source), settings)
+                    add(.plugin, AgentSecrets.mask(source), settings, enabled: true)
                 }
             }
         }
@@ -170,7 +163,67 @@ private struct Scan {
     private mutating func hooks(_ o: [String: Any], _ path: String) {
         guard let raw = o["hooks"] else { return }
         guard let events = raw as? [String: Any] else { return issue(path, Unreadable("hooks is not an object")) }
-        for name in events.keys { add(.hook, name, path) }
+        for (event, groups) in events {
+            for (g, group) in (groups as? [Any] ?? []).enumerated() {
+                guard let group = group as? [String: Any] else { continue }
+                for (h, handler) in (group["hooks"] as? [Any] ?? []).enumerated() {
+                    add(hook: ManagePlanner.entry(agent, event, g, h, group["matcher"] as? String,
+                                                  handler as? [String: Any] ?? [:]), path)
+                }
+            }
+        }
+    }
+
+    private mutating func add(hook e: HookEntry, _ path: String, shelf: String? = nil) {
+        add(.hook, e.event + (e.matcher.map { " [\($0)]" } ?? ""), path, enabled: shelf == nil, detail: e.command)
+        out.items[out.items.count - 1].hook = e
+        out.items[out.items.count - 1].shelf = shelf
+    }
+
+    /// What was switched off by being put away.
+    mutating func shelved() {
+        for (path, r) in Shelf.records(agent, roots) {
+            guard let kind = ItemKind(rawValue: r.kind) else { continue }
+            if let held = r.held {
+                guard exists(held) else { continue }
+                let skill = kind == .skill
+                add(kind, r.name, skill ? r.origin + "/SKILL.md" : r.origin, enabled: false,
+                    detail: kind == .plugin ? "" : description(skill ? held + "/SKILL.md" : held))
+            } else {
+                // A cut that never ran left the file as it was: the item is still on.
+                if let before = r.before, ((try? fileText(r.origin)) ?? nil).map(Shelf.hash) == before { continue }
+                if let event = r.event, let raw = r.raw,
+                   let o = (try? JSONSerialization.jsonObject(with: Data(raw.utf8))) as? [String: Any] {
+                    let def = r.wholeGroup == true ? (o["hooks"] as? [[String: Any]])?.first ?? [:] : o
+                    add(hook: ManagePlanner.entry(agent, event, r.group ?? 0, r.handler ?? 0, r.matcher, def), r.origin, shelf: path)
+                    continue
+                }
+                add(kind, r.name, r.origin, enabled: false)
+            }
+            out.items[out.items.count - 1].shelf = path
+        }
+    }
+
+    /// The frontmatter's description, one line.
+    private func description(_ path: String) -> String {
+        guard let handle = FileHandle(forReadingAtPath: AgentScanner.realPath(path)) else { return "" }
+        defer { try? handle.close() }
+        var isDir: ObjCBool = false
+        guard fm.fileExists(atPath: path, isDirectory: &isDir), !isDir.boolValue,
+              let data = try? handle.read(upToCount: 8192) else { return "" }
+        let lines = String(decoding: data, as: UTF8.self).split(whereSeparator: \.isNewline).map(String.init)
+        var found: String?
+        if path.hasSuffix(".toml") {
+            found = lines.lazy.compactMap { (try? MiniTOML.read($0))?.first { $0.path == ["description"] }?.strings?.first }.first
+        } else if lines.first == "---", let i = lines.firstIndex(where: { $0.hasPrefix("description:") }) {
+            var text = lines[i].dropFirst("description:".count).trimmingCharacters(in: .whitespaces)
+            if text.isEmpty || text.hasPrefix("|") || text.hasPrefix(">") {
+                text = lines[(i + 1)...].prefix { $0.hasPrefix(" ") }.map { $0.trimmingCharacters(in: .whitespaces) }
+                    .joined(separator: " ")
+            }
+            found = text.trimmingCharacters(in: CharacterSet(charactersIn: "\"'"))
+        }
+        return AgentSecrets.mask(String((found ?? "").prefix(300)))
     }
 
     private mutating func definitions(_ dir: String, ext: String, depth: Int = 0) {
@@ -179,7 +232,7 @@ private struct Scan {
             if isDirectory(path) {
                 if depth < 3 { definitions(path, ext: ext, depth: depth + 1) }
             } else if (file as NSString).pathExtension == ext {
-                add(.agent, (file as NSString).deletingPathExtension, path)
+                add(.agent, (file as NSString).deletingPathExtension, path, enabled: true, detail: description(path))
             }
         }
     }
@@ -187,22 +240,31 @@ private struct Scan {
     private mutating func skills(_ dir: String) {
         for name in list(dir) {
             let file = dir + "/\(name)/SKILL.md"
-            if fm.fileExists(atPath: file) { add(.skill, name, file) }
+            if fm.fileExists(atPath: file) { add(.skill, name, file, enabled: true, detail: description(file)) }
         }
     }
 
     private mutating func extensions(_ dir: String) {
         for name in list(dir) where name.hasSuffix(".ts") || name.hasSuffix(".js") || isDirectory(dir + "/" + name) {
-            add(.plugin, name, dir + "/" + name)
+            add(.plugin, name, dir + "/" + name, enabled: true)
         }
     }
 
     // MARK: Files
 
-    private mutating func add(_ kind: ItemKind, _ name: String, _ path: String, enabled: Bool? = nil, keys: [String] = []) {
+    private mutating func add(_ kind: ItemKind, _ name: String, _ path: String, enabled: Bool? = nil, keys: [String] = [],
+                              detail: String = "") {
         let at = AgentScanner.location(of: path, roots: roots)
-        out.items.append(AgentItem(agent: agent, kind: kind, name: name, path: path, isSymlink: at.symlink,
-                                   managedByOsprey: at.osprey, enabled: enabled, keys: keys))
+        var item = AgentItem(agent: agent, kind: kind, name: name, path: path, isSymlink: at.symlink,
+                             linkTarget: at.symlink ? at.real : nil, enabled: enabled, keys: keys)
+        item.detail = detail
+        if kind == .mcp { item.detail = ManagePlanner.mcpTarget(name, agent: agent, roots: roots) }
+        if kind == .plugin, let at = name.lastIndex(of: "@"), at != name.startIndex, !name.contains(":") {
+            item.detail = String(name[name.index(after: at)...])
+        }
+        let entry = kind == .skill ? (path as NSString).deletingLastPathComponent : path
+        if kind == .skill || kind == .agent { item.libraryID = owner?(entry) }
+        out.items.append(item)
     }
 
     private mutating func issue(_ path: String, _ error: Error) {

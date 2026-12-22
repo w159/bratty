@@ -13,7 +13,7 @@ public enum MarketplaceAction: String, Sendable, CaseIterable {
 }
 
 /// One handler of a claude or codex hooks file. `command` is masked.
-public struct HookEntry: Sendable, Identifiable, Equatable {
+public struct HookEntry: Sendable, Identifiable, Hashable {
     public let agent: AgentID
     public let event: String
     public let group: Int
@@ -30,8 +30,6 @@ public struct HookEntry: Sendable, Identifiable, Equatable {
 }
 
 public enum ManagePlanner {
-    static let managed = "managed by osprey, change it there"
-
     // MARK: Plugins
 
     /// The agent's own plugin CLI; for pi, its package commands.
@@ -49,9 +47,8 @@ public enum ManagePlanner {
         case .omp: file = roots.home + "/.omp/plugins/omp-plugins.lock.json"
         case .pi: file = roots.home + "/.pi/agent/settings.json"
         }
-        if inOsprey(file) { plan.gap(agent, "plugins: \(managed)."); return plan }
         guard AgentSecrets.mask(name) == name else {
-            plan.gap(agent, "that name holds a secret; install it in a terminal.")
+            plan.gap(agent, "that name holds a secret; a command line would show it, so it is refused.")
             return plan
         }
         if agent == .codex, action == .update {
@@ -94,7 +91,6 @@ public enum ManagePlanner {
             return plan
         }
         let file = settingsFile(agent, roots)
-        if inOsprey(file) { plan.gap(agent, "marketplaces: \(managed)."); return plan }
         let base = [agent.rawValue, "plugin", "marketplace"]
         if action == .refresh {
             plan.add(agent, .command(base + [agent == .codex ? "upgrade" : "update"]))
@@ -104,7 +100,7 @@ public enum ManagePlanner {
         if value.wholeMatch(of: /[A-Za-z0-9_@\/][A-Za-z0-9_.@\/:#~+=\-]*/) == nil {
             plan.gap(agent, "use a marketplace name, owner/repo, a URL or a full path.")
         } else if AgentSecrets.mask(value) != value {
-            plan.gap(agent, "that value holds a secret; do it in a terminal.")
+            plan.gap(agent, "that value holds a secret; a command line would show it, so it is refused.")
         } else {
             plan.add(agent, .command(base + [action.rawValue, value]))
             if action == .add { plan.gap(agent, "a marketplace lists plugins that run code; add only one you trust.") }
@@ -149,14 +145,34 @@ public enum ManagePlanner {
                 return nil
             }
         }
-        return SyncPlanner.vetted(name, d, &plan)
+        guard name.wholeMatch(of: /[A-Za-z0-9_][A-Za-z0-9_.\-]*/) != nil else {
+            plan.gap(agent, "an MCP server's name may hold letters, digits and _ . - only.")
+            return nil
+        }
+        if let url = d.url, URLComponents(string: url)?.host?.isEmpty != false {
+            plan.gap(agent, "that is not an http(s) URL.")
+            return nil
+        }
+        if d.url == nil && d.command.first?.isEmpty != false {
+            plan.gap(agent, "give a command or a URL.")
+            return nil
+        }
+        return d
+    }
+
+    /// What a preview may show of a definition the user typed.
+    private static func shown(_ name: String, _ d: MCPDefinition) -> String {
+        safeDefinition(d) ? "\(name): \(d.url ?? AgentCommand.display(d.command))" : "\(name): (hidden: may hold a secret)"
+    }
+
+    private static func warnSecret(_ d: MCPDefinition, _ path: String, _ agent: AgentID, _ plan: inout SyncPlan) {
+        if !safeDefinition(d) { plan.gap(agent, "this may hold a secret; it is written as plain text into \(path).") }
     }
 
     /// The JSON mcp.json of omp or pi, as text and parsed definitions; nil with the reason in the plan.
     private static func mcpJSON(_ agent: AgentID, _ roots: AgentRoots, _ plan: inout SyncPlan)
         -> (path: String, old: String?, present: [String: MCPDefinition])? {
         let path = SyncPlanner.mcpPath(agent, roots)
-        if inOsprey(path) { plan.gap(agent, "MCP servers: \(managed)."); return nil }
         do { return (path, try fileText(path), try SyncPlanner.read(agent, roots)) }
         catch {
             plan.gap(agent, "\(path) cannot be read (\(reason(error))); it is not changed.")
@@ -167,26 +183,26 @@ public enum ManagePlanner {
     public static func addMCP(_ name: String, target: String, agent: AgentID, roots: AgentRoots) -> SyncPlan {
         var plan = SyncPlan()
         guard let d = definition(name, target, agent, &plan) else { return plan }
-        if agent == .claude || agent == .codex {
-            let path = SyncPlanner.mcpPath(agent, roots)
-            if inOsprey(path) { plan.gap(agent, "MCP servers: \(managed)."); return plan }
-            do {
-                if try SyncPlanner.read(agent, roots)[name] != nil {
-                    plan.gap(agent, "already has MCP server \(name).")
-                    return plan
-                }
-                plan.add(agent, .command(try SyncPlanner.argv(name, d, agent)))
-                SyncPlanner.startsItself(name, agent, &plan)
-            } catch {
-                plan.gap(agent, (error as? AgentCommandError)?.message ?? "\(path) cannot be read (\(reason(error))).")
-            }
-            return plan
-        }
         guard let file = mcpJSON(agent, roots, &plan) else { return plan }
         if file.present[name] != nil { plan.gap(agent, "already has MCP server \(name)."); return plan }
         do {
-            let (new, added) = try JSONInsert.servers([(name, d)], into: file.old)
-            edit(&plan, agent, roots, file.path, file.old, new, added, verb: file.old == nil ? "create " : "add to ")
+            let new: String
+            if agent == .codex {
+                let q = JSONSplice.quote
+                var block = "[mcp_servers.\(name.contains(".") ? q(name) : name)]\n"
+                if let url = d.url { block += "url = \(q(url))\n" }
+                else {
+                    block += "command = \(q(d.command[0]))\n"
+                    if d.command.count > 1 { block += "args = [\(d.command.dropFirst().map(q).joined(separator: ", "))]\n" }
+                }
+                let old = file.old ?? ""
+                new = old + (old.isEmpty ? "" : old.hasSuffix("\n") ? "\n" : "\n\n") + block
+                _ = try MiniTOML.read(new)
+            } else {
+                new = try JSONInsert.servers([(name, d)], into: file.old).new
+            }
+            warnSecret(d, file.path, agent, &plan)
+            edit(&plan, agent, roots, file.path, file.old, new, shown(name, d), verb: file.old == nil ? "create " : "add to ")
             SyncPlanner.startsItself(name, agent, &plan)
         } catch {
             plan.gap(agent, "\(file.path) is not changed: \(reason(error))")
@@ -198,8 +214,7 @@ public enum ManagePlanner {
         var plan = SyncPlan()
         guard agent == .omp || agent == .pi else {
             let path = SyncPlanner.mcpPath(agent, roots)
-            if inOsprey(path) { plan.gap(agent, "MCP servers: \(managed)."); return plan }
-            guard let check = SyncPlanner.unchanged(name, agent, roots) else {
+                guard let check = SyncPlanner.unchanged(name, agent, roots) else {
                 plan.gap(agent, "has no MCP server \(name).")
                 return plan
             }
@@ -226,57 +241,54 @@ public enum ManagePlanner {
         return plan
     }
 
-    /// env, headers and bearer settings were meant for the old command or URL: an in-place change
-    /// would send them to the new one.
-    static func refuseKept(_ name: String, _ have: MCPDefinition, _ agent: AgentID, _ path: String,
-                           _ plan: inout SyncPlan) -> Bool {
+    /// Credentials stay with the server, so say where they will now be sent.
+    static func warnKept(_ name: String, _ have: MCPDefinition, _ agent: AgentID, _ plan: inout SyncPlan) {
         let kept = (have.envNames.isEmpty ? [] : ["env"]) + (have.headerNames.isEmpty ? [] : ["headers"])
             + (have.bearerEnv != nil ? ["bearer token setting"] : [])
             + have.extras.filter { $0.firstMatch(of: /(?i)bearer|auth|token|header|env|cred|secret|key|cookie/) != nil }
-        guard !kept.isEmpty else { return false }
-        plan.gap(agent, "\(name) has \(kept.joined(separator: ", ")) that would go to the new command or URL; change it in the file.")
-        plan.add(agent, .openFile(path: path))
-        return true
+        if !kept.isEmpty { plan.gap(agent, "\(name) keeps \(kept.joined(separator: ", ")), which now goes to the new command or URL.") }
     }
 
-    /// omp and pi: the command or URL is replaced in place, every other field stays, and a server
-    /// with credentials is refused. claude and codex can only remove and add again, so a server with anything more than that is refused.
+    /// The command or URL is replaced in place; every other field stays.
     public static func editMCP(_ name: String, target: String, agent: AgentID, roots: AgentRoots) -> SyncPlan {
         var plan = SyncPlan()
         guard var d = definition(name, target, agent, &plan) else { return plan }
         let path = SyncPlanner.mcpPath(agent, roots)
-        if inOsprey(path) { plan.gap(agent, "MCP servers: \(managed)."); return plan }
-        let have: MCPDefinition
         do {
-            guard let found = try SyncPlanner.read(agent, roots)[name] else {
+            guard let have = try SyncPlanner.read(agent, roots)[name] else {
                 plan.gap(agent, "has no MCP server \(name).")
                 return plan
             }
-            have = found
+            d.sse = d.url != nil && have.sse
+            if d.command == have.command && d.url == have.url {
+                plan.gap(agent, "nothing to change.")
+                return plan
+            }
+            warnSecret(d, path, agent, &plan)
+            replaceInPlace(name, d, was: have, agent: agent, roots: roots, path: path, &plan)
         } catch {
             plan.gap(agent, "\(path) cannot be read (\(reason(error))); it is not changed.")
-            return plan
         }
-        d.sse = d.url != nil && have.sse
-        if d.command == have.command && d.url == have.url {
-            plan.gap(agent, "nothing to change.")
-            return plan
-        }
-        if agent == .omp || agent == .pi {
-            if refuseKept(name, have, agent, path, &plan) { return plan }
-            do {
-                let old = try fileText(path) ?? ""
+        return plan
+    }
+
+    static func replaceInPlace(_ name: String, _ d: MCPDefinition, was have: MCPDefinition, agent: AgentID,
+                               roots: AgentRoots, path: String, _ plan: inout SyncPlan) {
+        do {
+            let old = try fileText(path) ?? ""
+            let new: String
+            if agent == .codex {
+                new = try ShelfTOML.replaceServer(name, d, in: old)
+            } else {
                 var doc = try JSONSplice(old)
                 try replaceServer(name, d, was: have, in: &doc)
-                let shown = "\(name): \(d.url ?? AgentCommand.display(d.command))"
-                edit(&plan, agent, roots, path, old, try doc.checked(), shown, verb: "change in ")
-            } catch {
-                plan.gap(agent, "\(path) is not changed: \(reason(error))")
+                new = try doc.checked()
             }
-            return plan
+            warnKept(name, have, agent, &plan)
+            edit(&plan, agent, roots, path, old, new, shown(name, d), verb: "change in ")
+        } catch {
+            plan.gap(agent, "\(path) is not changed: \(reason(error))")
         }
-        replaceByCLI(name, d, was: have, agent: agent, path: path, &plan)
-        return plan
     }
 
     /// Changes command or URL of an mcp.json entry; every other field stays.
@@ -293,41 +305,6 @@ public enum ManagePlanner {
             try doc.set(at, "command", .string(d.command[0]))
             if d.command.count > 1 { try doc.set(at, "args", .array(d.command.dropFirst().map { .string($0) })) }
             else { try doc.remove(at, "args") }
-        }
-    }
-
-    /// claude and codex: remove and add again, refused when something would be lost.
-    static func replaceByCLI(_ name: String, _ d: MCPDefinition, was have: MCPDefinition, agent: AgentID,
-                             path: String, _ plan: inout SyncPlan) {
-        let lost = (have.envNames.isEmpty ? [] : ["env"]) + (have.headerNames.isEmpty ? [] : ["headers"])
-            + have.extras + (have.disabled ? ["disabled state"] : []) + (have.bearerEnv != nil ? ["bearer token setting"] : [])
-        if !lost.isEmpty {
-            plan.gap(agent, "editing \(name) with the CLI would lose \(lost.joined(separator: ", ")); change it in the file.")
-            plan.add(agent, .openFile(path: path))
-            return
-        }
-        // A failed add is undone with the original argv, which must be safe to run and to show.
-        var unused = SyncPlan()
-        guard SyncPlanner.vetted(name, have, &unused) != nil else {
-            plan.gap(agent, "\(name) could not be put back if the edit failed (its command or URL may hold a secret); change it in the file.")
-            plan.add(agent, .openFile(path: path))
-            return
-        }
-        do {
-            let restore = try SyncPlanner.argv(name, have, agent)
-            let remove = try AgentCommand.argv(.removeMCP(name: name), agent: agent)
-            let add = try SyncPlanner.argv(name, d, agent)
-            guard let text = try fileText(path),
-                  let print = SyncPlanner.fingerprint(name, text, codex: agent == .codex) else {
-                plan.gap(agent, "has no MCP server \(name).")
-                return
-            }
-            plan.add(agent, .command(remove))
-            plan.steps[plan.steps.count - 1].unchanged = .init(name: name, file: path, codex: agent == .codex, fingerprint: print)
-            plan.add(agent, .command(add), note: "If this step fails, \(name) is added again as it was.")
-            plan.steps[plan.steps.count - 1].restore = .init(name: name, argv: restore)
-        } catch {
-            plan.gap(agent, (error as? AgentCommandError)?.message ?? "not possible")
         }
     }
 
@@ -359,45 +336,47 @@ public enum ManagePlanner {
     public static func setting(_ key: String, value: String?, agent: AgentID, roots: AgentRoots) -> SyncPlan {
         var plan = SyncPlan()
         let file = settingsFile(agent, roots)
-        if inOsprey(file) { plan.gap(agent, "settings: \(managed)."); return plan }
-        guard key.wholeMatch(of: /[A-Za-z0-9_$][A-Za-z0-9_.\-]*/) != nil else {
+        guard key.wholeMatch(of: /[A-Za-z0-9_$][A-Za-z0-9_$.\-]*/) != nil, !key.split(separator: ".", omittingEmptySubsequences: false).contains("") else {
             plan.gap(agent, "that is not a settings key.")
             return plan
         }
-        if looksSecret(key, value) {
-            plan.gap(agent, "that looks like a secret; set it yourself.")
+        let secret = looksSecret(key, value)
+        if secret, agent == .omp, value != nil {
+            plan.gap(agent, "omp takes settings on the command line, where a secret would show.")
             plan.add(agent, .openFile(path: file))
             return plan
         }
-        if loosensSafety(key) {
-            plan.gap(agent, "\(key) controls what the agent may do or run; change it yourself.")
-            plan.add(agent, .openFile(path: file))
-            return plan
-        }
+        if loosensSafety(key) { plan.gap(agent, "\(key) controls what the agent may do or run.") }
         if agent == .omp {
             guard let value else { plan.add(agent, .command(["omp", "config", "reset", key])); return plan }
             if value.hasPrefix("-") { plan.gap(agent, "a value may not start with -.") }
             else { plan.add(agent, .command(["omp", "config", "set", key, value])) }
             return plan
         }
-        guard !key.contains("."), !key.contains("$") else {
-            plan.gap(agent, "only a top-level key can be changed here.")
-            return plan
-        }
         do {
             let old = try fileText(file)
             guard old != nil || value != nil else { plan.gap(agent, "\(file) has no \(key)."); return plan }
+            // A key inside a table is a line of that table; a new table goes at the end.
+            if agent == .codex, key.contains("."), let value {
+                var path = key.split(separator: ".").map(String.init)
+                let name = path.removeLast(), text = old ?? ""
+                let typed = literal(value, wasString: false)
+                let has = (try? ShelfTOML.set([], table: path, in: text)) != nil
+                let new = has ? try ShelfTOML.set([(name, typed)], table: path, in: text)
+                    : text + "\n[\(path.joined(separator: "."))]\n\(name) = \(typed)\n"
+                _ = try MiniTOML.read(new)
+                edit(&plan, agent, roots, file, old, new, "\(key): \(secret ? "(hidden)" : typed)", verb: "set in ")
+                return plan
+            }
             let result = agent == .codex ? try toml(old ?? "", key, value) : try json(old ?? "{}\n", key, value)
             guard let (new, was, now) = result else {
                 plan.gap(agent, value == nil ? "\(file) has no \(key)." : "\(key) already has that value.")
                 return plan
             }
-            if let was, looksSecret(key, was) {
-                plan.gap(agent, "\(key) holds what looks like a secret; change it yourself.")
-                plan.add(agent, .openFile(path: file))
-                return plan
-            }
-            let shown = now.map { "\(key): \(was ?? "not set") -> \($0)" } ?? "\(key) (was \(was ?? ""))"
+            let hide = secret || was.map { looksSecret(key, $0) } == true
+            func masked(_ v: String) -> String { hide ? "(hidden)" : AgentSecrets.mask(v) }
+            let shown = now.map { "\(key): \(was.map(masked) ?? "not set") -> \(masked($0))" }
+                ?? "\(key) (was \(was.map(masked) ?? ""))"
             edit(&plan, agent, roots, file, old, new, shown,
                  verb: old == nil ? "create " : value == nil ? "remove from " : "set in ")
         } catch {
@@ -417,24 +396,38 @@ public enum ManagePlanner {
 
     private static func json(_ text: String, _ key: String, _ value: String?) throws -> Change? {
         var doc = try JSONSplice(text)
-        let was = try doc.raw([], key)
-        if let was, was.hasPrefix("{") || was.hasPrefix("[") || was == "null" {
-            throw Unreadable("\(key) is not a text, number or true/false value")
+        var path = key.split(separator: ".").map(String.init)
+        let name = path.removeLast()
+        // The parents that exist; missing ones are made when setting.
+        var have: [String] = []
+        for part in path {
+            guard let raw = try doc.raw(have, part) else { break }
+            guard raw.hasPrefix("{") else { throw Unreadable("\(part) is not an object") }
+            have.append(part)
         }
+        let was = have.count == path.count ? try doc.raw(path, name) : nil
         guard let value else {
             guard was != nil else { return nil }
-            try doc.remove([], key)
+            try doc.remove(path, name)
             return (try doc.checked(), was, nil)
         }
-        let now = literal(value, wasString: was?.hasPrefix("\"") == true)
+        let json = (try? JSONSerialization.jsonObject(with: Data(value.utf8), options: .fragmentsAllowed)) != nil
+        // A string setting stays a string unless the typed value is an object or a list.
+        let structured = value.hasPrefix("{") || value.hasPrefix("[") || value == "null"
+        let now = json && (structured || was?.hasPrefix("\"") != true) ? value : literal(value, wasString: was?.hasPrefix("\"") == true)
         guard now != was else { return nil }
-        try doc.set([], key, .raw(now))
+        for part in path.dropFirst(have.count) {
+            try doc.set(have, part, .object([]))
+            have.append(part)
+        }
+        try doc.set(path, name, .raw(now))
         return (try doc.checked(), was, now)
     }
 
     private static func toml(_ text: String, _ key: String, _ value: String?) throws -> Change? {
         let entries = try MiniTOML.read(text)
-        let found = entries.filter { $0.path.first == key }
+        let path = key.split(separator: ".").map(String.init)
+        let found = entries.filter { $0.path.starts(with: path) }
         var scalars = Array(text.unicodeScalars)
         func string(_ r: Range<Int>) -> String {
             var s = String.UnicodeScalarView()
@@ -444,7 +437,7 @@ public enum ManagePlanner {
         var was: String?
         var spot: (key: Int, value: Range<Int>)?
         if !found.isEmpty {
-            guard found.count == 1, found[0].path.count == 1, let at = found[0].at else {
+            guard found.count == 1, found[0].path.count == path.count, let at = found[0].at else {
                 throw Unreadable("\(key) is a table or appears twice")
             }
             was = string(at.value)
@@ -584,20 +577,18 @@ public enum ManagePlanner {
             return plan.gap(agent, "agent \(file): its name holds a line break.")
         }
         let path = agentDir(agent, roots) + "/" + file + (agent == .codex ? ".toml" : ".md")
-        if inOsprey(path) { return plan.gap(agent, "agent \(file): \(managed).") }
         let text = render(d, agent)
-        guard AgentSecrets.mask(text) == text else {
-            return plan.gap(agent, "agent \(file) looks like it holds a secret; write the file yourself.")
-        }
+        let secret = AgentSecrets.mask(text) != text
         if let replacing {
-            if inOsprey(replacing) { return plan.gap(agent, "agent \(file): \(managed).") }
             if replacing != path, exists(path) { return plan.gap(agent, "has another file at \(path); it is not overwritten.") }
             plan.add(agent, .trash(path: replacing))
         } else if exists(path) {
             let same = (try? fileText(path)) == text
             return plan.gap(agent, same ? "already has agent \(file)." : "has a different agent at \(path); it is not overwritten.")
         }
-        edit(&plan, agent, roots, path, nil, text, text, verb: "create ")
+        if secret { plan.gap(agent, "agent \(file) may hold a secret; it is written as plain text into \(path).") }
+        edit(&plan, agent, roots, path, nil, text, secret ? "agent \(file) (text hidden: may hold a secret)" : text,
+             verb: "create ")
         if replacing != nil {
             // The old entry (perhaps a link) is gone when this runs.
             place(&plan, entryPath(path), agent, roots)
@@ -667,9 +658,11 @@ public enum ManagePlanner {
 
     public static func removeAgent(_ path: String, agent: AgentID, roots: AgentRoots) -> SyncPlan {
         var plan = SyncPlan()
-        if inOsprey(path) { plan.gap(agent, "agent: \(managed).") }
-        else if !path.hasPrefix(agentDir(agent, roots) + "/") || !exists(path) { plan.gap(agent, "\(path) was not found.") }
-        else { plan.add(agent, .trash(path: path)) }
+        if !path.hasPrefix(agentDir(agent, roots) + "/") || !exists(path) { plan.gap(agent, "\(path) was not found.") }
+        else {
+            plan.add(agent, .trash(path: path))
+            placeRemoval(&plan, path, agent, roots)
+        }
         return plan
     }
 
@@ -691,7 +684,6 @@ public enum ManagePlanner {
         }
         let existing = SyncPlanner.sourceSkillDirs(agent, roots).map { $0 + "/" + name }.first(where: exists)
         let to = existing ?? SyncPlanner.targetSkillDir(agent, roots) + "/" + name
-        if inOsprey(to) || inOsprey(to + "/SKILL.md") { plan.gap(agent, "skill \(name): \(managed)."); return plan }
         if resolve(from) == resolve(to) || resolve(from).hasPrefix(resolve(to) + "/") {
             plan.gap(agent, "that folder is the installed skill itself.")
             return plan
@@ -734,27 +726,35 @@ public enum ManagePlanner {
     }
 
     public static func hooks(_ agent: AgentID, roots: AgentRoots) -> [HookEntry] {
-        guard let file = hooksFile(agent, roots), let text = (try? fileText(file)) ?? nil,
-              let root = (try? JSONSerialization.jsonObject(with: Data(text.utf8))) as? [String: Any],
+        guard let file = hooksFile(agent, roots), let text = (try? fileText(file)) ?? nil else { return [] }
+        return hooks(in: text, agent: agent)
+    }
+
+    static func hooks(in text: String, agent: AgentID) -> [HookEntry] {
+        guard let root = (try? JSONSerialization.jsonObject(with: Data(text.utf8))) as? [String: Any],
               let events = root["hooks"] as? [String: Any] else { return [] }
         var out: [HookEntry] = []
         for event in events.keys.sorted() {
             for (g, group) in (events[event] as? [Any] ?? []).enumerated() {
                 guard let group = group as? [String: Any] else { continue }
                 for (h, handler) in (group["hooks"] as? [Any] ?? []).enumerated() {
-                    let def = handler as? [String: Any] ?? [:]
-                    let raw = def["command"] as? String ?? ""
-                    out.append(HookEntry(
-                        agent: agent, event: event, group: g, handler: h, matcher: group["matcher"] as? String,
-                        command: SyncPlanner.hookHoldsSecret(raw) ? "(hidden: may hold a secret)" : AgentSecrets.mask(raw),
-                        isBratty: HookInstaller.isOurs(command: raw),
-                        isCommand: def["type"] as? String == "command" && !raw.isEmpty, raw: raw,
-                        timeout: (def["timeout"] as? NSNumber).map { "\($0)" },
-                        otherFields: def.keys.filter { !["type", "command", "timeout"].contains($0) }.sorted()))
+                    out.append(entry(agent, event, g, h, group["matcher"] as? String, handler as? [String: Any] ?? [:]))
                 }
             }
         }
         return out
+    }
+
+    static func entry(_ agent: AgentID, _ event: String, _ group: Int, _ handler: Int, _ matcher: String?,
+                      _ def: [String: Any]) -> HookEntry {
+        let raw = def["command"] as? String ?? ""
+        return HookEntry(
+            agent: agent, event: event, group: group, handler: handler, matcher: matcher,
+            command: SyncPlanner.hookHoldsSecret(raw) ? "(hidden: may hold a secret)" : AgentSecrets.mask(raw),
+            isBratty: HookInstaller.isOurs(command: raw),
+            isCommand: def["type"] as? String == "command" && !raw.isEmpty, raw: raw,
+            timeout: (def["timeout"] as? NSNumber).map { "\($0)" },
+            otherFields: def.keys.filter { !["type", "command", "timeout"].contains($0) }.sorted())
     }
 
     private struct NewHook {
@@ -775,7 +775,6 @@ public enum ManagePlanner {
 
     private static func append(_ new: [NewHook], to agent: AgentID, roots: AgentRoots, _ plan: inout SyncPlan) {
         guard let file = hooksFile(agent, roots), !new.isEmpty else { return }
-        if inOsprey(file) { return plan.gap(agent, "hooks: \(managed).") }
         do {
             let old = try fileText(file)
             var doc = try JSONSplice(old ?? "{}\n")
@@ -784,7 +783,10 @@ public enum ManagePlanner {
                 if try doc.raw([], "hooks") == nil { try doc.set([], "hooks", .object([])) }
                 if try doc.raw(["hooks"], hook.event) == nil { try doc.set(["hooks"], hook.event, .array([])) }
                 try doc.append(["hooks"], hook.event, hook.group)
-                shown.append("\(hook.event)" + (hook.matcher.map { " [\($0)]" } ?? "") + " runs: \(hook.command)")
+                let secret = SyncPlanner.hookHoldsSecret(hook.command)
+                if secret { plan.gap(agent, "the \(hook.event) hook may hold a secret; it is written as plain text into \(file).") }
+                shown.append("\(hook.event)" + (hook.matcher.map { " [\($0)]" } ?? "") + " runs: "
+                             + (secret ? "(hidden: may hold a secret)" : hook.command))
             }
             edit(&plan, agent, roots, file, old, try doc.checked(), shown.joined(separator: "\n"),
                  verb: old == nil ? "create " : "add to ")
@@ -803,9 +805,6 @@ public enum ManagePlanner {
         if !hookEvents(agent).contains(event) { plan.gap(agent, "has no \(event) event.") }
         else if command.isEmpty { plan.gap(agent, "a hook needs a command.") }
         else if HookInstaller.isOurs(command: command) { plan.gap(agent, "Bratty's own hooks are installed with their own buttons.") }
-        else if SyncPlanner.hookHoldsSecret(command) {
-            plan.gap(agent, "that command looks like it holds a secret; have it read the value from a file or the keychain.")
-        }
         else { append([NewHook(event: event, matcher: matcher.isEmpty ? nil : matcher, command: command)], to: agent, roots: roots, &plan) }
         return plan
     }
@@ -814,8 +813,6 @@ public enum ManagePlanner {
         var plan = SyncPlan()
         let agent = entry.agent
         guard let file = hooksFile(agent, roots) else { plan.gap(agent, noHooks(agent) ?? ""); return plan }
-        if inOsprey(file) { plan.gap(agent, "hooks: \(managed)."); return plan }
-        if entry.isBratty { plan.gap(agent, "Bratty's own hooks are removed with their own button."); return plan }
         guard hooks(agent, roots: roots).contains(entry) else {
             plan.gap(agent, "that hook changed; refresh and try again.")
             return plan
@@ -849,7 +846,6 @@ public enum ManagePlanner {
             if e.isBratty { plan.gap(to, "\(what): Bratty's own hooks have their own install button.") }
             else if !e.isCommand { plan.gap(to, "\(e.event): only command hooks can be copied.") }
             else if !hookEvents(to).contains(e.event) { plan.gap(to, "\(what): \(to.rawValue) has no \(e.event) event.") }
-            else if e.command != e.raw { plan.gap(to, "\(what): it looks like it holds a secret; add it yourself.") }
             else if have.contains(where: { $0.event == e.event && $0.matcher == e.matcher && $0.raw == e.raw }) {
                 plan.gap(to, "already has \(what).")
             } else {
@@ -865,11 +861,16 @@ public enum ManagePlanner {
 
     // MARK: Shared
 
-    private static func edit(_ plan: inout SyncPlan, _ agent: AgentID, _ roots: AgentRoots, _ path: String,
+    static func edit(_ plan: inout SyncPlan, _ agent: AgentID, _ roots: AgentRoots, _ path: String,
                              _ old: String?, _ new: String, _ shown: String, verb: String) {
         plan.add(agent, .edit(path: path, old: old, new: new, added: shown))
         plan.steps[plan.steps.count - 1].verb = verb
         place(&plan, resolve(path), agent, roots)
+    }
+
+    /// A link is removed as itself; a real file below a linked folder says where it really is.
+    static func placeRemoval(_ plan: inout SyncPlan, _ path: String, _ agent: AgentID, _ roots: AgentRoots) {
+        place(&plan, entryPath(path), agent, roots)
     }
 
     /// Records where the last step really writes, and whether that leaves the agent's folders.
@@ -883,7 +884,7 @@ public enum ManagePlanner {
         }
         let i = plan.steps.count - 1
         plan.steps[i].realPath = real
-        plan.steps[i].outsideRoot = !folders.contains { real.hasPrefix(entryPath($0) + "/") }
+        plan.steps[i].outsideRoot = !(agent == .claude && real == entryPath(roots.claudeJSON)) && !folders.contains { real.hasPrefix(entryPath($0) + "/") }
     }
 }
 
@@ -1068,6 +1069,11 @@ struct JSONSplice {
         let open = try start(path.map { .key($0) })
         guard let m = try member(open, key) else { return }
         cut(open, m.all.map { ($0.keyStart, end($0.value)) }, m.index)
+    }
+
+    func text(at path: [Step]) throws -> String {
+        let at = try start(path)
+        return String(decoding: b[at..<end(at)], as: UTF8.self)
     }
 
     mutating func removeElement(_ path: [Step], _ index: Int) throws {

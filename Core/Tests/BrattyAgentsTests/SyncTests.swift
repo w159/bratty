@@ -135,25 +135,6 @@ private let all: [SyncChoice] = ["local", "web", "cred", "query", "flag"].map { 
     #expect(h.read(".omp/agent/mcp.json") == "{\"x\": 1}")
 }
 
-@Test func ospreyIsReadOnly() throws {
-    let h = try Home()
-    defer { h.remove() }
-    try h.write(".claude.json", claudeJSON)
-    try h.write(".claude/skills/s/SKILL.md", "x")
-    try h.write("repo/osprey.json", "{}")
-    // A directory link with no mcp.json yet, and a dangling file link.
-    try h.link(".omp/agent", h.path + "/repo")
-    try h.link(".pi/agent/mcp.json", h.path + "/repo/absent.json")
-    try h.link(".pi/agent/skills", h.path + "/repo")
-    let plan = SyncPlanner.plan(source: .claude, targets: [.omp, .pi], choices: [.mcp("local"), .skill("s")], roots: h.roots)
-    // omp reads claude's skills itself.
-    #expect(plan.steps.isEmpty, "\(plan.steps)")
-    #expect(plan.gaps.filter { $0.contains("managed by osprey, change it there") }.count == 3)
-    try h.write("repo/mine/SKILL.md", "x")
-    let removal = SyncPlanner.removal(of: ["mine"], from: .pi, roots: h.roots)
-    #expect(removal.steps.isEmpty && removal.gaps.contains { $0.contains("managed by osprey") })
-}
-
 @Test func skillsCopyConflictAndLinks() async throws {
     let h = try Home()
     defer { h.remove() }
@@ -195,9 +176,9 @@ private let all: [SyncChoice] = ["local", "web", "cred", "query", "flag"].map { 
                                           .plugin("p"), .hook("Stop|0|0"), .agent("rev")], roots: h.roots)
     #expect(Array(plan.steps.map(\.kind).prefix(2)) == [.command(["omp", "config", "set", "theme", "dark"]),
                                                         .command(["omp", "config", "reset", "x.y"])])
-    // codex has a top-level key editor; a dotted key is left to the user.
+    // codex has no x.y to reset.
     #expect(plan.steps.count == 3 && plan.steps.last?.summary.contains("theme: not set") == true)
-    #expect(plan.gaps.contains { $0.contains("only a top-level key") })
+    #expect(plan.gaps.contains { $0.contains("has no x.y") })
     #expect(plan.gaps.contains { $0.contains("cannot be converted") })
     #expect(plan.gaps.contains { $0.contains("Custom agent rev was not found") })
 }

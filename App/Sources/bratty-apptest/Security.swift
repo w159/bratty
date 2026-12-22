@@ -311,6 +311,19 @@ func runSecurity() async -> Int32 {
             paneNames(openPane).blanks == openEnv.blanks)
 
     // ------------------------------------------------------------ hook socket read cap
+    // A path with a newline or another control character is never typed into a shell.
+    r.section = "paste"
+    let badBoard = NSPasteboard.withUniqueName()
+    defer { badBoard.releaseGlobally() }
+    badBoard.clearContents()
+    badBoard.writeObjects([URL(fileURLWithPath: "/tmp/a\nrm -rf x") as NSURL, URL(fileURLWithPath: "/tmp/ok file") as NSURL])
+    let pastedPaths = PasteContents.string(from: badBoard)
+    r.check("a path with a newline is skipped", pastedPaths == "/tmp/ok\\ file", pastedPaths?.debugDescription ?? "nil")
+    badBoard.clearContents()
+    badBoard.writeObjects([URL(fileURLWithPath: "/tmp/a\u{1b}[2J") as NSURL])
+    r.check("only refused paths: nothing to paste", PasteContents.string(from: badBoard) == nil
+            && PasteContents.dropString(from: badBoard) == nil)
+
     r.section = "dos"
     let hookPath = paths.hookSocket
     let hookDropped = await Task.detached { oversizedDropped(hookPath, bytes: 24 << 20) }.value

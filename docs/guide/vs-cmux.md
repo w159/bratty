@@ -38,7 +38,7 @@ Bratty does not have these: agents driving the browser, a remote daemon for SSH 
 
 ### Is Bratty a fork of cmux?
 
-No. It is MIT licensed and there's no cmux code in it. It began as a fork of [lmux](https://github.com/sooftware/lmux).
+No. It is MIT licensed and there's no cmux code in it. It began as a fork of an MIT-licensed project by Soohwan Kim (see [LICENSE](../../LICENSE)).
 
 ### Can I keep cmux installed?
 

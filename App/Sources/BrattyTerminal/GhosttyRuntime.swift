@@ -101,6 +101,9 @@ public final class GhosttyRuntime {
 
     /// Re-read every config file and apply it to the app and all surfaces (libghostty answers
     /// with CONFIG_CHANGE), as Ghostty's reload_config does. `overrides` load last (theme preview).
+    /// Bratty's own surfaces follow the theme (the overrides a preview loaded with).
+    public var onConfigLoaded: (([String]) -> Void)?
+
     @discardableResult
     public func reloadConfig(overrides: [String] = []) -> Bool {
         guard let app, let fresh = BrattyConfig.load(fontProfile: fontProfile, overrides: overrides) else { return false }
@@ -108,6 +111,7 @@ public final class GhosttyRuntime {
         config = fresh
         ghostty_app_update_config(app, fresh)
         background = Self.background(of: fresh)
+        onConfigLoaded?(overrides)
         return true
     }
 
@@ -272,6 +276,7 @@ public final class GhosttyRuntime {
             if !action.action.reload_config.soft, let fresh = BrattyConfig.load(fontProfile: rt.fontProfile) {
                 if let old = rt.config { ghostty_config_free(old) }
                 rt.config = fresh
+                rt.onConfigLoaded?([])
             }
             guard let cfg = rt.config else { return false }
             if target.tag == GHOSTTY_TARGET_SURFACE, let s = target.target.surface {

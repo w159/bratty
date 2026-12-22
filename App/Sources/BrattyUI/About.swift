@@ -29,11 +29,11 @@ struct AboutView: View {
         VStack(spacing: 8) {
             BrattyMark(animated: true).frame(width: 96)
             Text("bratty").font(.system(size: 28, weight: .bold, design: .rounded))
-            Text(version).font(.system(size: 11)).foregroundStyle(.secondary).textSelection(.enabled)
+            Text(version).font(.system(size: 11)).foregroundStyle(BrattyTokens.Colors.textSecondary.color).textSelection(.enabled)
             Text(Self.line).font(.system(size: 13)).multilineTextAlignment(.center)
             HStack(spacing: 12) {
                 ForEach(Self.links, id: \.title) { link in
-                    Button(link.title) { NSWorkspace.shared.open(link.url) }.buttonStyle(.link)
+                    Button(link.title) { NSWorkspace.shared.open(link.url) }.buttonStyle(.plain).foregroundStyle(BrattyTokens.Colors.link.color)
                 }
             }
             .font(.system(size: 11))

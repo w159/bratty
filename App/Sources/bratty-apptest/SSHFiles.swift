@@ -4,7 +4,7 @@ import BrattyTerminal
 
 /// A stand-in `sftp`: applies batch commands to `$FAKE_ROOT` (the "remote" `/`) and prints like OpenSSH's.
 /// Each launch and its arguments are logged, so a test can tell that nothing was started.
-private let fakeSFTP = #"""
+let fakeSFTP = #"""
 #!/bin/sh
 here=$(dirname "$0")
 echo "$$" >> "$here/launches"

@@ -106,8 +106,12 @@ public enum AgentCommand {
     /// The command as shown to the user: quoted like a shell line, secrets masked.
     public static func display(_ argv: [String]) -> String {
         var hide = false
+        var previous = ""
         return argv.map { a in
-            var shown = hide ? "***" : AgentSecrets.mask(a)
+            // `-u user:password` is only known as a pair.
+            let pair = previous == "-u" || previous == "--user"
+            previous = a
+            var shown = hide ? "***" : pair ? String(AgentSecrets.mask("-u " + a).dropFirst(3)) : AgentSecrets.mask(a)
             // `--api-key VALUE`: the value is the next word.
             hide = a.wholeMatch(of: /(?i)--?[a-z\-]*(token|secret|password|passwd|key|auth)[a-z\-]*/) != nil
             if shown.isEmpty || shown.contains(where: { !($0.isLetter || $0.isNumber || "_./:@=-+,*".contains($0)) }) {
@@ -121,13 +125,26 @@ public enum AgentCommand {
 /// Best-effort masking of text that is about to be shown.
 public enum AgentSecrets {
     public static func mask(_ text: String) -> String {
+        // Runs around a keyword are bounded: an open-ended one takes minutes on a long line.
         var s = text
         // URL credentials and query values.
         s = s.replacing(/(:\/\/)[^\/\s"']+@/) { "\($0.1)***@" }
         s = s.replacing(/([?&][A-Za-z0-9_.\-]+=)[^&\s"']+/) { "\($0.1)***" }
         s = s.replacing(/(?i)\b((bearer|basic)\s+)[A-Za-z0-9._~+\/=\-]{8,}/) { "\($0.1)***" }
+        // --token value, --password=value. The flag ends in the word, so --max-tokens and
+        // --token-file stay. A variable or `$(cat ...)` there is not the secret itself.
+        s = s.replacing(/(?i)(--[a-z0-9\-]{0,40}(?:token|secret|password|passwd|(?:api|access|secret|private)-?key|auth)(?:=|\s+))(?!["']?\$[\({A-Za-z_])("(?:\\.|[^"\\\r\n])+"|'[^'\r\n]+'|(?!-|\*\*\*)[^\s"']+)/) { "\($0.1)***" }
+        // -u user:password, quoted or not. All-digit pairs are uid:gid.
+        s = s.replacing(/((?:^|\s)(?:-u|--user)(?:\s+|=)(["'])[^\s:"']+:)(?!\$[\({A-Za-z_])(?:(?!\2)[^\r\n])+/) { "\($0.1)***" }
+        s = s.replacing(/((?:^|\s)(?:-u|--user)(?:\s+|=)[^\s:"'\-][^\s:"']*:)(?!\$[\({A-Za-z_]|\d+(?:\s|$)|\*\*\*)[^\s"']+/) { "\($0.1)***" }
+        s = s.replacing(/(\bsshpass\s+-p\s*)("[^"\r\n]*"|'[^'\r\n]*'|[^\s"']+)/) { "\($0.1)***" }
+        s = s.replacing(/(?i)(\b(?:set-)?cookie\s*:\s*)[^"'\r\n]+/) { "\($0.1)***" }
+        s = s.replacing(/(?i)(\bx-[a-z0-9\-]{0,40}(?:auth|token|key|secret|session)[a-z0-9\-]{0,40}\s*:\s*)[^\s"']+/) { "\($0.1)***" }
+        s = s.replacing(/\beyJ[A-Za-z0-9_\-]{4,}\.[A-Za-z0-9_\-]{4,}\.[A-Za-z0-9_\-]*/) { _ in "***" }
+        // A quoted value goes whole, spaces included.
+        s = s.replacing(/(?i)((?:token|secret|password|passwd|api[_\-]?key|authorization|credential)[A-Za-z0-9_\-]{0,40}["']?\s*[=:]\s*)(["'])(?!\*\*\*|bearer\b|basic\b)(?:\\.|(?!\2)[^\\\r\n])+\2/) { "\($0.1)\($0.2)***\($0.2)" }
         // NAME_TOKEN=value, "apiKey": "value", Authorization: value
-        s = s.replacing(/(?i)([A-Za-z0-9_\-]*(token|secret|password|passwd|api[_\-]?key|authorization|credential)[A-Za-z0-9_\-]*["']?\s*[=:]\s*["']?)(?!\*\*\*|bearer\b|basic\b)[^\s"',}]+/) { "\($0.1)***" }
+        s = s.replacing(/(?i)((token|secret|password|passwd|api[_\-]?key|authorization|credential)[A-Za-z0-9_\-]{0,40}["']?\s*[=:]\s*["']?)(?!\*\*\*|bearer\b|basic\b)[^\s"',}]+/) { "\($0.1)***" }
         // Well-known token shapes.
         s = s.replacing(/\b(sk-|ghp_|gho_|github_pat_|xox[abprs]-|AKIA|AIza)[A-Za-z0-9_\-]{8,}/) { _ in "***" }
         return s

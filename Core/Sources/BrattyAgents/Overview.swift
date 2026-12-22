@@ -16,8 +16,6 @@ public struct OverviewRow: Sendable, Identifiable, Equatable {
     var contents: [AgentID: Int] = [:]
     /// The agents this item can be copied from, and how it is named there.
     public internal(set) var choices: [AgentID: SyncChoice] = [:]
-    /// Holders whose copy is managed by osprey.
-    public internal(set) var osprey: Set<AgentID> = []
     public let id: String
 
     public var hasDifference: Bool { cells.values.contains { $0 == .missing || $0 == .differs } }
@@ -105,7 +103,6 @@ public struct AgentOverview: Sendable {
                 guard let d = servers[name] else { continue }
                 held[agent] = d
                 row.choices[agent] = .mcp(name)
-                if inOsprey(SyncPlanner.mcpPath(agent, roots)) { row.osprey.insert(agent) }
             }
             Self.fill(&row, held, unable: unreadable) { $0.sameServer(as: $1) && $0.disabled == $1.disabled }
             var servers: [MCPDefinition] = []
@@ -129,7 +126,6 @@ public struct AgentOverview: Sendable {
                 else { continue }
                 held[agent] = dir + "/" + name
                 if SyncPlanner.sourceSkillDirs(agent, roots).contains(dir) { row.choices[agent] = .skill(name) }
-                if inOsprey(dir + "/" + name + "/SKILL.md") { row.osprey.insert(agent) }
             }
             Self.fill(&row, held) { resolve($0) == resolve($1) || SkillFolder.same($0, $1) }
             rows.append(row)
@@ -150,7 +146,6 @@ public struct AgentOverview: Sendable {
                 d.dropped = []
                 held[agent] = d
                 row.choices[agent] = .agent(name)
-                if item.managedByOsprey { row.osprey.insert(agent) }
             }
             Self.fill(&row, held) { $0 == $1 }
             rows.append(row)
@@ -176,7 +171,6 @@ public struct AgentOverview: Sendable {
             for agent in [AgentID.claude, .codex] where !ManagePlanner.hookEvents(agent).contains(e.event) { unable.insert(agent) }
             for (agent, entry) in held {
                 row.choices[agent] = .hook(entry.id)
-                if let file = ManagePlanner.hooksFile(agent, roots), inOsprey(file) { row.osprey.insert(agent) }
             }
             Self.fill(&row, held, unable: unable) { _, _ in true }
             rows.append(row)
@@ -191,7 +185,6 @@ public struct AgentOverview: Sendable {
             for agent in AgentID.allCases {
                 let items = inventories[agent]?.items(.plugin).filter { $0.name == name } ?? []
                 row.cells[agent] = items.isEmpty ? .missing : .present
-                if items.contains(where: \.managedByOsprey) { row.osprey.insert(agent) }
             }
             rows.append(row)
         }

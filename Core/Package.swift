@@ -9,6 +9,10 @@ let package = Package(
         .library(name: "BrattyHooks", targets: ["BrattyHooks"]),
         .library(name: "BrattySessions", targets: ["BrattySessions"]),
         .library(name: "BrattyAgents", targets: ["BrattyAgents"]),
+        .library(name: "BrattyProjects", targets: ["BrattyProjects"]),
+        .library(name: "BrattyInspect", targets: ["BrattyInspect"]),
+        .library(name: "BrattyPrivateFile", targets: ["BrattyPrivateFile"]),
+        .library(name: "BrattyWorkspace", targets: ["BrattyWorkspace"]),
     ],
     targets: [
         // PrivateFile alone, so bratty-hook (settings.json writes) doesn't link the transcript code.
@@ -24,5 +28,14 @@ let package = Package(
         // Agent inventory (settings, MCP names, plugins, agents, skills, hook events) and CLI argv.
         .target(name: "BrattyAgents", dependencies: ["BrattyPrivateFile", "BrattyHooks"]),
         .testTarget(name: "BrattyAgentsTests", dependencies: ["BrattyAgents"]),
+        // Repos (git), token usage from agent transcripts, and the owner's tasks.
+        .target(name: "BrattyProjects", dependencies: ["BrattyPrivateFile"]),
+        .testTarget(name: "BrattyProjectsTests", dependencies: ["BrattyProjects"]),
+        // What the session sidebar shows about one agent session.
+        .target(name: "BrattyInspect", dependencies: ["BrattyAgents"]),
+        .testTarget(name: "BrattyInspectTests", dependencies: ["BrattyInspect"]),
+        // Processes, tmux, local files, changes and the project board (no UI).
+        .target(name: "BrattyWorkspace", dependencies: ["BrattyProjects", "BrattyPrivateFile"]),
+        .testTarget(name: "BrattyWorkspaceTests", dependencies: ["BrattyWorkspace"]),
     ]
 )

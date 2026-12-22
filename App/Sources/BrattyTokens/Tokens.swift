@@ -1,6 +1,6 @@
 // Bratty design tokens. Single source of truth for chrome colors, type, spacing and motion.
 // Documented in design/TOKENS.md. No dependencies; compiles standalone:
-//   swiftc -typecheck design/Tokens.swift
+//   swiftc -typecheck design/Tokens.swift App/Sources/BrattyTokens/ChromePalette.swift
 // Lives in the app's BrattyTokens module (App/Sources/BrattyTokens); design/Tokens.swift is a symlink.
 //
 // Nord palette by Arctic Ice Studio & Sven Greb (MIT), https://www.nordtheme.com
@@ -77,6 +77,9 @@ public enum BrattyTokens {
             lock.unlock()
             if changed { revision += 1 }
         }
+
+        /// The theme changed: every reader re-renders.
+        func bump() { revision += 1 }
     }
 
     // MARK: - Dynamic color
@@ -90,6 +93,18 @@ public enum BrattyTokens {
         public let darkAlpha: CGFloat
         /// Stable name of a color the user can override; nil: fixed.
         public private(set) var key: String?
+        /// The theme color this token takes when a theme is loaded (nil: fixed).
+        private var role: (@Sendable (ChromePalette) -> UInt32)?
+        private var roleAlpha: CGFloat?
+
+        /// Follow the theme. `alpha` nil: the token's own.
+        func themed(_ role: @escaping @Sendable (ChromePalette) -> UInt32, alpha: CGFloat? = 1) -> DynamicColor {
+            var c = self
+            c.role = role
+            c.roleAlpha = alpha
+            return c
+        }
+
         /// Alpha of an overridden value where the token's own would wash the chosen color out.
         private var overrideAlpha: CGFloat?
 
@@ -106,6 +121,7 @@ public enum BrattyTokens {
             if let key, let o = ColorOverrides.shared[key], let hex = isDark ? o.dark : o.light {
                 return (hex, overrideAlpha ?? alpha)
             }
+            if let role, let p = ChromeTheme.shared.palette(dark: isDark) { return (role(p), roleAlpha ?? alpha) }
             return (isDark ? dark : light, alpha)
         }
 
@@ -135,7 +151,7 @@ public enum BrattyTokens {
 
         public var color: Color {
             // Registers the SwiftUI body as a reader of the override table.
-            if key != nil { _ = ColorOverrides.shared.revision }
+            if key != nil || role != nil { _ = ColorOverrides.shared.revision }
             return Color(nsColor: nsColor)
         }
 
@@ -148,6 +164,8 @@ public enum BrattyTokens {
         public func opacity(_ alpha: CGFloat) -> DynamicColor {
             var c = DynamicColor(light: light, dark: dark, alpha: alpha)
             c.key = key
+            c.role = role
+            c.roleAlpha = alpha
             return c
         }
     }
@@ -184,68 +202,68 @@ public enum BrattyTokens {
     public enum Colors {
         // Surfaces
         /// Terminal + titlebar over the content column. Matches the Ghostty "Nord Light" / "Nord" backgrounds.
-        public static let windowBackground = DynamicColor(light: Nord.nord5, dark: Nord.nord0)
+        public static let windowBackground = DynamicColor(light: Nord.nord5, dark: Nord.nord0).themed({ $0.window })
         /// Sidebar + titlebar over the sidebar column. Light: paper (nord6). Dark: one step below nord0 (derived).
         /// Polish: now the OPAQUE fallback only (Reduce Transparency, inactive-window snapshots, tests).
-        public static let sidebarBackground = DynamicColor(light: Nord.nord6, dark: 0x292E39).keyed("sidebar")
+        public static let sidebarBackground = DynamicColor(light: Nord.nord6, dark: 0x292E39).keyed("sidebar").themed({ $0.sidebar })
         /// Polish: drawn over an NSVisualEffectView (.sidebar, .behindWindow, state .followsWindowActiveState)
         /// that spans the full sidebar height including the titlebar. Keeps the sidebar Nord while
         /// letting the desktop through a little. Raise alpha (max 0.92) if textTertiary measures < 4.5:1.
-        public static let sidebarTint = DynamicColor(light: Nord.nord6, dark: 0x292E39, lightAlpha: 0.80, darkAlpha: 0.84).keyed("sidebar", overrideAlpha: 0.92)
+        public static let sidebarTint = DynamicColor(light: Nord.nord6, dark: 0x292E39, lightAlpha: 0.80, darkAlpha: 0.84).keyed("sidebar", overrideAlpha: 0.92).themed({ $0.sidebar }, alpha: 0.92)
         /// Toasts, the History search field. Light: derived, a hair above nord6.
-        public static let elevatedBackground = DynamicColor(light: 0xF5F7FA, dark: Nord.nord1)
+        public static let elevatedBackground = DynamicColor(light: 0xF5F7FA, dark: Nord.nord1).themed({ $0.elevated })
         /// Hairlines: sidebar edge, pane split, content header bottom, History panel top.
         /// Polish: translucent so it reads the same on the material and on the terminal; dark uses a
         /// darker (not lighter) line, which reads as an edge instead of a highlight.
-        public static let separator = DynamicColor(light: Nord.nord0, dark: 0x000000, lightAlpha: 0.10, darkAlpha: 0.32).keyed("separator")
+        public static let separator = DynamicColor(light: Nord.nord0, dark: 0x000000, lightAlpha: 0.10, darkAlpha: 0.32).keyed("separator").themed({ $0.hairline })
         /// Field and popover outlines. Polish: hairline-weight, used at 0.5–1px only.
-        public static let border = DynamicColor(light: Nord.nord0, dark: Nord.nord6, lightAlpha: 0.14, darkAlpha: 0.10)
+        public static let border = DynamicColor(light: Nord.nord0, dark: Nord.nord6, lightAlpha: 0.14, darkAlpha: 0.10).themed({ $0.strongBorder }, alpha: 0.7)
 
         // Sidebar rows
         /// Polish: hover and selection are neutral tints of the text color (Linear/Finder style).
         /// Text never changes color on selection, so every text token keeps its contrast.
-        public static let rowHover = DynamicColor(light: Nord.nord0, dark: Nord.nord6, lightAlpha: 0.045, darkAlpha: 0.05).keyed("rowHover")
+        public static let rowHover = DynamicColor(light: Nord.nord0, dark: Nord.nord6, lightAlpha: 0.045, darkAlpha: 0.05).keyed("rowHover").themed({ $0.hover })
         /// Selected workspace: a soft neutral pill, not a solid frost block.
-        public static let rowSelected = DynamicColor(light: Nord.nord0, dark: Nord.nord6, lightAlpha: 0.075, darkAlpha: 0.085).keyed("rowSelected")
+        public static let rowSelected = DynamicColor(light: Nord.nord0, dark: Nord.nord6, lightAlpha: 0.075, darkAlpha: 0.085).keyed("rowSelected").themed({ $0.selected })
         /// Selected row while the window is not key.
-        public static let rowSelectedInactive = DynamicColor(light: Nord.nord0, dark: Nord.nord6, lightAlpha: 0.05, darkAlpha: 0.055).keyed("rowSelected")
+        public static let rowSelectedInactive = DynamicColor(light: Nord.nord0, dark: Nord.nord6, lightAlpha: 0.05, darkAlpha: 0.055).keyed("rowSelected").themed({ $0.hover })
         /// The other rows of a multi-selection (⌘-click / ⇧-click): a step lighter than the active
         /// workspace's pill (`rowSelected`), so the one on screen stays clear (Finder's list convention).
-        public static let rowSelectedSecondary = DynamicColor(light: Nord.nord0, dark: Nord.nord6, lightAlpha: 0.05, darkAlpha: 0.055).keyed("rowSelected")
+        public static let rowSelectedSecondary = DynamicColor(light: Nord.nord0, dark: Nord.nord6, lightAlpha: 0.05, darkAlpha: 0.055).keyed("rowSelected").themed({ $0.hover })
         /// …while the window is not key (still under `rowSelectedInactive`).
-        public static let rowSelectedSecondaryInactive = DynamicColor(light: Nord.nord0, dark: Nord.nord6, lightAlpha: 0.035, darkAlpha: 0.04).keyed("rowSelected")
+        public static let rowSelectedSecondaryInactive = DynamicColor(light: Nord.nord0, dark: Nord.nord6, lightAlpha: 0.035, darkAlpha: 0.04).keyed("rowSelected").themed({ $0.panel })
         /// Deprecated by the polish pass (selection no longer changes text): aliases kept so call sites compile.
         public static let rowSelectedText = textPrimary
         public static let rowSelectedSecondaryText = textSecondary
         public static let rowSelectedNeedsInput = stateNeedsInput
 
         // Text (AA on sidebar, window and elevated backgrounds unless noted)
-        public static let textPrimary = DynamicColor(light: Nord.nord0, dark: Nord.nord6).keyed("textPrimary")      // 10.8 / 11.8
-        public static let textSecondary = DynamicColor(light: Nord.nord2, dark: 0xC4CBD7).keyed("textSecondary")      // 7.5 / 8.3
+        public static let textPrimary = DynamicColor(light: Nord.nord0, dark: Nord.nord6).keyed("textPrimary").themed({ $0.textPrimary })      // 10.8 / 11.8
+        public static let textSecondary = DynamicColor(light: Nord.nord2, dark: 0xC4CBD7).keyed("textSecondary").themed({ $0.textSecondary })      // 7.5 / 8.3
         /// Polish: nudged so it stays AA on the selected pill and on the translucent sidebar
         /// (light 4.9 worst-case material, 5.1 on the pill; dark 4.7 / 4.9, and 4.6 on elevated).
-        public static let textTertiary = DynamicColor(light: 0x535D72, dark: 0xA7B0BF).keyed("textTertiary")
+        public static let textTertiary = DynamicColor(light: 0x535D72, dark: 0xA7B0BF).keyed("textTertiary").themed({ $0.textTertiary })
         /// Terminal foreground (Ghostty theme values), for chrome that imitates terminal text.
-        public static let terminalForeground = DynamicColor(light: 0x414858, dark: Nord.nord4)
+        public static let terminalForeground = DynamicColor(light: 0x414858, dark: Nord.nord4).themed({ $0.terminalForeground })
 
         // Accent (buttons, focus, links)
         /// Raspberry, AA on every surface and the selected pill. The brand's own #E0245A / #FF3D71
         /// are under 4.5:1 on these grays, so light is darkened and dark is lightened.
-        public static let accent = DynamicColor(light: 0xAE1955, dark: 0xFF94B1).keyed("accent")
-        public static let onAccent = DynamicColor(light: Nord.nord6, dark: Nord.nord0)          // 5.5 / 5.9
+        public static let accent = DynamicColor(light: 0xAE1955, dark: 0xFF94B1).keyed("accent").themed({ $0.accent })
+        public static let onAccent = DynamicColor(light: Nord.nord6, dark: Nord.nord0).themed({ $0.onAccent })          // 5.5 / 5.9
         /// Unattended reminder: the soft halo that breathes behind the row's indicator (at its peak; 0 between).
-        public static let attentionHalo = DynamicColor(light: 0x4C6E99, dark: Nord.nord8, lightAlpha: 0.30, darkAlpha: 0.34)
+        public static let attentionHalo = DynamicColor(light: 0x4C6E99, dark: Nord.nord8, lightAlpha: 0.30, darkAlpha: 0.34).themed({ $0.warning }, alpha: nil)
 
         // Agent state. Only "needs input" is loud; running is deliberately neutral.
         public static let stateRunning = textTertiary
         /// Polish: light darkened from #3F6C93 so the label stays AA on the selected pill (4.7 worst case).
-        public static let stateNeedsInput = DynamicColor(light: 0x37628A, dark: Nord.nord8).keyed("stateNeedsInput")
-        public static let stateDone = DynamicColor(light: 0x5A7F43, dark: Nord.nord14).keyed("stateDone")          // glyph >= 3:1
-        public static let stateFailed = DynamicColor(light: 0xA9444E, dark: 0xD57780).keyed("stateFailed")           // glyph >= 3:1
+        public static let stateNeedsInput = DynamicColor(light: 0x37628A, dark: Nord.nord8).keyed("stateNeedsInput").themed({ $0.warning })
+        public static let stateDone = DynamicColor(light: 0x5A7F43, dark: Nord.nord14).keyed("stateDone").themed({ $0.success })          // glyph >= 3:1
+        public static let stateFailed = DynamicColor(light: 0xA9444E, dark: 0xD57780).keyed("stateFailed").themed({ $0.danger })           // glyph >= 3:1
 
         // Notifications
         /// Pane ring when an unfocused pane needs input. >= 3:1 against the terminal background.
-        public static let notificationRing = DynamicColor(light: Nord.nord10, dark: Nord.nord8)
+        public static let notificationRing = DynamicColor(light: Nord.nord10, dark: Nord.nord8).themed({ $0.warning })
         public static let badgeBackground = stateNeedsInput
         public static let badgeText = onAccent
         /// Deprecated by the polish pass: the neutral pill no longer needs an inverted badge.
@@ -255,31 +273,36 @@ public enum BrattyTokens {
         // Terminal-adjacent chrome (polish)
         /// What Claude Code's prompt row should look like once OSC 11 answers with the real bg:
         /// the terminal bg moved ~4% toward the fg. Reference only; Claude Code paints it.
-        public static let promptRowReference = DynamicColor(light: 0xDCE1E9, dark: 0x353B48)
+        public static let promptRowReference = DynamicColor(light: 0xDCE1E9, dark: 0x353B48).themed({ $0.elevated })
         /// Hover tint Bratty draws behind a hovered prompt row (connects text and the action pill).
-        public static let promptRowHover = DynamicColor(light: Nord.nord0, dark: Nord.nord6, lightAlpha: 0.04, darkAlpha: 0.04)
+        public static let promptRowHover = DynamicColor(light: Nord.nord0, dark: Nord.nord6, lightAlpha: 0.04, darkAlpha: 0.04).themed({ $0.hover }, alpha: 0.6)
         /// Icon-button hover fill (titlebar, hover actions).
-        public static let controlHover = DynamicColor(light: Nord.nord0, dark: Nord.nord6, lightAlpha: 0.06, darkAlpha: 0.07)
+        public static let controlHover = DynamicColor(light: Nord.nord0, dark: Nord.nord6, lightAlpha: 0.06, darkAlpha: 0.07).themed({ $0.hover })
 
         // Traffic-light-safe titlebar icons
         public static let titlebarIcon = textTertiary
         public static let titlebarIconHover = textPrimary
         /// Focus ring of the History search field: accent at 38%, 2.5pt outside a 1px border.
-        public static let focusRing = DynamicColor(light: 0xAE1955, dark: 0xFF94B1, lightAlpha: 0.38, darkAlpha: 0.38)
+        public static let focusRing = DynamicColor(light: 0xAE1955, dark: 0xFF94B1, lightAlpha: 0.38, darkAlpha: 0.38).themed({ $0.accent }, alpha: nil)
 
         /// Per-workspace accent (R7, wrong-session guard). Assigned round-robin on creation,
         /// skipping colors already in use. nord8 is excluded (it's the needs-input + ring color).
         /// Every entry is >= 3:1 against `sidebarBackground`, `windowBackground`, `elevatedBackground` and the
         /// selected / hovered row pills.
+        // Theme roles with no older name.
+        public static let panelBackground = DynamicColor(light: 0xE5E9F0, dark: Nord.nord1).themed({ $0.panel })
+        public static let link = DynamicColor(light: 0x37628A, dark: Nord.nord8).themed({ $0.link })
+        public static let warning = DynamicColor(light: 0x9C7A1E, dark: Nord.nord13).themed({ $0.warning })
+
         public static let workspaceAccents: [DynamicColor] = [
-            DynamicColor(light: 0x3F8584, dark: Nord.nord7).keyed("workspace.0"),   // teal
-            DynamicColor(light: 0xB8673F, dark: Nord.nord12).keyed("workspace.1"),  // orange
-            DynamicColor(light: 0x8E5F87, dark: Nord.nord15).keyed("workspace.2"),  // purple
-            DynamicColor(light: 0x5A7F43, dark: Nord.nord14).keyed("workspace.3"),  // green
-            DynamicColor(light: 0xB1505A, dark: 0xD27580).keyed("workspace.4"),     // red (dark: nord11 lightened, 3:1 on the selected pill)
-            DynamicColor(light: 0x4A6E9C, dark: Nord.nord9).keyed("workspace.5"),   // blue
-            DynamicColor(light: 0x9C7A1E, dark: Nord.nord13).keyed("workspace.6"),  // yellow
-            DynamicColor(light: 0x5B657A, dark: Nord.nord4).keyed("workspace.7"),   // slate
+            DynamicColor(light: 0x3F8584, dark: Nord.nord7).keyed("workspace.0").themed({ $0.ansi[6] }),   // teal
+            DynamicColor(light: 0xB8673F, dark: Nord.nord12).keyed("workspace.1").themed({ $0.agentClaude }),  // orange
+            DynamicColor(light: 0x8E5F87, dark: Nord.nord15).keyed("workspace.2").themed({ $0.ansi[5] }),  // purple
+            DynamicColor(light: 0x5A7F43, dark: Nord.nord14).keyed("workspace.3").themed({ $0.ansi[2] }),  // green
+            DynamicColor(light: 0xB1505A, dark: 0xD27580).keyed("workspace.4").themed({ $0.ansi[1] }),     // red (dark: nord11 lightened, 3:1 on the selected pill)
+            DynamicColor(light: 0x4A6E9C, dark: Nord.nord9).keyed("workspace.5").themed({ $0.ansi[4] }),   // blue
+            DynamicColor(light: 0x9C7A1E, dark: Nord.nord13).keyed("workspace.6").themed({ $0.ansi[3] }),  // yellow
+            DynamicColor(light: 0x5B657A, dark: Nord.nord4).keyed("workspace.7").themed({ $0.textSecondary }),   // slate
         ]
         public static let workspaceAccentNames = ["teal", "orange", "purple", "green", "red", "blue", "yellow", "slate"]
     }
@@ -297,6 +320,9 @@ public enum BrattyTokens {
         }
 
         /// Titlebar workspace title.
+        /// Dashboard: the page title and its big numbers.
+        public static let pageTitle = Style(size: 22, weight: .semibold, lineHeight: 28)
+        public static let figure = Style(size: 28, weight: .regular, lineHeight: 34)
         public static let windowTitle = Style(size: 13, weight: .semibold, lineHeight: 16)
         /// Sidebar row line 1. Polish: medium, not semibold (selection is the pill, not the weight).
         public static let rowTitle = Style(size: 13, weight: .medium, lineHeight: 16)

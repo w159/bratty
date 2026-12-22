@@ -45,11 +45,10 @@ enum AgentTools {
     nonisolated static func probe(shell: String, timeout: TimeInterval) -> [String: String]? {
         let out = FileManager.default.temporaryDirectory.appendingPathComponent("bratty-probe-\(UUID().uuidString)")
         guard FileManager.default.createFile(atPath: out.path, contents: nil, attributes: [.posixPermissions: 0o600]),
-              let handle = try? FileHandle(forWritingTo: out) else { return nil }
-        defer {
-            try? handle.close()
-            try? FileManager.default.removeItem(at: out)
-        }
+              let handle = try? FileHandle(forUpdating: out) else { return nil }
+        // Unlinked at once: a quit while the shell is still running leaves nothing in the temp dir.
+        try? FileManager.default.removeItem(at: out)
+        defer { try? handle.close() }
         let process = Process()
         process.executableURL = URL(fileURLWithPath: shell)
         process.arguments = ["-lic", names.map { "command -v \($0)" }.joined(separator: "; ")]
@@ -63,7 +62,7 @@ enum AgentTools {
             kill(process.processIdentifier, SIGKILL)  // an interactive shell ignores SIGTERM
             return nil
         }
-        guard let data = try? Data(contentsOf: out) else { return nil }
+        guard (try? handle.seek(toOffset: 0)) != nil, let data = try? handle.readToEnd() else { return nil }
         var found: [String: String] = [:]
         for line in String(decoding: data, as: UTF8.self).split(separator: "\n").map(String.init) {
             // A path, `alias name=…`, or a function's bare name; anything else is rc-file noise.

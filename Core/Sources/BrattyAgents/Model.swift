@@ -30,12 +30,21 @@ public struct AgentItem: Sendable, Hashable, Identifiable {
     /// The file (or SKILL.md) that defines the item.
     public let path: String
     public let isSymlink: Bool
-    public let managedByOsprey: Bool
+    /// The real path when the item is reached through a symlink.
+    public let linkTarget: String?
+    /// One line: a description, a masked command or URL, or where a plugin comes from.
+    public var detail: String = ""
+    /// A `.hook` item of claude or codex: the one handler it stands for.
+    public var hook: HookEntry? = nil
+    /// Set when the asset library deployed this item.
+    public var libraryID: LibraryID? = nil
+    /// The shelf record of an item that is switched off by being put away.
+    var shelf: String? = nil
     /// nil where the item has no on/off state.
     public var enabled: Bool?
     /// Key names only (settings keys, MCP env and header names).
     public var keys: [String]
-    public var id: String { "\(agent.rawValue)|\(kind.rawValue)|\(name)|\(path)" }
+    public var id: String { "\(agent.rawValue)|\(kind.rawValue)|\(name)|\(path)" + (hook.map { "|" + $0.id } ?? "") + (shelf.map { "|" + $0 } ?? "") }
 }
 
 public struct AgentIssue: Sendable, Hashable, Identifiable {
@@ -58,6 +67,8 @@ public struct AgentRoots: Sendable {
     public let claudeDir: String
     public let claudeJSON: String
     public let codexDir: String
+    /// Where what is switched off waits to be switched on again.
+    public let shelf: String
 
     public init(environment env: [String: String] = ProcessInfo.processInfo.environment) {
         func set(_ k: String) -> String? {
@@ -68,6 +79,7 @@ public struct AgentRoots: Sendable {
         claudeDir = set("CLAUDE_CONFIG_DIR") ?? h + "/.claude"
         claudeJSON = (set("CLAUDE_CONFIG_DIR") ?? h) + "/.claude.json"
         codexDir = set("CODEX_HOME") ?? h + "/.codex"
+        shelf = (set("BRATTY_STATE_DIR") ?? h + "/Library/Application Support/bratty") + "/shelf"
     }
 
     /// The file `mcp add` of this agent writes, where Bratty offers it.

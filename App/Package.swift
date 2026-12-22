@@ -51,7 +51,11 @@ let package = Package(
                            .product(name: "BrattyHooks", package: "Core"),
                            .product(name: "BrattyTranscript", package: "Core"),
                            .product(name: "BrattySessions", package: "Core"),
-                           .product(name: "BrattyAgents", package: "Core")],
+                           .product(name: "BrattyAgents", package: "Core"),
+                           .product(name: "BrattyProjects", package: "Core"),
+                           .product(name: "BrattyPrivateFile", package: "Core"),
+                           .product(name: "BrattyWorkspace", package: "Core"),
+                           .product(name: "BrattyInspect", package: "Core")],
             swiftSettings: [.swiftLanguageMode(.v5)]
         ),
         .executableTarget(
@@ -69,7 +73,10 @@ let package = Package(
                            .product(name: "BrattyHooks", package: "Core"),
                            .product(name: "BrattyTranscript", package: "Core"),
                            .product(name: "BrattySessions", package: "Core"),
-                           .product(name: "BrattyAgents", package: "Core")],
+                           .product(name: "BrattyAgents", package: "Core"),
+                           .product(name: "BrattyProjects", package: "Core"),
+                           .product(name: "BrattyInspect", package: "Core"),
+                           .product(name: "BrattyWorkspace", package: "Core")],
             swiftSettings: [.swiftLanguageMode(.v5)]
         ),
         .executableTarget(

@@ -33,10 +33,10 @@ private func fixture() throws -> Home {
     let h = try Home()
     try h.write(".claude/settings.json", """
     {"enabledPlugins": {"a@m": true, "b@m": false}, "env": {"X": "\(secret)"},
-     "hooks": {"Stop": [{"hooks": [{"type": "command", "command": "\(secret)"}]}], "PreToolUse": []}}
+     "hooks": {"Stop": [{"hooks": [{"type": "command", "command": "x --token=\(secret)"}]}], "PreToolUse": []}}
     """)
     try h.write(".claude.json", """
-    {"mcpServers": {"one": {"command": "\(secret)", "args": ["\(secret)"], "env": {"API_KEY": "\(secret)"}},
+    {"mcpServers": {"one": {"command": "srv", "args": ["--token=\(secret)"], "env": {"API_KEY": "\(secret)"}},
                     "two": {"url": "https://u:\(secret)@example.invalid", "headers": {"Authorization": "\(secret)"}}}}
     """)
     try h.write(".claude/agents/rev.md", "x")
@@ -51,7 +51,8 @@ private func fixture() throws -> Home {
     [mcp_servers.fake]
     \"\"\"
     [mcp_servers.one]
-    command = "\(secret)"
+    command = "srv"
+    args = ["--token=\(secret)"]
     env = { TOKEN = "\(secret)" }
     [mcp_servers."two".http_headers]
     Authorization = "\(secret)"
@@ -81,7 +82,7 @@ private func names(_ i: AgentInventory, _ k: ItemKind) -> [String] { i.items(k).
     #expect(names(c, .mcp) == ["one", "two"])
     #expect(names(c, .plugin) == ["a@m", "b@m"])
     #expect(c.items(.plugin).map(\.enabled) == [true, false])
-    #expect(names(c, .hook) == ["PreToolUse", "Stop"])
+    #expect(names(c, .hook) == ["Stop"])
     #expect(names(c, .agent) == ["rev"])
     #expect(names(c, .skill) == ["s1"])
     #expect(c.items(.mcp).map(\.keys) == [["API_KEY"], ["Authorization"]])
@@ -91,7 +92,7 @@ private func names(_ i: AgentInventory, _ k: ItemKind) -> [String] { i.items(k).
     #expect(names(x, .mcp) == ["one", "two"])
     #expect(x.items(.mcp).map(\.keys) == [["TOKEN"], ["Authorization"]])
     #expect(x.items(.plugin).map(\.enabled) == [false])
-    #expect(names(x, .hook) == ["SessionStart", "Stop"])
+    #expect(names(x, .hook) == ["Stop"])
     #expect(names(x, .agent) == ["a"])
 
     let o = AgentScanner.scan(.omp, roots: h.roots)
@@ -108,7 +109,7 @@ private func names(_ i: AgentInventory, _ k: ItemKind) -> [String] { i.items(k).
     }
 }
 
-@Test func symlinkAndOsprey() throws {
+@Test func symlinksKnowTheirTarget() throws {
     let h = try Home()
     defer { h.remove() }
     try h.write("repo/osprey.json", "{}")
@@ -119,11 +120,11 @@ private func names(_ i: AgentInventory, _ k: ItemKind) -> [String] { i.items(k).
     try h.link(".claude/settings.json", to: "elsewhere/settings.json")
     let i = AgentScanner.scan(.claude, roots: h.roots)
     let skill = try #require(i.items(.skill).first)
-    #expect(skill.isSymlink && skill.managedByOsprey)
+    #expect(skill.isSymlink && skill.linkTarget != nil)
     let settings = try #require(i.items(.settings).first)
-    #expect(settings.isSymlink && !settings.managedByOsprey)
+    #expect(settings.isSymlink && settings.linkTarget != nil)
     let plain = try #require(i.items(.agent).first)
-    #expect(!plain.isSymlink && !plain.managedByOsprey)
+    #expect(!plain.isSymlink && plain.linkTarget == nil)
 }
 
 @Test func environmentOverrides() throws {

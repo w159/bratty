@@ -32,8 +32,13 @@ Modules (`docs/architecture.md`):
 - `Core/BrattyHooks` (`bratty-hook`): Claude Code hook events to one state per pane; hook install and uninstall.
 - `Core/BrattyTranscript`: incremental Claude Code session reader; extracts a reply's markdown.
 - `Core/BrattySessions`: session index with full-text search, archive, resume.
+- `Core/BrattyAgents`: each agent's skills, hooks, MCP servers, plugins and settings; the asset library.
+- `Core/BrattyProjects`: repository scan, git, project and task store, usage.
+- `Core/BrattyInspect`: session files of Claude Code, Codex, pi and omp for the right sidebar.
+- `Core/BrattyWorkspace`: local files, git changes, project board, process tree, tmux status.
+- `App/BrattyTokens`: design tokens and `ChromePalette` (app colors from the terminal theme).
 - `App/BrattyTerminal`: libghostty glue, one `SurfaceView` per pane, config loading and reload.
-- `App/BrattyUI`: window, sidebar, splits, History, bell list, Settings, control socket (SwiftUI only outside the terminal path).
+- `App/BrattyUI`: window, sidebar, splits, History, bell list, Dashboard, right sidebar (`SidePanelPage`), Settings, control socket (SwiftUI only outside the terminal path).
 
 Checks:
 

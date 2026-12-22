@@ -128,7 +128,7 @@ class PanelView: FlippedView {
     override func draw(_ dirtyRect: NSRect) {
         let r = bounds.insetBy(dx: 0.5, dy: 0.5)
         let path = NSBezierPath(roundedRect: r, xRadius: T.Radius.popover, yRadius: T.Radius.popover)
-        NSColor.black.withAlphaComponent(0.18).setFill()
+        T.Colors.shadow.nsColor.withAlphaComponent(0.18).setFill()
         NSBezierPath(roundedRect: bounds.offsetBy(dx: 0, dy: 1.5).insetBy(dx: 1, dy: 1),
                      xRadius: T.Radius.popover, yRadius: T.Radius.popover).fill()
         T.Colors.elevatedBackground.nsColor.setFill()
@@ -222,7 +222,7 @@ final class TurnActionBar: FlippedView {
         NSGraphicsContext.saveGraphicsState()
         let shadow = NSShadow()
         let dark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-        shadow.shadowColor = dark ? NSColor.black.withAlphaComponent(0.35) : NSColor(srgbRed: 0x2E / 255.0, green: 0x34 / 255.0, blue: 0x40 / 255.0, alpha: 0.12)
+        shadow.shadowColor = T.Colors.shadow.nsColor.withAlphaComponent(dark ? 0.35 : 0.12)
         shadow.shadowOffset = NSSize(width: 0, height: -6)
         shadow.shadowBlurRadius = 18
         shadow.set()

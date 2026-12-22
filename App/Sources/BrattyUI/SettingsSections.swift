@@ -53,6 +53,8 @@ struct SettingsRootView: View {
                  selection: Binding(get: { model.tab }, set: { if let t = $0 { model.tab = t } })) { tab in
                 Label(tab.title, systemImage: tab.symbol).tag(tab)
             }
+            .scrollContentBackground(.hidden)
+            .background(T.Colors.sidebarBackground.color)
             .safeAreaInset(edge: .top, alignment: .leading) {
                 HStack(spacing: 6) {
                     BrattyMark().frame(width: 18)
@@ -66,6 +68,7 @@ struct SettingsRootView: View {
         } detail: {
             SettingsDetailView(tab: model.tab, model: model)
         }
+        .tint(T.Colors.accent.color)
         .frame(minWidth: Self.minimumSize.width, minHeight: Self.minimumSize.height)
     }
 }
@@ -90,7 +93,10 @@ struct SettingsDetailView: View {
             }
         }
         .formStyle(.grouped)
+        .scrollContentBackground(.hidden)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(BrattyTokens.Colors.windowBackground.color)
+        .tint(BrattyTokens.Colors.accent.color)
     }
 }
 
@@ -133,7 +139,7 @@ struct HelpText: View {
     let text: String
     init(_ text: String) { self.text = text }
     var body: some View {
-        Text(text).font(.system(size: 11)).foregroundStyle(.secondary)
+        Text(text).font(.system(size: 11)).foregroundStyle(T.Colors.textSecondary.color)
             .fixedSize(horizontal: false, vertical: true)
     }
 }
@@ -172,7 +178,7 @@ struct AppearanceSettings: View {
     @Bindable var model: SettingsModel
 
     var body: some View {
-        Form {
+        ScrollViewReader { scroller in Form {
             Section {
                 Picker(selection: Binding(get: { model.appearance }, set: { model.setAppearance($0) })) {
                     Text("System").tag(BrattySettings.Appearance.system)
@@ -187,96 +193,10 @@ struct AppearanceSettings: View {
                               model.sidebarMatch) { model.setSidebarMatch($0) }
                     .settingsRow("sidebarMatchesTerminal")
             }
-            Section {
-                Picker("Theme for", selection: $model.galleryDark) {
-                    Text("Light mode · \(SettingsModel.themeLabel(model.lightTheme))").tag(false)
-                    Text("Dark mode · \(SettingsModel.themeLabel(model.darkTheme))").tag(true)
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: ThemeCard.size.width, maximum: ThemeCard.size.width), spacing: 12)], spacing: 12) {
-                    ForEach(model.galleryDark ? BrattyThemes.dark : BrattyThemes.light, id: \.self) { name in
-                        ThemeCard(name: name, palette: model.palette(name),
-                                  selected: name == (model.galleryDark ? model.darkTheme : model.lightTheme)) {
-                            model.chooseTheme(name)
-                        }
-                    }
-                }
-                .padding(.vertical, 4)
-                .frame(maxWidth: .infinity)
-                .settingsRow("theme")
-            } header: {
-                Text("Theme")
-            } footer: {
-                HelpText("Bratty follows the appearance: light mode uses \(SettingsModel.themeLabel(model.lightTheme)), dark mode uses \(SettingsModel.themeLabel(model.darkTheme)).")
-            }
+            ThemeSection(model: model, reveal: { scroller.scrollTo($0) })
             AppIconSection(model: model)
                 .settingsRow("appIcon")
-        }
-    }
-}
-
-struct ThemeCard: View {
-    let name: String
-    let palette: ThemePalette?
-    let selected: Bool
-    let action: () -> Void
-    static let size = CGSize(width: 128, height: 70)
-    @State private var hover = false
-
-    var body: some View {
-        Button(action: action) {
-            VStack(spacing: 6) {
-                preview
-                    .frame(width: Self.size.width, height: Self.size.height)
-                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .strokeBorder(selected ? T.Colors.accent.color : Color.primary.opacity(hover ? 0.25 : 0.12),
-                                          lineWidth: selected ? 2 : 1))
-                Text(Self.displayName(name))
-                    .font(.system(size: 11, weight: selected ? .semibold : .regular))
-                    .foregroundStyle(selected ? Color.primary : Color.secondary)
-                    .lineLimit(1)
-            }
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .onHover { hover = $0 }
-        .help(name)
-        .accessibilityLabel("\(Self.displayName(name)) theme")
-        .accessibilityAddTraits(selected ? [.isSelected] : [])
-    }
-
-    static func displayName(_ n: String) -> String {
-        n.replacingOccurrences(of: "iTerm2 ", with: "").replacingOccurrences(of: "TokyoNight", with: "Tokyo Night")
-    }
-
-    @ViewBuilder var preview: some View {
-        if let p = palette {
-            ZStack(alignment: .topLeading) {
-                Color(nsColor: p.background)
-                VStack(alignment: .leading, spacing: 5) {
-                    HStack(spacing: 4) {
-                        ForEach([1, 2, 3, 4, 5, 6], id: \.self) { i in
-                            Circle().fill(Color(nsColor: p.ansi[i] ?? p.foreground)).frame(width: 8, height: 8)
-                        }
-                    }
-                    HStack(spacing: 4) {
-                        Text("❯").foregroundStyle(Color(nsColor: p.ansi[5] ?? p.foreground))
-                        Text("claude").foregroundStyle(Color(nsColor: p.foreground))
-                    }
-                    HStack(spacing: 4) {
-                        Text("⏺").foregroundStyle(Color(nsColor: p.ansi[2] ?? p.foreground))
-                        Text("Done.").foregroundStyle(Color(nsColor: p.foreground).opacity(0.75))
-                    }
-                }
-                .font(.system(size: 10.5, design: .monospaced))
-                .padding(9)
-            }
-        } else {
-            Color.secondary.opacity(0.1)
-        }
+        } }
     }
 }
 
@@ -355,7 +275,7 @@ struct ColorRow: View {
         LabeledContent {
             HStack(spacing: 8) {
                 if overridden {
-                    Text("Custom").font(.system(size: 11)).foregroundStyle(.secondary)
+                    Text("Custom").font(.system(size: 11)).foregroundStyle(T.Colors.textSecondary.color)
                 }
                 Button(action: reset) { Image(systemName: "arrow.uturn.backward") }
                     .buttonStyle(.borderless)
@@ -444,19 +364,19 @@ struct FontPreview: View {
         let p = model.palette(scheme == .dark ? model.darkTheme : model.lightTheme)
         let font = Font(model.previewFont(size: CGFloat(model.fontSize)))
         VStack(alignment: .leading, spacing: 6) {
-            Text(Self.sample).foregroundStyle(Color(nsColor: p?.foreground ?? .textColor))
+            Text(Self.sample).foregroundStyle(Color(nsColor: p?.foreground ?? T.Colors.terminalForeground.nsColor))
             // Nerd Font icons only when a fallback can draw them (else they'd be boxes).
             if model.fallbacks.contains(where: { $0.localizedCaseInsensitiveContains("nerd") }) {
-                Text(Self.icons).foregroundStyle(Color(nsColor: p?.ansi[2] ?? .systemGreen))
+                Text(Self.icons).foregroundStyle(Color(nsColor: p?.ansi[2] ?? T.Colors.stateDone.nsColor))
             }
             Text("⏺ Found it. createPartialRefund() never compares the amount.")
-                .foregroundStyle(Color(nsColor: p?.foreground ?? .textColor).opacity(0.8))
+                .foregroundStyle(Color(nsColor: p?.foreground ?? T.Colors.terminalForeground.nsColor).opacity(0.8))
         }
         .font(font)
         .lineLimit(1)
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color(nsColor: p?.background ?? .textBackgroundColor)))
+        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color(nsColor: p?.background ?? T.Colors.windowBackground.nsColor)))
         .accessibilityElement(children: .combine)
         .accessibilityLabel("Font preview")
     }
@@ -559,7 +479,7 @@ struct SSHSettings: View {
                 SettingToggle("New tabs and splits in an ssh workspace connect to the same host", "Turn off to get a local shell.",
                               model.sshFollowNewTabs) { model.setSSHFollowNewTabs($0) }
                     .settingsRow("sshFollowNewTabs")
-                SettingToggle("Show Remote Files for SSH sessions", "The file panel opens by itself while the focused pane runs ssh.",
+                SettingToggle("Show Files for SSH sessions", "The right sidebar opens on Files by itself while the focused pane runs ssh.",
                               model.remoteFilesAutoOpen) { model.setRemoteFilesAutoOpen($0) }
                     .settingsRow("remoteFilesAutoOpen")
                 SettingToggle("Report as Ghostty to local panes",
@@ -618,7 +538,6 @@ struct AgentsSettings: View {
     @Bindable var model: SettingsModel
 
     private var codexStatus: String {
-        if model.codexHooksFromLmux { return "Installed by lmux: Update replaces them with Bratty’s." }
         if model.codexHooksNeedUpdate { return "Update available: this release listens to more events." }
         guard model.codexHooksInstalled else { return "Not installed: rows can’t show what Codex is doing." }
         if case .needsReview = model.codexTrust {
@@ -642,9 +561,6 @@ struct AgentsSettings: View {
 
     var body: some View {
         Form {
-            Section("Across agents") {
-                AgentOverviewView()
-            }
             Section {
                 LabeledContent {
                     HStack {
@@ -655,8 +571,7 @@ struct AgentsSettings: View {
                     }
                 } label: {
                     RowLabel("Claude Code hooks",
-                             model.hooksFromLmux ? "Installed by lmux: Update replaces them with Bratty’s."
-                                : model.hooksNeedUpdate ? "Update available: this release listens to more events."
+                             model.hooksNeedUpdate ? "Update available: this release listens to more events."
                                 : model.hooksInstalled ? "Installed: states, alerts and History work."
                                 : "Not installed: rows can’t show what Claude is doing.")
                 }
@@ -701,20 +616,17 @@ struct AgentsSettings: View {
     }
 }
 
-/// The place for an agent inventory in Settings ▸ Agents: a `Section` goes in this body.
+/// The agent inventory lives in the dashboard; Settings links to it.
 struct AgentInventorySection: View {
     @Bindable var model: SettingsModel
     var body: some View {
-        Section("Inventory") {
-            AgentManagerView()
-                .frame(height: 420)
-                .settingsRow("agentInventory")
-        }
-        Section("Sync") {
-            // A List has no height of its own inside a Form; this leaves it room under a preview.
-            AgentSyncView()
-                .frame(height: 520)
-                .settingsRow("agentSync")
+        Section {
+            LabeledContent {
+                Button("Open Agent Setup") { model.controller?.openDashboard(.agents) }
+            } label: {
+                RowLabel("Skills, hooks, MCP servers and more", "Add, edit, switch off and remove them for every agent.")
+            }
+            .settingsRow("agentInventory")
         }
     }
 }

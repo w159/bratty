@@ -73,14 +73,18 @@ private func commands(_ plan: SyncPlan) -> [[String]] {
     #expect(await h.apply(add).failure == nil)
     #expect(try SyncPlanner.read(.pi, h.roots)["c"]?.url == "https://example.invalid/mcp")
 
-    // claude: the CLI can only remove and add, which would drop env.
-    try h.write(".claude.json", #"{"mcpServers": {"e": {"command": "x", "env": {"K": "v"}}, "p": {"command": "x"}}}"#)
-    let refused = ManagePlanner.editMCP("e", target: "y", agent: .claude, roots: h.roots)
-    #expect(refused.steps.map(\.kind) == [.openFile(path: h.path + "/.claude.json")])
-    let plain = ManagePlanner.editMCP("p", target: "y", agent: .claude, roots: h.roots)
-    #expect(commands(plain) == [["claude", "mcp", "remove", "--scope", "user", "p"],
-                                ["claude", "mcp", "add", "--scope", "user", "p", "--", "y"]])
-    #expect(ManagePlanner.editMCP("p", target: "y --token abc", agent: .claude, roots: h.roots).steps.isEmpty)
+    // claude: edited in place, so env stays.
+    try h.write(".claude.json", #"{"mcpServers": {"e": {"command": "x", "env": {"K": "v"}}}}"#)
+    let kept = ManagePlanner.editMCP("e", target: "y", agent: .claude, roots: h.roots)
+    #expect(kept.gaps.contains { $0.contains("keeps env") })
+    #expect(await h.apply(kept).failure == nil)
+    #expect(try SyncPlanner.read(.claude, h.roots)["e"]?.command == ["y"])
+    #expect(try SyncPlanner.read(.claude, h.roots)["e"]?.envNames == ["K"])
+    let secret = ManagePlanner.editMCP("e", target: "y --token abc", agent: .claude, roots: h.roots)
+    #expect(secret.gaps.contains { $0.contains("plain text") })
+    #expect(!secret.steps.map(\.summary).joined().contains("abc"))
+    #expect(await h.apply(secret).failure == nil)
+    #expect(try SyncPlanner.read(.claude, h.roots)["e"]?.command == ["y", "--token", "abc"])
 }
 
 @Test func jsonSettings() async throws {
@@ -96,10 +100,9 @@ private func commands(_ plan: SyncPlan) -> [[String]] {
     #expect(await h.apply(set("flag", nil)).failure == nil)
     #expect(await h.apply(set("model", "x")).failure == nil)
     #expect(h.read(".claude/settings.json") == file)
-    for key in ["a", "apiKey", "authToken", "permissions", "skipDangerousModePermissionPrompt", "hooks", "env"] {
-        let plan = set(key, "1")
-        #expect(!plan.steps.contains { if case .edit = $0.kind { true } else { false } }, "\(key)")
-    }
+    let secretSet = set("apiKey", "abc123")
+    #expect(!secretSet.steps.isEmpty && !secretSet.steps.map(\.summary).joined().contains("abc123"))
+    #expect(set("permissions.defaultMode", "plan").gaps.contains { $0.contains("controls what") })
     try h.write(".claude/settings.json", "{ nope")
     #expect(set("model", "y").steps.isEmpty)
 }
@@ -116,10 +119,9 @@ private func commands(_ plan: SyncPlan) -> [[String]] {
     #expect(h.read(".codex/config.toml").contains("]\neffort = \"high\"\n\n[t]\n"))
     #expect(await h.apply(set("effort", nil)).failure == nil)
     #expect(h.read(".codex/config.toml") == file.replacingOccurrences(of: "\"x\"", with: "\"y\""))
-    for key in ["list", "t", "approval_policy", "sandbox_mode", "notify"] {
-        let plan = set(key, "never")
-        #expect(!plan.steps.contains { if case .edit = $0.kind { true } else { false } }, "\(key)")
-    }
+    for key in ["list", "t"] { #expect(set(key, "never").steps.isEmpty, "\(key)") }
+    #expect(await h.apply(set("t.model", "new")).failure == nil)
+    #expect(h.read(".codex/config.toml").contains("[t]\nmodel = \"new\""))
 }
 
 @Test func customAgents() async throws {
@@ -174,7 +176,6 @@ private func commands(_ plan: SyncPlan) -> [[String]] {
     #expect(await h.apply(add).failure == nil)
     let listed = ManagePlanner.hooks(.claude, roots: h.roots)
     #expect(listed.map(\.command) == ["check.sh", "mine # bratty-managed"])
-    #expect(ManagePlanner.removeHook(listed[1], roots: h.roots).steps.isEmpty)
 
     let notified = ManagePlanner.addHook(event: "Notification", matcher: "", command: "n.sh", agent: .claude, roots: h.roots)
     #expect(await h.apply(notified).failure == nil)
@@ -190,22 +191,4 @@ private func commands(_ plan: SyncPlan) -> [[String]] {
     #expect((now?["hooks"] as? [String: Any])?.keys.sorted() == ["Stop"])
     #expect(h.read(".claude/settings.json") == file)
     #expect(ManagePlanner.addHook(event: "Stop", matcher: "", command: "x", agent: .omp, roots: h.roots).steps.isEmpty)
-}
-
-@Test func managedByOspreyIsRefused() throws {
-    let h = try Home()
-    defer { h.remove() }
-    try h.write("repo/osprey.json", "{}")
-    try h.write("repo/settings.json", "{}")
-    try FileManager.default.createDirectory(atPath: h.path + "/.claude", withIntermediateDirectories: true)
-    try FileManager.default.createSymbolicLink(atPath: h.path + "/.claude/settings.json",
-                                               withDestinationPath: h.path + "/repo/settings.json")
-    let plans = [
-        ManagePlanner.setting("model", value: "y", agent: .claude, roots: h.roots),
-        ManagePlanner.addHook(event: "Stop", matcher: "", command: "x", agent: .claude, roots: h.roots),
-        ManagePlanner.plugin(.install, "p", agent: .claude, roots: h.roots, environment: h.env),
-    ]
-    for plan in plans {
-        #expect(plan.steps.isEmpty && plan.gaps.contains { $0.contains("managed by osprey") })
-    }
 }
