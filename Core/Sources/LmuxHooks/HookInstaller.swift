@@ -28,7 +28,7 @@ public enum HookInstaller {
         "SessionStart", "UserPromptSubmit", "PreToolUse", "PermissionRequest",
         "PostToolUse", "PostToolUseFailure", "Notification", "SubagentStart",
         "SubagentStop", "Stop", "StopFailure", "Elicitation", "ElicitationResult",
-        "SessionEnd",
+        "SessionEnd", "Interrupt", "PreCompact", "PostCompact", "PostModelSwitch",
     ]
 
     public enum InstallError: Error, Equatable, CustomStringConvertible {
@@ -36,9 +36,12 @@ public enum HookInstaller {
         case duplicateKey(String)
         /// The file is no longer what the change was planned from (edited since): plan again.
         case changedSincePlanned(String)
+        /// The settings file really lives in an osprey checkout.
+        case osprey(String)
         public var description: String {
             switch self {
             case .changedSincePlanned(let p): return "\(p) changed since the change was shown; nothing was written"
+            case .osprey(let p): return "\(p) is managed by osprey, change it there."
             case .notAnObject(let w): return "unexpected settings shape: \(w) is not what Claude Code expects; refusing to edit"
             case .duplicateKey(let k):
                 return "\"\(k)\" appears more than once in settings.json (Claude Code only reads the last one); "
@@ -52,6 +55,10 @@ public enum HookInstaller {
         public var missingEvents: [String]
         public var commands: [String]
         public var isComplete: Bool { missingEvents.isEmpty }
+        /// lmux's entries are there but run another `command`, or miss events this lmux listens to.
+        public func needsUpdate(command: String) -> Bool {
+            !installedEvents.isEmpty && (!missingEvents.isEmpty || commands.contains { $0 != command })
+        }
     }
 
     public struct Change: Sendable {
@@ -71,6 +78,11 @@ public enum HookInstaller {
         let q = "'" + hookPath.replacingOccurrences(of: "'", with: "'\\''") + "'"
         let arg = argument.map { " " + $0 } ?? ""
         return "[ -n \"$LMUX_PANE_ID\" ] && [ -x \(q) ] && exec \(q)\(arg); exit 0 \(marker)"
+    }
+
+    /// What an update offer is remembered by: asked once per lmux-hook path and event list.
+    public static func updateOfferKey(hookPath: String, target: Target = .claude) -> String {
+        hookPath + "|" + target.events.joined(separator: ",")
     }
 
     static func group(hookPath: String, argument: String? = nil) -> JSONValue {
@@ -204,7 +216,21 @@ public enum HookInstaller {
 
     public static func planInstall(settingsPath: String, hookPath: String, target: Target = .claude) throws -> Change {
         let before = try read(settingsPath)
-        return Change(path: settingsPath, before: before, after: try install(into: before, hookPath: hookPath, target: target))
+        let change = Change(path: settingsPath, before: before,
+                            after: try install(into: before, hookPath: hookPath, target: target))
+        // An install already there stays usable; only a write is refused.
+        if change.changed { try refuseOsprey(settingsPath) }
+        return change
+    }
+
+    /// As `ManagedFile`: nothing under a folder holding osprey.json is written.
+    static func refuseOsprey(_ path: String) throws {
+        let real = ManagedFile.resolve(path)
+        var dir = real
+        while dir.count > 1 {
+            dir = (dir as NSString).deletingLastPathComponent
+            if FileManager.default.fileExists(atPath: dir + "/osprey.json") { throw InstallError.osprey(real) }
+        }
     }
 
     /// Uninstall plan. If the file is exactly what lmux wrote at install, the pristine copy
@@ -235,6 +261,7 @@ public enum HookInstaller {
     /// a change shown for confirmation is never written over edits made meanwhile.
     public static func apply(_ change: Change, pristineDirectory: URL? = defaultPristineDirectory()) throws {
         guard change.changed else { return }
+        try refuseOsprey(change.path)
         guard try read(change.path) == change.before else { throw InstallError.changedSincePlanned(change.path) }
         let url = URL(fileURLWithPath: change.path).resolvingSymlinksInPath()
         if change.removesFile {

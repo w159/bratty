@@ -259,7 +259,7 @@ public final class GhosttyRuntime {
             DispatchQueue.main.async {
                 // The text under the pointer: an OSC 8 label that reads as another address is asked about.
                 let label = kind == GHOSTTY_ACTION_OPEN_URL_KIND_OSC8 ? view?.wordUnderMouse() : nil
-                openTerminalURL(str, kind: kind, window: view?.window, label: label)
+                openTerminalURL(str, kind: kind, window: view?.window, label: label, from: view)
             }
             // Always handled: false would make the core retry with its unrestricted opener.
             return true
@@ -306,6 +306,14 @@ public final class GhosttyRuntime {
     /// lmux: how an opened link (⌘-click, OPEN_URL) is handed to the system. Tests swap it so
     /// nothing is ever opened for real.
     public static var openURL: (URL) -> Void = { NSWorkspace.shared.open($0) }
+    /// lmux: takes a clicked link together with the pane view it was in; true: handled, not for `openURL`.
+    public static var linkRouter: ((URL, NSView) -> Bool)?
+
+    /// A link that passed the policy.
+    static func open(_ url: URL, from view: NSView?) {
+        if let view, linkRouter?(url, view) == true { return }
+        openURL(url)
+    }
 
     /// lmux: headless runs (tests, renders) never present an alert or sheet: no display may show one.
     public static var headless = false
@@ -318,9 +326,9 @@ public final class GhosttyRuntime {
     /// file open directly, other schemes ask first, executables and deceptive targets are
     /// blocked); config files (`text`) and lmux's own pages (`html`) open as before.
     public static func openTerminalURL(_ value: String, kind: ghostty_action_open_url_kind_e, window: NSWindow?,
-                                       label: String? = nil) {
+                                       label: String? = nil, from view: NSView? = nil) {
         if kind == GHOSTTY_ACTION_OPEN_URL_KIND_OSC8 {
-            UntrustedURLAlert.open(value, window: window, label: label)
+            UntrustedURLAlert.open(value, window: window, label: label, from: view)
             return
         }
         // No valid scheme: a file path (~ expanded), as in Ghostty.
@@ -338,7 +346,7 @@ public final class GhosttyRuntime {
         // above. Values with unsafe characters go unchanged so percent-encoding can't hide them.
         let hasScheme = URL(string: value)?.scheme != nil
         UntrustedURLAlert.open(hasScheme || UntrustedURL.containsUnsafeCharacters(value) ? value : url.absoluteString,
-                               window: window)
+                               window: window, from: view)
     }
 
     /// A config value of enum type (e.g. `scrollbar`: "system" / "never").

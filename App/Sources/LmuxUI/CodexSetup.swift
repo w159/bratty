@@ -35,19 +35,27 @@ public enum CodexHooksSetup {
         let want = HookInstaller.command(hookPath: hookBinary, argument: AgentKind.codex.rawValue)
         return status.commands.contains { $0 != want }
     }
+
+    /// Stale, or missing events this release added.
+    public static func installedHookNeedsUpdate(hooksPath: String, hookBinary: String) -> Bool {
+        guard let text = try? HookInstaller.read(hooksPath),
+              let status = try? HookInstaller.status(of: text, target: CodexHookInstaller.target) else { return false }
+        return status.needsUpdate(command: HookInstaller.command(hookPath: hookBinary, argument: AgentKind.codex.rawValue))
+    }
 }
 
 extension LmuxController {
     /// After Claude Code's onboarding: offer Codex's hooks when Codex is on this Mac (once),
-    /// or an update when lmux's Codex hooks point at another lmux-hook (once per path).
+    /// or an update when lmux's Codex hooks are stale or miss events (once per path and event list).
     func offerCodexHooksIfNeeded() {
         guard !headless, let hook = paths.hookBinary, FileManager.default.isExecutableFile(atPath: hook) else { return }
         let path = CodexHooksSetup.hooksPath()
         let defaults = UserDefaults.standard
-        if CodexHooksSetup.installedHookIsStale(hooksPath: path, hookBinary: hook),
-           defaults.string(forKey: CodexHooksSetup.updateOfferedKey) != hook {
+        let offer = HookInstaller.updateOfferKey(hookPath: hook, target: CodexHookInstaller.target)
+        if CodexHooksSetup.installedHookNeedsUpdate(hooksPath: path, hookBinary: hook),
+           defaults.string(forKey: CodexHooksSetup.updateOfferedKey) != offer {
             presentWhenWindowIsUp { c in
-                defaults.set(hook, forKey: CodexHooksSetup.updateOfferedKey)
+                defaults.set(offer, forKey: CodexHooksSetup.updateOfferedKey)
                 c.presentHooksSheet(install: true, update: true, agent: .codex)
             }
             return

@@ -484,8 +484,56 @@ func runSidebar() async -> Int32 {
             && !RowMenuClickView.takes(nil))
     func overlays(_ v: NSView) -> [RowMenuClickView] { (v as? RowMenuClickView).map { [$0] } ?? v.subviews.flatMap(overlays) }
     let firstTitles = overlays(host).compactMap { o in mouse(.rightMouseDown).flatMap { o.menu(for: $0) }?.items.first?.title }
+        .filter { $0 != "New Project..." }  // the empty space's launcher
     r.check("[sidebar-org] every row has the overlay, and it returns the row menu",
             firstTitles == Array(repeating: "Close Workspace", count: 5), "\(firstTitles)")
+    // The launcher: the + button's and the empty space's menu.
+    let sshHome = paths.stateDir.appendingPathComponent("launcher-home")
+    try? FileManager.default.createDirectory(at: sshHome.appendingPathComponent(".ssh"), withIntermediateDirectories: true)
+    try? "Host alpha beta *.x\n".write(to: sshHome.appendingPathComponent(".ssh/config"), atomically: true, encoding: .utf8)
+    Launcher.home = sshHome
+    AgentTools.found = ["claude": "/x/claude", "pi": "pi"]
+    let launcher = c.launcherMenu().compactMap { $0 }
+    func kids(_ i: Int) -> [String] { launcher[i].children?.map { $0?.title ?? "-" } ?? [] }
+    r.check("[launcher] titles", launcher.map(\.title) == ["New Project...", "New Coding Agent", "New Terminal", "New SSH Host"],
+            "\(launcher.map(\.title))")
+    r.check("[launcher] installed agents only", kids(1) == ["claude", "pi"], "\(kids(1))")
+    r.check("[launcher] config hosts, then Other...", kids(3) == ["alpha", "beta", "-", "Other..."], "\(kids(3))")
+    AgentTools.found = [:]
+    let none = RowMenu.nsMenu(c.launcherMenu()).items[1].submenu?.items ?? []
+    r.check("[launcher] no agent: a disabled None Found", none.map(\.title) == ["None Found"] && none.first?.isEnabled == false)
+    let opened = c.model.workspaces.count
+    r.check("[launcher] a typed option or control character opens nothing",
+            !c.openSSHWorkspace("-oProxyCommand=x") && !c.openSSHWorkspace("a\nb") && c.model.workspaces.count == opened)
+
+    /// What a right-click at `p` (host coordinates) gets, through real hit testing.
+    func contextTitle(_ p: NSPoint) -> String? {
+        guard let e = NSEvent.mouseEvent(with: .rightMouseDown, location: host.convert(p, to: nil), modifierFlags: [],
+                                         timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: w.windowNumber,
+                                         context: nil, eventNumber: 0, clickCount: 1, pressure: 1) else { return nil }
+        NSApp.postEvent(e, atStart: true)
+        guard let got = NSApp.nextEvent(matching: .rightMouseDown, until: Date().addingTimeInterval(1),
+                                        inMode: .default, dequeue: true) else { return nil }
+        let hit = host.hitTest(host.convert(p, to: host.superview))
+        return (hit as? RowMenuClickView)?.menu(for: got)?.items.first?.title
+    }
+    var below = rowPoint(c, c.model.workspaces.count - 1)
+    below.y += host.isFlipped ? 100 : -100
+    let onEmpty = contextTitle(below), onRow = contextTitle(rowPoint(c, 0))
+    r.check("[launcher] right-click below the rows gets it", onEmpty == "New Project...", onEmpty ?? "nil")
+    r.check("[launcher] a row keeps its own menu", onRow == "Close Workspace", onRow ?? "nil")
+
+    let fake = paths.stateDir.appendingPathComponent("fake-shell")
+    func probe(_ body: String, timeout: TimeInterval) -> [String: String]? {
+        try? ("#!/bin/sh\n" + body + "\n").write(to: fake, atomically: true, encoding: .utf8)
+        chmod(fake.path, 0o755)
+        return AgentTools.probe(shell: fake.path, timeout: timeout)
+    }
+    let probed = probe("echo noise; echo /opt/bin/claude; echo 'alias omp=x'; echo pi", timeout: 5)
+    r.check("[launcher] the probe reads paths, aliases and functions",
+            probed == ["claude": "/opt/bin/claude", "omp": "omp", "pi": "pi"], "\(String(describing: probed))")
+    r.check("[launcher] a hung shell times out", probe("exec /bin/sleep 30", timeout: 0.5) == nil)
+
     r.check("[sidebar-org] menu has Pin Workspace and Add to Group ▸ New Group…",
             entry(ws[0], "Pin Workspace") != nil && sub(ws[0], "Add to Group").map(\.title) == ["New Group…"]
             && entry(ws[0], "Remove from Group") == nil)

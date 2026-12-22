@@ -47,7 +47,7 @@ lmux is a native macOS terminal multiplexer built on libghostty: workspaces in a
   Double-click a file in Remote Files, or right-click it and choose Edit, to open it in a tab next to the terminal. `⌘S` saves back to the host through a temporary file, so a failed upload leaves the original as it was. Markdown files get an Edit / Split / Preview switch. Line endings and file mode are kept.
 
 - **A browser tab.**<br>
-  The globe button in the titlebar, or `⌥⌘B`, opens a WebKit browser tab in the focused pane. It is meant for docs and local dev servers (`http://localhost` works). Only `http` and `https` pages load, and camera, microphone and location requests are denied.
+  The globe button at the right of a pane's tab bar opens a WebKit browser tab in that pane, and `⌥⌘B` opens one in the focused pane. It is meant for docs and local dev servers (`http://localhost` works). Only `http` and `https` pages load, and camera, microphone and location requests are denied.
 
 - **A darker icon, and a choice of icons.**<br>
   The app icon is dark purple. Settings has an App Icon grid with five more (the original white, graphite, midnight, forest and ember) that change the Dock icon while lmux runs.
@@ -106,7 +106,8 @@ These are the default shortcuts. A `keybind` line in your Ghostty config overrid
 | color, icon, pin or group a workspace        | right-click its row                              |
 | show or hide Remote Files (ssh panes)         | `⌥⌘F`                                            |
 | edit a remote file                            | double-click it in Remote Files; `⌘S` saves      |
-| new browser tab                               | `⌥⌘B`, or the globe button in the titlebar       |
+| new browser tab                               | `⌥⌘B`, or the globe button on a pane's tab bar   |
+| new project, coding agent, terminal or SSH   | `+`, or right-click empty sidebar space          |
 | check for updates                             | **lmux, Check for Updates...**                   |
 | theme, font and the rest                      | `⌘,`                                             |
 

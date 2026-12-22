@@ -957,6 +957,41 @@ func runAgents() async -> Int32 {
             && junk.err.hasPrefix("usage: lmux"), "\(junk.status) \(bare.status) " + junk.err)
     c.closeWorkspace(cliw)
 
+    r.section = "omp and pi"
+    let ompBody = #"""
+    printf '\033]7501;state=blocked:kind=question:app=omp\033\\'
+    while :; do sleep 1; done
+
+    """#
+    let piBody = #"""
+    printf '\033]7501;state=working:app=pi\033\\'
+    sleep 0.3
+    printf '\033]7501;state=done:app=pi\033\\'
+    while :; do sleep 1; done
+
+    """#
+    for (name, body) in [("omp", ompBody), ("pi", piBody)] {
+        let program = script(name, body)
+        let starter = dir.appendingPathComponent("\(name).launch.sh")
+        try? "#!/bin/bash\nset -m\n'\(program.path)'\n".write(to: starter, atomically: true, encoding: .utf8)
+        chmod(starter.path, 0o755)
+        let aws = c.newWorkspace(select: false, program: starter.path)
+        let ap = aws.panes[0]
+        let ok = await waitFor(5) { name == "omp" ? ap.needsInput : ap.agent.state == .done }
+        r.check("app=\(name): \(name == "omp" ? "has a question" : "done"), named \(name)", ok && ap.agentName == name, "\(ap.display)")
+        c.closeWorkspace(aws)
+    }
+
+    r.section = "hooks update offer"
+    let settings = dir.appendingPathComponent("offer-settings.json")
+    var older = HookInstaller.Target.claude
+    older.events.removeAll { $0 == "PreCompact" }
+    try? (try? HookInstaller.install(into: nil, hookPath: "/a/lmux-hook", target: older))?
+        .write(to: settings, atomically: true, encoding: .utf8)
+    r.check("same lmux-hook, an event missing: an update is offered, the hooks aren't stale",
+            HooksSetup.installedHookNeedsUpdate(settingsPath: settings.path, hookBinary: "/a/lmux-hook")
+            && !HooksSetup.installedHookIsStale(settingsPath: settings.path, hookBinary: "/a/lmux-hook"))
+
     // Waiting costs the app nothing: no timer, no poll, a socket nobody reads from.
     r.section = "wait cost"
     let quiet = c.newWorkspace(select: false)

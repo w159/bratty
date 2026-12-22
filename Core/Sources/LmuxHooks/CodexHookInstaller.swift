@@ -13,7 +13,7 @@ public enum CodexHookInstaller {
     /// events; Interrupt (Esc mid-turn) returns the pane to idle.
     public static let events: [String] = [
         "SessionStart", "UserPromptSubmit", "PreToolUse", "PermissionRequest", "PostToolUse",
-        "SubagentStart", "SubagentStop", "Stop", "Interrupt", "SessionEnd",
+        "SubagentStart", "SubagentStop", "Stop", "Interrupt", "SessionEnd", "PreCompact", "PostCompact",
     ]
 
     public static let target = HookInstaller.Target(events: events, argument: AgentKind.codex.rawValue, appends: true)

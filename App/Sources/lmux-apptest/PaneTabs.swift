@@ -241,6 +241,18 @@ func runPaneTabs() async -> Int32 {
     guard sw.visiblePanes.count == 3 else { return finish(r, c) }
     let r2 = sw.visiblePanes[2]
     _ = await sinks.waitReady(r2.id)
+    let laneStrip = r2.view.tabStrip!
+    laneStrip.layoutSubtreeIfNeeded()
+    let labels = (laneStrip.accessibilityChildren() ?? []).compactMap { ($0 as? StripButton)?.accessibilityLabel() }
+    r.check("…four buttons, each a named accessibility element",
+            labels == ["New Terminal Tab", "Split Right", "Split Down", "New Browser Tab"] && TabStripView.laneWidth == 98,
+            "\(labels) \(TabStripView.laneWidth)")
+    let full = laneStrip.frame.size
+    laneStrip.setFrameSize(NSSize(width: TabStripView.laneWidth + 20, height: full.height))
+    r.check("…all inside a narrow strip",
+            (0..<4).allSatisfy { laneStrip.buttonRect($0).minX >= 0 && laneStrip.buttonRect($0).maxX <= laneStrip.bounds.width
+                && laneStrip.button(at: NSPoint(x: laneStrip.buttonRect($0).midX, y: laneStrip.bounds.midY)) == $0 })
+    laneStrip.setFrameSize(full)
     r.check("…every pane of the split has its own strip", sw.visiblePanes.allSatisfy { $0.view.tabStrip != nil && $0.view.header.isHidden })
     sa = a.view.tabStrip!  // a split makes new leaves (and strips)
 

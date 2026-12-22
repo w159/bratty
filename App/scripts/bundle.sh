@@ -46,6 +46,11 @@ cp "$APP_DIR/../assets/AppIcon.icns" "$OUT/Contents/Resources/AppIcon.icns"
 mkdir -p "$OUT/Contents/Resources/icons"
 cp "$APP_DIR/../assets/icons/"*.png "$OUT/Contents/Resources/icons/"
 
+# The lmux skill and pi's extension (SkillSetup.swift).
+cp -R "$APP_DIR/Resources/agents" "$OUT/Contents/Resources/agents"
+mkdir -p "$OUT/Contents/Resources/agents/skills/lmux"
+cp "$APP_DIR/../skills/lmux/SKILL.md" "$OUT/Contents/Resources/agents/skills/lmux/"
+
 # libghostty resources. Ghostty finds them by looking for
 # Contents/Resources/terminfo/78/xterm-ghostty next to the executable.
 cp -R "$GHOSTTY/zig-out/share/terminfo" "$OUT/Contents/Resources/terminfo"

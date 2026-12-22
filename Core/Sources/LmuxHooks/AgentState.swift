@@ -48,7 +48,10 @@ public struct AgentTransition: Sendable, Equatable {
 ///   same agent's next tool event.
 /// - Interrupt (Codex: the user pressed Esc / Ctrl-C mid-turn) -> idle, no alert: the user
 ///   stopped it and is looking at it. Codex has no failure event, so a Codex turn never
-///   ends in `failed`. Claude Code sends nothing on Esc: see `userInterrupted()`.
+///   ends in `failed`. Claude Code's Interrupt does the same; `userInterrupted()` covers a
+///   Claude Code that sends nothing on Esc.
+/// - PreCompact -> running with `compacting` set; PostCompact clears it and returns to the
+///   state it started from (done after a `/compact` at the prompt), without an alert.
 /// - Only a *transition into* needsInput/done produces an alert. Repeats (e.g.
 ///   PermissionRequest followed by Notification permission_prompt, or idle_prompt
 ///   reminders) are absorbed.
@@ -68,6 +71,11 @@ public struct PaneAgent: Sendable, Equatable {
     public private(set) var usageLimitResets: String?
     /// The time zone Claude Code named with it ("Asia/Seoul"), if any.
     public private(set) var usageLimitZone: String?
+    /// The context is being compacted (PreCompact until PostCompact): the running row says "compacting".
+    /// Settable for a Codex that reports its own state, whose hooks skip `handle`.
+    public var compacting = false
+    /// The state a compaction started from, when it wasn't running (`/compact` at the prompt).
+    private var beforeCompaction: AgentState?
     /// More SubagentStarts than this in one turn are not counted (missed Stops can't grow it).
     public static let subagentCap = 32
     /// agent_id ("" for main) whose dialog put us in needsInput.
@@ -88,8 +96,13 @@ public struct PaneAgent: Sendable, Equatable {
         var alert: AgentAlert?
         let agent = e.agentID ?? ""
         // Anything the main agent does again means it isn't waiting for the limit any more.
-        if usageLimitResets != nil, !e.isSubagent, ![.notification, .stopFailure, .unknown].contains(e.kind) {
+        if usageLimitResets != nil, !e.isSubagent, ![.notification, .stopFailure, .postModelSwitch, .unknown].contains(e.kind) {
             clearUsageLimit()
+        }
+        // The turn going on or ending means a compaction is over (a missed PostCompact).
+        if !e.isSubagent, [.userPromptSubmit, .preToolUse, .postToolUse, .postToolUseFailure, .permissionRequest,
+                           .stop, .stopFailure, .interrupt].contains(e.kind) {
+            endCompaction(restore: false)
         }
 
         func needInput(_ r: NeedsInputReason, _ msg: String?) {
@@ -146,6 +159,8 @@ public struct PaneAgent: Sendable, Equatable {
             case "elicitation_complete", "elicitation_response":
                 if state == .needsInput(.elicitation) { resumeIfBlockedBy(agent) }
             case "idle_prompt":
+                // A /compact that failed sends no PostCompact: back to where it started, silently.
+                if beforeCompaction != nil, !e.isSubagent { endCompaction(restore: true); break }
                 // Reminder only. If we somehow missed Stop, recover to done once (not while the
                 // turn waits for a usage limit: Claude sits at its prompt then on purpose).
                 if state == .running, !e.isSubagent, usageLimitResets == nil {
@@ -198,7 +213,18 @@ public struct PaneAgent: Sendable, Equatable {
             state = .idle
             blockingAgent = nil
             activeSubagents.removeAll()
-        case .preCompact, .postCompact, .unknown:
+        case .preCompact:
+            guard !e.isSubagent else { break }
+            if case .needsInput = state { break }
+            compacting = true
+            if state != .running {
+                beforeCompaction = state
+                state = .running
+            }
+        case .postCompact:
+            guard !e.isSubagent else { break }
+            endCompaction(restore: true)
+        case .postModelSwitch, .unknown:
             break
         }
 
@@ -223,6 +249,8 @@ public struct PaneAgent: Sendable, Equatable {
         let from = state
         var alert: AgentAlert?
         clearUsageLimit()
+        beforeCompaction = nil
+        if s != .working { compacting = false }
         switch s {
         case .working:
             // A new turn (not an answered dialog): the last turn's subagents are gone.
@@ -280,6 +308,7 @@ public struct PaneAgent: Sendable, Equatable {
             blockingAgent = nil
             activeSubagents.removeAll()
             clearUsageLimit()
+            endCompaction(restore: false)
         case .idle, .done:
             break
         }
@@ -300,6 +329,12 @@ public struct PaneAgent: Sendable, Equatable {
         return AgentTransition(from: from, to: state, alert: alert, notify: focused ? nil : alert)
     }
 
+    private mutating func endCompaction(restore: Bool) {
+        if restore, let before = beforeCompaction, state == .running { state = before }
+        beforeCompaction = nil
+        compacting = false
+    }
+
     private mutating func clearUsageLimit() {
         usageLimitResets = nil
         usageLimitZone = nil
@@ -310,6 +345,7 @@ public struct PaneAgent: Sendable, Equatable {
         blockingAgent = nil
         activeSubagents.removeAll()
         clearUsageLimit()
+        endCompaction(restore: false)
     }
 
     /// When a usage limit resets, from a StopFailure: `rate_limit` with Claude Code's message

@@ -58,6 +58,31 @@ public final class LmuxSettings {
         save()
     }
 
+    /// Where terminal links that don't belong to an ssh host open: lmux, system (default), edge, ego.
+    public var openLinksIn: String {
+        get { get("openLinksIn") as? String ?? "system" }
+        set { put("openLinksIn", newValue) }
+    }
+    /// Links from ssh sessions open in an lmux tab through the host; off: `openLinksIn`. Default on.
+    public var sshLinksInBrowser: Bool {
+        get { get("sshLinksInBrowser") as? Bool ?? true }
+        set { put("sshLinksInBrowser", newValue) }
+    }
+    /// The user's own sites that never open in lmux, on top of the Microsoft ones.
+    public var externalSites: [String] {
+        get { get("externalSites") as? [String] ?? [] }
+        set { put("externalSites", newValue) }
+    }
+    /// The sidebar lists tmux sessions under their workspace. Default on.
+    public var tmuxVisibility: Bool {
+        get { get("tmuxVisibility") as? Bool ?? true }
+        set { put("tmuxVisibility", newValue) }
+    }
+    /// A host's browser tab sends every address through the host (ssh -D). Off: only localhost. Default on.
+    public var sshBrowserProxy: Bool {
+        get { get("sshBrowserProxy") as? Bool ?? true }
+        set { put("sshBrowserProxy", newValue) }
+    }
     /// The user's app colors: token key -> ["light" / "dark": "#rrggbb"]. Entries that aren't a
     /// 6-digit hex string are ignored.
     public var colorOverrides: [String: [String: String]] {

@@ -48,7 +48,8 @@ func runTitlebar() async -> Int32 {
                 cl.minX >= lights.maxX + 4 && abs(cl.midY - lights.midY) <= 2, "cluster \(cl) lights \(lights)")
     }
 
-    // + (mouse)
+    // + (mouse): the launcher menu; choose New Terminal instead of popping it up.
+    RowMenu.present = { $0.performActionForItem(at: $0.indexOfItem(withTitle: "New Terminal")) }
     let n0 = c.model.workspaces.count
     await click(root.cluster, at: point(2))
     _ = await waitFor(2) { c.model.workspaces.count == n0 + 1 }

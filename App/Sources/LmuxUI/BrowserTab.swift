@@ -3,7 +3,7 @@ import LmuxTokens
 import WebKit
 
 // A browser tab: a content tab (see ContentTab.swift) hosting a WKWebView. No bridge, no injected
-// scripts, no downloads; http, https, about and data only in the main frame. The default website
+// scripts (a host tab has a content rule list, see SSHBrowser.swift), no downloads; http, https, about and data only in the main frame. The default website
 // data store persists sign-ins. Nothing WebKit exists until the first tab opens.
 
 /// What the address field's text means.
@@ -80,6 +80,24 @@ enum BrowserPolicy: Equatable {
     }
 }
 
+/// Notes real mouse and key input: a page can fake a link click, not this.
+final class GestureWebView: WKWebView {
+    private var gesture: ContinuousClock.Instant?
+    override func mouseDown(with event: NSEvent) {
+        gesture = .now
+        super.mouseDown(with: event)
+    }
+    override func keyDown(with event: NSEvent) {
+        gesture = .now
+        super.keyDown(with: event)
+    }
+    /// One action per input.
+    func takeGesture() -> Bool {
+        defer { gesture = nil }
+        return gesture.map { .now - $0 < .seconds(2) } ?? false
+    }
+}
+
 @MainActor final class BrowserTab: NSObject, PaneContent, WKNavigationDelegate, WKUIDelegate, NSTextFieldDelegate {
     // Seams: the tests answer these.
     static var confirmClear: () -> Bool = {
@@ -103,18 +121,39 @@ enum BrowserPolicy: Equatable {
     private var observers: [NSKeyValueObservation] = []
     /// The data: URL the app itself is loading: the only new data: page the top level may show.
     private var appData: URL?
+    private let ssh: SSHBrowser
+    private let via: String?
+    /// The web address the user (typed, terminal link, Reload) is loading.
+    private var appLoad: URL?
+    private var failedTrusted = false
+    /// A work site was already opened outside without a user's input.
+    private var openedByPage = false
+    private var rules: WKContentRuleList?
+    private var refused: String?
 
-    override init() {
+    /// A host's tab brings that host's data store and the "via" badge.
+    init(dataStore: WKWebsiteDataStore? = nil, via: String? = nil, ssh: SSHBrowser? = nil) {
+        self.ssh = ssh ?? .shared
+        self.via = via
         super.init()
         let configuration = WKWebViewConfiguration()
-        configuration.websiteDataStore = .default()
+        configuration.websiteDataStore = dataStore ?? .default()
         configuration.preferences.javaScriptCanOpenWindowsAutomatically = false
-        let web = WKWebView(frame: .zero, configuration: configuration)
+        // A host tab: WebRTC passes neither the content rules nor the proxy, so it could reach this Mac's ports.
+        // Private preference (no public one); --browser-ssh fails if WebKit drops it.
+        if via != nil, configuration.preferences.responds(to: NSSelectorFromString("_setPeerConnectionEnabled:")) {
+            configuration.preferences.setValue(false, forKey: "peerConnectionEnabled")
+        }
+        WebExtensions.shared.attach(to: configuration)
+        let web: WKWebView = GestureWebView(frame: .zero, configuration: configuration)
         Self.webViewsMade += 1
         web.navigationDelegate = self
         web.uiDelegate = self
         webView = web
         browserView.install(web)
+        browserView.via = via
+        browserView.more.target = self
+        browserView.more.action = #selector(showPageMenu)
         browserView.back.target = self
         browserView.back.action = #selector(goBack)
         browserView.forward.target = self
@@ -136,12 +175,13 @@ enum BrowserPolicy: Equatable {
         watch(\.estimatedProgress)
         watch(\.canGoBack)
         watch(\.canGoForward)
+        WebExtensions.shared.tabOpened(web)
         sync()
     }
 
     // MARK: PaneContent
 
-    private var currentURL: URL? {
+    var currentURL: URL? {
         failedURL ?? webView?.url.flatMap { $0.absoluteString == "about:blank" ? nil : $0 }
     }
     var title: String {
@@ -158,12 +198,50 @@ enum BrowserPolicy: Equatable {
     var hasUnsavedChanges: Bool { false }
     func canClose(completion: @escaping (Bool) -> Void) { completion(true) }
     func didClose() {
+        ssh.tabClosed(self)
+        if let webView { WebExtensions.shared.tabClosed(webView) }
         observers = []
         webView?.stopLoading()
         webView?.navigationDelegate = nil
         webView?.uiDelegate = nil
         webView?.removeFromSuperview()
         webView = nil
+    }
+
+    /// "Open in Edge" / "Open in ego lite", for those installed, when a web page is shown.
+    var externalChoices: [(title: String, run: () -> Void)] {
+        guard let url = currentURL, LinkRules.isWeb(url) else { return [] }
+        var choices: [(title: String, run: () -> Void)] = []
+        if SSHBrowser.isInstalled(SSHBrowser.edgeID) { choices.append(("Open in Edge", { SSHBrowser.openInEdge(url) })) }
+        if SSHBrowser.isInstalled(SSHBrowser.egoLiteID) {
+            choices.append(("Open in ego lite", { SSHBrowser.openInEgoLite(url) }))
+        }
+        return choices
+    }
+
+    /// The toolbar's "..." menu: the extensions' items, then the other browsers.
+    func pageMenu() -> NSMenu {
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        if let webView, let extensions = WebExtensions.shared.toolbarMenu(for: webView) {
+            for item in extensions.items {
+                extensions.removeItem(item)
+                menu.addItem(item)
+            }
+        }
+        let choices = externalChoices
+        if !choices.isEmpty, !menu.items.isEmpty { menu.addItem(.separator()) }
+        for choice in choices { menu.addItem(ClosureMenuItem(title: choice.title, run: choice.run)) }
+        if menu.items.isEmpty {
+            let none = NSMenuItem(title: "No Actions", action: nil, keyEquivalent: "")
+            none.isEnabled = false
+            menu.addItem(none)
+        }
+        return menu
+    }
+
+    @objc private func showPageMenu() {
+        pageMenu().popUp(positioning: nil, at: NSPoint(x: 0, y: browserView.more.bounds.height + 4), in: browserView.more)
     }
 
     // MARK: Actions
@@ -173,7 +251,12 @@ enum BrowserPolicy: Equatable {
         browserView.address.selectText(nil)
     }
 
-    func load(_ url: URL) {
+    func load(_ url: URL) { load(url, trusted: true) }
+
+    func load(_ url: URL, trusted: Bool) {
+        if let refused { return showError(refused, url) }
+        if trusted { openedByPage = false }
+        appLoad = trusted && LinkRules.isWeb(url) ? url : nil
         browserView.address.stringValue = url.absoluteString
         // Refused here too: WebKit runs some schemes without asking the delegate.
         guard BrowserPolicy.decide(url, mainFrame: true, linkClicked: false) == .allow else { return block(url) }
@@ -199,14 +282,14 @@ enum BrowserPolicy: Equatable {
         guard let webView else { return }
         if webView.isLoading { webView.stopLoading() }
         // Not data: the page may have asked for it, and Reload must not load it on the app's authority.
-        else if let failedURL { if failedURL.scheme?.lowercased() != "data" { load(failedURL) } }
+        else if let failedURL { if failedURL.scheme?.lowercased() != "data" { load(failedURL, trusted: failedTrusted) } }
         else { webView.reload() }
     }
 
     @objc private func tryHTTPS() {
         guard let failedURL, var parts = URLComponents(url: failedURL, resolvingAgainstBaseURL: false) else { return }
         parts.scheme = "https"
-        if let url = parts.url { load(url) }
+        if let url = parts.url { load(url, trusted: failedTrusted) }
     }
 
     /// ⌘L, ⌘R, ⌘[, ⌘] while this tab has the keyboard (BrowserView checks that).
@@ -230,11 +313,29 @@ enum BrowserPolicy: Equatable {
         v.back.isEnabled = webView.canGoBack || (failedURL != nil && webView.url != nil)
         v.forward.isEnabled = webView.canGoForward
         v.setLoading(webView.isLoading, progress: webView.estimatedProgress)
+        refreshBadge()
         onChange()
+    }
+
+    /// "via host" only where it is true: with the proxy off, only loopback pages go through the host.
+    func refreshBadge() {
+        let shown = ssh.preferences().proxy || currentURL.map(LinkRules.isLoopback) == true ? via : nil
+        if browserView.via != shown { browserView.via = shown }
+    }
+
+    /// WebKit's spelling of an address, to know our own load again.
+    private static func canonical(_ url: URL) -> String {
+        guard var c = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return url.absoluteString }
+        c.scheme = c.scheme?.lowercased()
+        c.host = c.host?.lowercased()
+        if c.path.isEmpty { c.path = "/" }
+        if c.port == (c.scheme == "https" ? 443 : 80) { c.port = nil }
+        return c.string ?? url.absoluteString
     }
 
     private func showError(_ reason: String, _ url: URL?) {
         failedURL = url
+        failedTrusted = false
         browserView.showError(reason, offerHTTPS: url?.scheme?.lowercased() == "http" && reason != Self.noDownloads)
         sync()
     }
@@ -267,6 +368,9 @@ enum BrowserPolicy: Equatable {
         // Back, forward and reload only revisit entries that were allowed once.
         let fromApp = url == appData || [WKNavigationType.backForward, .reload].contains(navigationAction.navigationType)
         if url == appData { appData = nil }
+        let typed = mainFrame && appLoad.map { Self.canonical($0) == Self.canonical(url) } == true
+        if typed { appLoad = nil }
+        if refused != nil, url.absoluteString != "about:blank" { return decisionHandler(.cancel) }
         switch BrowserPolicy.decide(url, mainFrame: mainFrame, linkClicked: navigationAction.navigationType == .linkActivated,
                                     fromPage: !fromApp) {
         case .allow:
@@ -275,7 +379,30 @@ enum BrowserPolicy: Equatable {
                 return decisionHandler(.cancel)
             }
             if mainFrame { clearError() }
-            decisionHandler(.allow)
+            // Host tabs forward before loading; work sites leave lmux from any tab.
+            guard mainFrame, ssh.mustCheck(url, in: self) else { return decisionHandler(.allow) }
+            // Only the user's own load is trusted: a page or a redirect asks before a new port.
+            Task { @MainActor in
+                switch await self.ssh.navigate(url, in: self, trusted: typed) {
+                case .allow:
+                    decisionHandler(self.refused == nil ? .allow : .cancel)
+                case .external:
+                    decisionHandler(.cancel)
+                    let clicked = (webView as? GestureWebView)?.takeGesture() == true
+                    // Without the user's input a page gets one window outside, not a stream of them.
+                    if typed || clicked || !self.openedByPage {
+                        if !typed, !clicked { self.openedByPage = true }
+                        self.ssh.openExternally(url)
+                    }
+                case .redirect(let other):
+                    decisionHandler(.cancel)
+                    self.load(other, trusted: typed)
+                case .problem(let why):
+                    decisionHandler(.cancel)
+                    self.showError(why, url)
+                    self.failedTrusted = typed
+                }
+            }
         case .external:
             openExternal(url)
             decisionHandler(.cancel)
@@ -337,6 +464,16 @@ final class BrowserView: FlippedView {
     let forward = BrowserView.button("chevron.right", "Forward (⌘])")
     let reload = BrowserView.button("arrow.clockwise", "Reload (⌘R)")
     let address = AddressField()
+    let more = BrowserView.button("ellipsis.circle", "Page Menu")
+    private let badge = NSTextField(labelWithString: "")
+    /// The host a tab goes through ("via host" beside the address); nil: an ordinary tab.
+    var via: String? {
+        didSet {
+            badge.stringValue = via.map { "via \($0)" } ?? ""
+            badge.toolTip = badge.stringValue
+            needsLayout = true
+        }
+    }
     let progress = NSBox()
     let errorPage = FlippedView()
     let errorLabel = NSTextField(wrappingLabelWithString: "")
@@ -363,7 +500,10 @@ final class BrowserView: FlippedView {
         errorPage.isHidden = true
         errorPage.addSubview(errorLabel)
         errorPage.addSubview(retryHTTPS)
-        for v in [back, forward, reload, address, errorPage, progress] as [NSView] { addSubview(v) }
+        badge.font = .systemFont(ofSize: 11)
+        badge.textColor = .secondaryLabelColor
+        badge.lineBreakMode = .byTruncatingMiddle
+        for v in [back, forward, reload, address, badge, more, errorPage, progress] as [NSView] { addSubview(v) }
     }
     required init?(coder: NSCoder) { fatalError() }
 
@@ -405,7 +545,10 @@ final class BrowserView: FlippedView {
         for (i, b) in [back, forward, reload].enumerated() {
             b.frame = NSRect(x: 6 + CGFloat(i) * 28, y: (h - 24) / 2, width: 24, height: 24)
         }
-        address.frame = NSRect(x: 96, y: (h - 22) / 2, width: max(0, w - 104), height: 22)
+        let badgeWidth = via == nil ? 0 : min(160, ceil(badge.intrinsicContentSize.width))
+        address.frame = NSRect(x: 96, y: (h - 22) / 2, width: max(0, w - 134 - (via == nil ? 0 : badgeWidth + 6)), height: 22)
+        badge.frame = NSRect(x: address.frame.maxX + 6, y: (h - 15) / 2, width: badgeWidth, height: 15)
+        more.frame = NSRect(x: w - 30, y: (h - 24) / 2, width: 24, height: 24)
         progress.frame = NSRect(x: 0, y: h - 2, width: w * fraction, height: 2)
         let body = NSRect(x: 0, y: h, width: w, height: max(0, bounds.height - h))
         page?.frame = body
@@ -445,24 +588,58 @@ final class AddressField: NSTextField {
     }
 }
 
+extension BrowserTab: SSHBrowserTab {
+    func showProblem(_ reason: String, for url: URL) {
+        showError(reason, url)
+        failedTrusted = true
+    }
+
+    func protect(_ list: WKContentRuleList) {
+        refused = nil
+        guard let controller = webView?.configuration.userContentController else { return }
+        // Added before the old one goes: never a moment without rules.
+        controller.add(list)
+        if let rules, rules.identifier != list.identifier { controller.remove(rules) }
+        rules = list
+    }
+
+    func refuse(_ reason: String) {
+        guard refused == nil else { return }
+        refused = reason
+        webView?.stopLoading()
+        // Drops a page that is already running under older rules.
+        webView?.load(URLRequest(url: URL(string: "about:blank")!))
+        showError(reason, nil)
+    }
+}
+
 extension LmuxController {
-    /// The globe button and File > New Browser Tab.
+    /// A pane strip's globe button (that pane) and File > New Browser Tab (the focused one).
     @discardableResult
-    func openBrowserTab() -> Pane? {
-        guard let pane = model.selected?.focusedPane else { return nil }
+    func openBrowserTab(in target: Pane? = nil) -> Pane? {
+        guard let pane = target ?? model.selected?.focusedPane else { return nil }
         let browser = BrowserTab()
-        browser.browserView.adoptAppearance(on: pane.surface.terminalBackground ?? runtime.background)
-        guard let tab = openContentTab(browser, in: pane) else { return nil }
-        browser.onChange = { [weak self] in self?.refreshPaneChrome() }
+        guard let tab = showBrowser(browser, in: pane) else { return nil }
         browser.focusAddress()
         return tab
     }
+
+    /// `browser` as a tab next to `pane`, in that pane's workspace.
+    func showBrowser(_ browser: BrowserTab, in pane: Pane) -> Pane? {
+        browser.browserView.adoptAppearance(on: pane.surface.terminalBackground ?? runtime.background)
+        guard let tab = openContentTab(browser, in: pane) else { return nil }
+        browser.onChange = { [weak self] in self?.refreshPaneChrome() }
+        return tab
+    }
+
+    var focusedBrowser: BrowserTab? { model.selected?.focusedPane?.content as? BrowserTab }
+    @objc func menuOpenInEdge(_ s: Any?) { focusedBrowser?.currentURL.map { _ = SSHBrowser.openInEdge($0) } }
+    @objc func menuOpenInEgoLite(_ s: Any?) { focusedBrowser?.currentURL.map { _ = SSHBrowser.openInEgoLite($0) } }
 
     @objc func menuNewBrowserTab(_ s: Any?) { openBrowserTab() }
 
     @objc func menuClearBrowsingData(_ s: Any?) {
         guard BrowserTab.confirmClear() else { return }
-        WKWebsiteDataStore.default().removeData(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(),
-                                                modifiedSince: .distantPast) {}
+        SSHBrowser.clearAllData()
     }
 }

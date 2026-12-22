@@ -38,8 +38,10 @@ public struct HookEvent: Sendable, Equatable {
         case sessionEnd = "SessionEnd"
         /// Codex: the user interrupted the turn (Esc / Ctrl-C).
         case interrupt = "Interrupt"
-        /// Codex: after a compaction.
+        /// After a compaction.
         case postCompact = "PostCompact"
+        /// Claude Code: the session's model changed.
+        case postModelSwitch = "PostModelSwitch"
         case unknown
     }
 
@@ -76,6 +78,8 @@ public struct HookEvent: Sendable, Equatable {
     public var errorType: String?
     /// `permission_mode` ("default", "bypassPermissions", …).
     public var permissionMode: String?
+    /// The session's model, when the payload names it (PostModelSwitch: the new one).
+    public var model: String?
     /// Wall clock (unix ns) when lmux-hook started, if sent.
     public var sentAtNanos: UInt64?
     /// Wall clock (unix ns) when the server parsed the line.
@@ -129,6 +133,7 @@ public struct HookEvent: Sendable, Equatable {
         prompt = s("prompt")
         errorType = s("error") ?? s("error_type")
         permissionMode = s("permission_mode")
+        model = s("to_model") ?? s("new_model") ?? s("model")
     }
 
     /// The one-line gist of a tool call: Bash's command, a file's name, a search pattern.

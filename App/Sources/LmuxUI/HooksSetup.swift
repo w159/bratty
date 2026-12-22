@@ -9,7 +9,7 @@ private typealias T = LmuxTokens
 /// install/uninstall with LmuxHooks' installer and the bundled `lmux-hook`.
 public enum HooksSetup {
     public static let onboardingDoneKey = "hooksOnboardingDone"
-    /// The lmux-hook path the stale-hooks update was last offered for.
+    /// The path and event list (`HookInstaller.updateOfferKey`) an update was last offered for.
     public static let updateOfferedKey = "hooksUpdateOfferedFor"
 
     public static func settingsPath() -> String { HookInstaller.defaultSettingsPath() }
@@ -38,6 +38,12 @@ public enum HooksSetup {
         return !ours.isEmpty && ours.contains { $0 != HookInstaller.command(hookPath: hookBinary) }
     }
 
+    /// lmux's hooks are there but stale (another `lmux-hook`) or miss events this release added.
+    public static func installedHookNeedsUpdate(settingsPath: String, hookBinary: String) -> Bool {
+        guard let text = try? HookInstaller.read(settingsPath), let status = try? HookInstaller.status(of: text) else { return false }
+        return status.needsUpdate(command: HookInstaller.command(hookPath: hookBinary))
+    }
+
     /// lmux runs from a copy macOS made because it was opened where it was unzipped (App
     /// Translocation, e.g. straight from Downloads): the path changes on every launch, so hooks
     /// pointing into it would stop working after a quit.
@@ -52,18 +58,22 @@ public enum HooksSetup {
 
     /// Unified diff of a planned change (what the sheet shows).
     public static func diff(_ change: HookInstaller.Change) -> String {
+        diff(path: change.path, before: change.before ?? "", after: change.after)
+    }
+
+    static func diff(path: String, before: String, after: String) -> String {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("lmux-diff-\(UUID().uuidString)")
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: dir) }
         let a = dir.appendingPathComponent("before.json"), b = dir.appendingPathComponent("after.json")
-        try? Data((change.before ?? "").utf8).write(to: a)
-        try? Data(change.after.utf8).write(to: b)
+        try? Data(before.utf8).write(to: a)
+        try? Data(after.utf8).write(to: b)
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/usr/bin/diff")
-        p.arguments = ["-u", "--label", change.path, "--label", change.path + " (after)", a.path, b.path]
+        p.arguments = ["-u", "--label", path, "--label", path + " (after)", a.path, b.path]
         let pipe = Pipe()
         p.standardOutput = pipe
-        do { try p.run() } catch { return change.after }
+        do { try p.run() } catch { return after }
         let out = pipe.fileHandleForReading.readDataToEndOfFile()
         p.waitUntilExit()
         return String(decoding: out, as: UTF8.self)
@@ -83,10 +93,11 @@ extension LmuxController {
             return
         }
         let settings = HooksSetup.settingsPath()
-        if HooksSetup.installedHookIsStale(settingsPath: settings, hookBinary: hook),
-           UserDefaults.standard.string(forKey: HooksSetup.updateOfferedKey) != hook {
+        let offer = HookInstaller.updateOfferKey(hookPath: hook)
+        if HooksSetup.installedHookNeedsUpdate(settingsPath: settings, hookBinary: hook),
+           UserDefaults.standard.string(forKey: HooksSetup.updateOfferedKey) != offer {
             presentWhenWindowIsUp { c in
-                UserDefaults.standard.set(hook, forKey: HooksSetup.updateOfferedKey)
+                UserDefaults.standard.set(offer, forKey: HooksSetup.updateOfferedKey)
                 c.presentHooksSheet(install: true, update: true)
             }
             return
@@ -156,7 +167,12 @@ extension LmuxController {
             alert.beginSheetModal(for: window)
             return
         }
-        let sheet = HooksSheet.window(install: install, update: update, diff: HooksSetup.diff(ch), settingsPath: settings,
+        // An update with the same lmux-hook path only adds events: the sheet says so.
+        let addsEvents = update && paths.hookBinary.map {
+            !(codex ? CodexHooksSetup.installedHookIsStale(hooksPath: settings, hookBinary: $0)
+                    : HooksSetup.installedHookIsStale(settingsPath: settings, hookBinary: $0))
+        } == true
+        let sheet = HooksSheet.window(install: install, update: update, addsEvents: addsEvents, diff: HooksSetup.diff(ch), settingsPath: settings,
                                       cancelTitle: firstRun || install ? "Not Now" : "Cancel", agent: agent) { [weak self] confirmed in
             guard let self, let s = self.window.attachedSheet else { return }
             self.window.endSheet(s, returnCode: confirmed ? .OK : .cancel)
@@ -218,9 +234,10 @@ extension LmuxController {
 /// The hooks sheet: shows the payoff (three sidebar rows), says what changes in one paragraph,
 /// and keeps the exact diff one click away. The uninstall variant has no preview and opens the diff.
 enum HooksSheet {
-    @MainActor static func window(install: Bool, update: Bool = false, diff: String, settingsPath: String, cancelTitle: String,
+    @MainActor static func window(install: Bool, update: Bool = false, addsEvents: Bool = false, diff: String,
+                                  settingsPath: String, cancelTitle: String,
                                   agent: AgentKind = .claude, done: @escaping (Bool) -> Void) -> NSWindow {
-        let vc = NSHostingController(rootView: HooksSheetView(install: install, update: update, diff: diff, settingsPath: settingsPath,
+        let vc = NSHostingController(rootView: HooksSheetView(install: install, update: update, addsEvents: addsEvents, diff: diff, settingsPath: settingsPath,
                                                               cancelTitle: cancelTitle, agent: agent, done: done))
         vc.sizingOptions = .preferredContentSize
         let w = NSWindow(contentViewController: vc)
@@ -238,6 +255,8 @@ struct HooksSheetView: View {
     let install: Bool
     /// Installed hooks point at another lmux-hook: the install replaces just that path.
     var update = false
+    /// The update adds events this release listens to (the path is the same).
+    var addsEvents = false
     let diff: String
     let settingsPath: String
     let cancelTitle: String
@@ -246,10 +265,11 @@ struct HooksSheetView: View {
     let done: (Bool) -> Void
     @State private var showDiff: Bool
 
-    init(install: Bool, update: Bool = false, diff: String, settingsPath: String, cancelTitle: String,
+    init(install: Bool, update: Bool = false, addsEvents: Bool = false, diff: String, settingsPath: String, cancelTitle: String,
          agent: AgentKind = .claude, done: @escaping (Bool) -> Void) {
         self.install = install
         self.update = update
+        self.addsEvents = addsEvents
         self.diff = diff
         self.settingsPath = settingsPath
         self.cancelTitle = cancelTitle
@@ -328,6 +348,10 @@ struct HooksSheetView: View {
     private var bodyText: Text {
         // (Text + Text is deprecated in macOS 26: the path Text goes in as an interpolation.)
         let path = Text(shownPath).font(.system(size: 11.5, design: .monospaced))
+        if update, addsEvents {
+            let trust = agent == .codex ? " Codex asks once to trust the new ones." : ""
+            return Text("This lmux listens to more events than the hooks in \(path) send. Updating adds the missing ones; everything else in the file stays the same.\(trust)")
+        }
         if update {
             return Text("The hooks in \(path) run an lmux-hook from another copy of lmux, so the sidebar can’t show what \(agent.displayName) is doing. Updating changes only that path; everything else in the file stays the same.")
         }

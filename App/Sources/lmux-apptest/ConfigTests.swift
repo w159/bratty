@@ -103,6 +103,8 @@ func writeCmuxFixture(_ home: URL) -> (sid: String, files: [URL]) {
 @MainActor
 func runSettings() async -> Int32 {
     let r = Report()
+    // Hermetic: the user's Ghostty config (its theme, font, term) must not decide these checks.
+    setenv("LMUX_IGNORE_GHOSTTY_CONFIG", "1", 1)
     let c = makeController()
     let cfgURL = LmuxConfig.configFile
     r.section = "config"
@@ -140,8 +142,13 @@ func runSettings() async -> Int32 {
     r.section = "settings window"
     c.openSettings()
     let sw = c.settingsWindow
-    let tabs = (sw?.contentViewController as? NSTabViewController)?.tabViewItems.map(\.label) ?? []
-    r.check("⌘, builds the Settings window: Appearance, Colors, Font, Notifications, General", tabs == ["Appearance", "Colors", "Font", "Notifications", "General"], "\(tabs)")
+    let titles = SettingsTab.allCases.map(\.title)
+    r.check("⌘, builds the Settings window with its ten sections", sw != nil && titles == ["Appearance", "Colors", "Font", "Panes & Tabs",
+            "Notifications", "SSH & Remote", "Browser", "Agents","Privacy & Automation", "Import & Config"], "\(titles)")
+    r.check("…resizable, about 900x640, at least 760x520, under a new autosave name",
+            sw?.styleMask.contains(.resizable) == true && sw?.contentMinSize == NSSize(width: 760, height: 520)
+            && SettingsRootView.defaultSize == NSSize(width: 900, height: 640) && sw?.frameAutosaveName == "lmux.settings.split",
+            "\(String(describing: sw?.contentMinSize)) \(sw?.frameAutosaveName ?? "-")")
     r.check("…headless: never shown, never key", sw?.isVisible == false && sw?.isKeyWindow == false && !NSApp.isActive)
     r.check("Settings… in the app menu opens it (⌘,)", (NSApp.mainMenu?.items.first?.submenu?.items.first { $0.title == "Settings…" })?.action
             == #selector(LmuxController.openSettings))
@@ -203,6 +210,8 @@ func runSettings() async -> Int32 {
     r.check("…the open pane follows (CONFIG_CHANGE), no restart", p1.surface.terminalBackground.map(hexOf) == "#282a36",
             p1.surface.terminalBackground.map(hexOf) ?? "nil")
     m.chooseTheme("Nord Light"); m.galleryDark = true; m.chooseTheme("Nord")
+
+    await checkSettingsSections(r, m)
 
     r.section = "app icon"
     await checkAppIcons(r, c, m)
@@ -446,6 +455,106 @@ func checkSSH(_ r: Report, _ c: LmuxController, _ cfgURL: URL) async {
     r.check("[ssh] one tick with 4+ idle workspaces costs under 2 ms", median < 2, "\(median) ms, \(n) workspaces")
 }
 
+/// Every section renders at the minimum and default sizes, each setting's row is there exactly
+/// once, and no row reaches past the detail column.
+@MainActor
+func checkSettingsSections(_ r: Report, _ m: SettingsModel) async {
+    r.section = "settings sections"
+    let expected: [SettingsTab: Set<String>] = [
+        .appearance: ["appearance", "sidebarMatchesTerminal", "theme", "appIcon"],
+        .colors: ["colorOverrides", "terminalColors"],
+        .font: ["font-family", "font-size"],
+        .panes: ["tabBarWithOneTab", "drawRate", "restoreScrollback", "warnBeforeQuit", "contextWarnAt", "tmuxVisibility"],
+        .notifications: ["notificationSound", "dockBadge", "unreadRing", "remindAfterMinutes", "remindNotification"],
+        .ssh: ["sshConnectionSharing", "sshFollowNewTabs", "remoteFilesAutoOpen", "reportAsGhostty"],
+        .agents: ["claudeHooks", "codexHooks", "claudeSkill", "sharedSkill", "piExtension", "removeAction",
+                 "allowCrossPaneSend", "agentInventory", "agentSync"],
+        .browser: ["openLinksIn", "sshLinksInBrowser", "externalSites", "sshBrowserProxy", "webExtensions"],
+        .privacy: ["hideSecrets", "secretsKeep", "allowExternalSend"],
+        .importConfig: ["cmux", "configFile"],
+    ]
+    let all = expected.values.flatMap { $0 }
+    r.check("no setting is listed in two sections (\(all.count) rows)", Set(all).count == all.count && expected.count == SettingsTab.allCases.count)
+    let s = m.controller!.settings
+    r.check("new settings start at their defaults", s.openLinksIn == "system" && s.externalSites.isEmpty
+            && s.tmuxVisibility && s.sshBrowserProxy && s.sshLinksInBrowser)
+    m.setSSHLinksInBrowser(false)
+    r.check("the ssh links switch is saved and reaches link routing",
+            !s.sshLinksInBrowser && !SSHBrowser.shared.preferences().sshLinks)
+    m.setSSHLinksInBrowser(true)
+    r.check("and back on", s.sshLinksInBrowser && SSHBrowser.shared.preferences().sshLinks)
+    let codex = m.codexFound
+    m.codexFound = true
+    for size in [SettingsRootView.minimumSize, SettingsRootView.defaultSize] {
+        let width = size.width - SettingsRootView.sidebarWidth
+        for tab in SettingsTab.allCases {
+            let probe = SettingsRowProbe()
+            // Tall, so rows below the fold are laid out too.
+            let v = NSHostingView(rootView: SettingsDetailView(tab: tab, model: m).environment(\.settingsRowProbe, probe))
+            v.sizingOptions = []
+            let holder = NSWindow(contentRect: NSRect(x: -10000, y: -10000, width: width, height: 3000),
+                                  styleMask: [.borderless], backing: .buffered, defer: false)
+            holder.isReleasedWhenClosed = false
+            holder.contentView = v
+            v.frame = NSRect(x: 0, y: 0, width: width, height: 3000)
+            v.layoutSubtreeIfNeeded()
+            await sleepMs(200)
+            v.layoutSubtreeIfNeeded()
+            let found = Set(probe.rows.keys)
+            // The app icon section marks its header, grid and footer (AppIcon.swift).
+            let twice = probe.rows.filter { $0.key != "appIcon" && $0.value.count != 1 }.map(\.key)
+            let wide = probe.rows.filter { $0.value.values.contains { $0.minX < -0.5 || $0.maxX > width + 0.5 } }.map(\.key)
+            r.check("\(tab.title) at \(Int(size.width)): every row once, inside the column",
+                    found == expected[tab] && twice.isEmpty && wide.isEmpty,
+                    "found \(found.sorted()) twice \(twice) wide \(wide)")
+            holder.contentView = nil
+            await checkSettingsReach(r, m, tab, size)
+        }
+    }
+    m.codexFound = codex
+}
+
+/// The detail column at its real height: scrolled to the end, no row is left below the fold, and on
+/// Agents both lists are laid out tall enough to use.
+@MainActor
+func checkSettingsReach(_ r: Report, _ m: SettingsModel, _ tab: SettingsTab, _ size: NSSize) async {
+    func scrollViews(_ view: NSView) -> [NSScrollView] {
+        ((view as? NSScrollView).map { [$0] } ?? []) + view.subviews.flatMap(scrollViews)
+    }
+    let width = size.width - SettingsRootView.sidebarWidth
+    let probe = SettingsRowProbe()
+    let v = NSHostingView(rootView: SettingsDetailView(tab: tab, model: m).environment(\.settingsRowProbe, probe))
+    v.sizingOptions = []
+    let holder = NSWindow(contentRect: NSRect(x: -10000, y: -10000, width: width, height: size.height),
+                          styleMask: [.borderless], backing: .buffered, defer: false)
+    holder.isReleasedWhenClosed = false
+    holder.contentView = v
+    func settle() async {
+        v.layoutSubtreeIfNeeded()
+        await sleepMs(200)
+        v.layoutSubtreeIfNeeded()
+    }
+    await settle()
+    // Twice: lazy rows built by the first scroll can make the document taller.
+    for _ in 0..<2 {
+        if let outer = scrollViews(v).first, let doc = outer.documentView {
+            doc.scroll(NSPoint(x: 0, y: doc.isFlipped ? doc.bounds.height : 0))
+        }
+        await settle()
+    }
+    let below = probe.rows.filter { $0.value.values.contains { $0.maxY > size.height + 0.5 } }.map(\.key)
+    r.check("\(tab.title) at \(Int(size.width))x\(Int(size.height)): every row reachable by scrolling",
+            !probe.rows.isEmpty && below.isEmpty, "below the fold \(below.sorted())")
+    if tab == .agents {
+        // The manager's list comes first, then the sync list.
+        let lists = scrollViews(v).filter { $0.documentView is NSTableView }.map(\.frame.height)
+        r.check("Agents at \(Int(size.width))x\(Int(size.height)): the manager and sync lists are over 150 pt",
+                lists.count == 2 && lists.allSatisfy { $0 > 150 }, "heights \(lists)")
+        print("INFO  [settings sections] list heights at \(Int(size.width))x\(Int(size.height)): \(lists)")
+    }
+    holder.contentView = nil
+}
+
 /// `--settings-shots D`: each Settings tab and the cmux import sheet, light and dark, offscreen.
 @MainActor
 func runSettingsShots(_ dir: URL) async -> Int32 {
@@ -456,7 +565,7 @@ func runSettingsShots(_ dir: URL) async -> Int32 {
     guard let m = c.settingsModel else { return 1 }
     func render<V: View>(_ view: V, _ name: String, dark: Bool) async {
         let v = NSHostingView(rootView: view)
-        let holder = NSWindow(contentRect: NSRect(x: -10000, y: -10000, width: 640, height: 600), styleMask: [.borderless], backing: .buffered, defer: false)
+        let holder = NSWindow(contentRect: NSRect(x: -10000, y: -10000, width: 900, height: 640), styleMask: [.borderless], backing: .buffered, defer: false)
         holder.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
         holder.contentView = v
         v.layoutSubtreeIfNeeded()
@@ -502,31 +611,26 @@ func runSettingsShots(_ dir: URL) async -> Int32 {
     return 0
 }
 
-/// A tab as the window shows it: the toolbar row of tabs (drawn here: headless can't capture the
-/// real toolbar) over the tab's content.
+/// A section as the window shows it: the list (drawn here) beside the section's view.
 struct SettingsShotFrame: View {
     let tab: SettingsTab
     let model: SettingsModel
     var body: some View {
-        VStack(spacing: 0) {
-            HStack(spacing: 6) {
+        HStack(spacing: 0) {
+            VStack(alignment: .leading, spacing: 4) {
                 ForEach(SettingsTab.allCases, id: \.self) { t in
-                    VStack(spacing: 3) {
-                        Image(systemName: t.symbol).font(.system(size: 17))
-                        Text(t.title).font(.system(size: 11))
-                    }
-                    .foregroundStyle(t == tab ? Color.accentColor : Color.secondary)
-                    .frame(width: 84, height: 50)
-                    .background(RoundedRectangle(cornerRadius: 6).fill(t == tab ? Color.primary.opacity(0.07) : .clear))
+                    Label(t.title, systemImage: t.symbol)
+                        .foregroundStyle(t == tab ? Color.accentColor : Color.primary)
+                        .padding(.horizontal, 8).padding(.vertical, 4)
                 }
+                Spacer()
             }
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 6)
-            .background(Color(nsColor: .windowBackgroundColor))
+            .padding(.top, 12)
+            .frame(width: SettingsRootView.sidebarWidth, alignment: .leading)
             Divider()
-            SettingsTabView(tab: tab, model: model)
+            SettingsDetailView(tab: tab, model: model)
         }
-        .frame(width: SettingsTabView.width)
+        .frame(width: SettingsRootView.defaultSize.width, height: SettingsRootView.defaultSize.height)
         .background(Color(nsColor: .windowBackgroundColor))
     }
 }

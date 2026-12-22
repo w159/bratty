@@ -2,6 +2,29 @@
 
 Changes made in this fork, newest first. Upstream history is in the git log.
 
+## Unreleased
+
+- Settings > Agents: a table at the top compares claude, codex, omp and pi (MCP servers, skills, custom agents, command hooks, plugins), with Copy to and Replace in. Sync also copies custom agents and command hooks, changes a setting in any of the four, and has "Replace existing" (off by default). pi packages (by pi's CLI) and claude, codex and omp marketplaces can be managed.
+- Settings > Agents now changes things: install, uninstall, update, enable and disable plugins (codex plugins have no update; refresh their marketplace); add, edit and remove MCP servers; change single settings; create, copy and remove custom agents; add, update and remove skills; add, copy and remove command hooks. Each change is shown before it runs or is written. Newly installed agents appear without a restart.
+- The hook installer no longer writes a settings file that lives in an osprey checkout.
+- Settings > Browser: "Open links from ssh sessions in lmux, through the host" (on by default). Off, those links follow "Open links in", and a localhost link then means this Mac.
+- Fix: the Sync and agent lists in Settings > Agents keep a usable height in the Settings window.
+- Known limits: ssh inside a local tmux is not detected; tmux sessions on ssh hosts are not shown; lmux adds LMUX_PANE_ID to a running tmux server's update-environment; Microsoft sites open outside lmux.
+- Browser: the globe button moved from the titlebar to each pane's tab strip and opens the tab in that pane.
+- Launcher: the + button and a right-click on empty sidebar space offer New Project, New Coding Agent (claude, codex, omp, pi; installed only), New Terminal, New SSH Host, and tmux sessions no workspace owns.
+- Settings: a window with a section list, including new Browser and Agents sections.
+- Links clicked in an ssh pane open in an lmux browser tab that goes through that host, including its localhost, over the pane's existing connection. Setting "Send a host tab's traffic through the host"; off, only localhost links use the host.
+- Host tabs: a page or redirect asks before a new localhost port is forwarded, and WebRTC peer connections are off.
+- Microsoft sign-in and Microsoft 365 links always open outside lmux; new settings for where other links open and for more sites that never open in lmux.
+- "Open in Edge" and "Open in ego lite" in the browser tab's menus and the View menu.
+- Added: the sidebar shows a workspace's tmux sessions ("tmux: 2 sessions, 5 panes, 1 done"), with Watch (read-only) and Attach. Watch keeps the window size while another client is attached; as the only client it resizes the window to the watching pane. Setting "Show tmux sessions", on by default.
+- Changed: lmux adds LMUX_PANE_ID to the update-environment option of running tmux servers.
+- Claude Code hooks now include Interrupt, PreCompact, PostCompact and PostModelSwitch; Codex hooks include PreCompact and PostCompact.
+- lmux offers to update installed hooks when a release listens to more events.
+- Install lmux Skill (Claude Code, Codex) and Install pi Extension, each with uninstall.
+- The sidebar shows "compacting" while an agent compacts its context.
+- Browser extensions (Apple WKWebExtension), off by default: install from a folder or zip with consent, on/off and Remove in Settings.
+
 ## 0.4.0 (2026-12-21)
 
 - Remote files: an image opens as a read-only picture in the editor tab (decoded by ImageIO, 25 MB and 4096 pixel limits, first frame only, no SVG or PDF) instead of "not a UTF-8 text file"; the markdown preview shows images that are paths on the same host (12 per document, never a URL); `lmux-apptest --images` checks that Kitty graphics draw in a pane and survive the idle release (iTerm2 and Sixel images remain unsupported).

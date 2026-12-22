@@ -216,6 +216,8 @@ func runRealWindow() async -> Int32 {
                                      y: root.cluster.bounds.midY))
     }
     let nWS = c.model.workspaces.count
+    // + opens the launcher menu; choose New Terminal instead of popping it up.
+    RowMenu.present = { $0.performActionForItem(at: $0.indexOfItem(withTitle: "New Terminal")) }
     rw.steps.append("click +")
     await rw.click(buttonPoint(2), settle: 600)
     r.check("+ (clicked) adds a workspace", c.model.workspaces.count == nWS + 1, "\(c.model.workspaces.count)")

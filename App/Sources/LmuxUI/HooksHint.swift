@@ -92,7 +92,7 @@ extension LmuxController {
         let dir = URL(fileURLWithPath: settingsPath).deletingLastPathComponent()
         func runs(on d: URL) -> Bool { FileManager.default.fileExists(atPath: d.appendingPathComponent("sessions/\(claudePID).json").path) }
         let own = candidates.first { $0.standardizedFileURL != dir.standardizedFileURL && runs(on: $0) }
-        let installed = HookInstaller.isComplete(settingsPath: settingsPath)
+        let installed = (try? HookInstaller.status(of: HookInstaller.read(settingsPath)))?.installedEvents.isEmpty == false
         guard installed || own != nil else {
             return HooksHint(kind: .notInstalled,
                              detail: "If you use CLAUDE_CONFIG_DIR, install the hooks there: lmux → Install Claude Code Hooks…",

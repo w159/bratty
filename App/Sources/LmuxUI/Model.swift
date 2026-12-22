@@ -268,6 +268,7 @@ public final class Pane: Identifiable {
 
     /// Line 2 while running: waiting for a usage limit, else the quiet hint, else the last tool.
     var runningDetail: String? {
+        if agent.compacting { return "compacting" }
         if let r = agent.usageLimitResets { return "waiting for usage limit · resets \(r)" }
         if let m = quietMinutes { return "no output for \(m)m" }
         return lastTool

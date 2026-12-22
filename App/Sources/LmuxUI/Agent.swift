@@ -158,6 +158,8 @@ extension LmuxController {
             if pane.alertDetail != nil { pane.alertDetail = nil }
         }
 
+        if e.kind == .postModelSwitch, !e.isSubagent, let m = e.model, pane.model != m { pane.model = m }
+
         // A codex that reports its own state (OSC 7501) has it from there: hooks only bring the
         // text of its alerts (and a late one fills in the row's detail, without a second alert).
         if e.agent == .codex, pane.codexReport != nil {
@@ -170,6 +172,8 @@ extension LmuxController {
             case .permissionRequest:
                 pane.codexAsk = e.toolName.map { "Permission: \($0)" }
                 if pane.needsInput, pane.alertDetail == Self.describe(.permission) { pane.alertDetail = pane.codexAsk }
+            case .preCompact, .postCompact:
+                pane.agent.compacting = e.kind == .preCompact
             case .subagentStart, .subagentStop:
                 // The count only (subagent events never change the state).
                 var agent = pane.agent

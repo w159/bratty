@@ -37,6 +37,7 @@ extension LmuxController {
         add(appMenu, "Uninstall Claude Code Hooks…", #selector(uninstallHooksMenu(_:)))
         add(appMenu, "Install Codex Hooks…", #selector(installCodexHooksMenu(_:)))
         add(appMenu, "Uninstall Codex Hooks…", #selector(uninstallCodexHooksMenu(_:)))
+        for entry in SkillSetup.menuEntries() { add(appMenu, entry.title, entry.action) }
         appMenu.addItem(.separator())
         add(appMenu, "Clear Browsing Data…", #selector(menuClearBrowsingData(_:)))
         secureInputMenuItem = add(appMenu, "Secure Keyboard Entry", #selector(menuToggleSecureInput(_:)))
@@ -108,6 +109,9 @@ extension LmuxController {
         add(view, "Jump to Latest Unread", #selector(menuLatestUnread(_:)), fallback: ("u", [.command, .shift]), id: "jumpToUnread")
         add(view, "Show Notifications", #selector(menuShowNotifications(_:)), id: "showNotifications")
         add(view, "Jump to Agent That Needs You", #selector(menuNextNeedsInput(_:)), fallback: ("j", [.command, .shift]))
+        view.addItem(.separator())
+        add(view, "Open in Edge", #selector(menuOpenInEdge(_:))).isHidden = !SSHBrowser.isInstalled(SSHBrowser.edgeID)
+        add(view, "Open in ego lite", #selector(menuOpenInEgoLite(_:))).isHidden = !SSHBrowser.isInstalled(SSHBrowser.egoLiteID)
         viewItem.submenu = view
         main.addItem(viewItem)
 

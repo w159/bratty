@@ -15,7 +15,7 @@ private typealias T = LmuxTokens
 //   ⌘R / ⌥⌘T                 rename the tab / close the other tabs
 //   in the strip: click selects, double-click zooms, middle-click / × closes, drag reorders (onto
 //   another pane: into its strip, or its edge splits it), right-click for the rest; on the empty
-//   part a double-click opens a tab; the buttons on the right: new tab, split right, split down.
+//   part a double-click opens a tab; the buttons on the right: new tab, split right, split down, browser.
 
 extension LmuxController {
     /// The `ssh` line a new tab or split asked for from `source` types (`sshFollowNewTabs`): `source`'s own
@@ -380,6 +380,9 @@ extension LmuxController {
         }
         add("Fork Session", enabled: tab.content == nil && Self.forkCommand(tab) != nil) { [weak self] in self?.forkSession(tab) }
         menu.addItem(.separator())
+        if let browser = tab.content as? BrowserTab {
+            for choice in browser.externalChoices { add(choice.title) { choice.run() } }
+        }
         if ws.isSplit || ws.isZoomed {
             add(ws.isZoomed ? "Exit Zoom" : "Zoom Pane") { [weak self] in self?.toggleZoom(for: tab) }
         }
@@ -514,7 +517,11 @@ public final class TabStripView: NSView {
     // The buttons lane: Bonsplit's split buttons (12 pt symbols, 4 pt apart, 6 / 8 pt padding).
     private static let buttonWidth: CGFloat = 18
     private static let buttonGap: CGFloat = 4
-    static var laneWidth: CGFloat { 6 + 3 * buttonWidth + 2 * buttonGap + 8 }
+    static var laneWidth: CGFloat { 6 + CGFloat(buttons.count) * (buttonWidth + buttonGap) - buttonGap + 8 }
+    private static let buttons = [
+        (symbol: "terminal", label: "New Terminal Tab"), (symbol: "square.split.2x1", label: "Split Right"),
+        (symbol: "square.split.1x2", label: "Split Down"), (symbol: "globe", label: "New Browser Tab"),
+    ]
 
     weak var node: SplitNode?
     weak var controller: LmuxController?
@@ -624,7 +631,7 @@ public final class TabStripView: NSView {
         return NSRect(x: c.minX - 2 - Self.slot, y: c.minY, width: Self.slot, height: Self.slot)
     }
 
-    /// The buttons on the right: 0 new tab, 1 split right, 2 split down.
+    /// The buttons on the right: 0 new tab, 1 split right, 2 split down, 3 browser.
     func buttonRect(_ b: Int) -> NSRect {
         let x = bounds.width - Self.laneWidth + 6 + CGFloat(b) * (Self.buttonWidth + Self.buttonGap)
         return NSRect(x: x, y: 0, width: Self.buttonWidth, height: bounds.height)
@@ -635,7 +642,7 @@ public final class TabStripView: NSView {
         return items.indices.first { tabRect($0).minX <= p.x && p.x < tabRect($0).maxX }
     }
 
-    func button(at p: NSPoint) -> Int? { (0..<3).first { buttonRect($0).contains(p) } }
+    func button(at p: NSPoint) -> Int? { Self.buttons.indices.first { buttonRect($0).contains(p) } }
 
     /// Where a tab dropped at `x` goes: before the tab whose middle is right of `x`.
     func insertionIndex(at x: CGFloat) -> Int {
@@ -746,8 +753,8 @@ public final class TabStripView: NSView {
             let sz = ModeBadge.size(b)
             ModeBadge.draw(b, in: NSRect(x: tabsWidth + 4, y: (bounds.height - sz.height) / 2, width: sz.width, height: sz.height))
         }
-        for (b, name) in ["terminal", "square.split.2x1", "square.split.1x2"].enumerated() {
-            symbol(name, 12, b == hoveredButton ? active : inactive, in: buttonRect(b), weight: .regular)
+        for (b, button) in Self.buttons.enumerated() {
+            symbol(button.symbol, 12, b == hoveredButton ? active : inactive, in: buttonRect(b), weight: .regular)
         }
     }
 
@@ -769,7 +776,7 @@ public final class TabStripView: NSView {
         hovered = i
         hoveredButton = b
         // lmux: an editor tab says which file on which host.
-        toolTip = i.flatMap { items.indices.contains($0) ? items[$0].toolTip : nil }
+        toolTip = b.map { Self.buttons[$0].label } ?? i.flatMap { items.indices.contains($0) ? items[$0].toolTip : nil }
         needsDisplay = true
     }
 
@@ -813,8 +820,25 @@ public final class TabStripView: NSView {
         switch b {
         case 0: c.newTab(shown)
         case 1: c.split(shown, .right)
-        default: c.split(shown, .down)
+        case 2: c.split(shown, .down)
+        default: c.openBrowserTab(in: shown)
         }
+    }
+
+    // MARK: Accessibility (the buttons are drawn: one element each)
+
+    private lazy var buttonElements: [StripButton] = Self.buttons.enumerated().map { b, button in
+        let e = StripButton()
+        e.setAccessibilityRole(.button)
+        e.setAccessibilityLabel(button.label)
+        e.setAccessibilityParent(self)
+        e.press = { [weak self] in MainActor.assumeIsolated { self?.pressButton(b) } }
+        return e
+    }
+
+    public override func accessibilityChildren() -> [Any]? {
+        for (b, e) in buttonElements.enumerated() { e.setAccessibilityFrameInParentSpace(buttonRect(b)) }
+        return buttonElements
     }
 
     public override func mouseDragged(with event: NSEvent) {
@@ -872,5 +896,13 @@ public final class TabStripView: NSView {
     public override func menu(for event: NSEvent) -> NSMenu? {
         guard let i = index(at: convert(event.locationInWindow, from: nil)), let t = tab(i) else { return nil }
         return controller?.tabMenu(for: t)
+    }
+}
+
+final class StripButton: NSAccessibilityElement {
+    var press: () -> Void = {}
+    override func accessibilityPerformPress() -> Bool {
+        press()
+        return true
     }
 }

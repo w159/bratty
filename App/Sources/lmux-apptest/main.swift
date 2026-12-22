@@ -30,6 +30,10 @@
 //   lmux-apptest --codex         Codex CLI: a fake codex sends real payloads through lmux-hook (temp CODEX_HOME);
 //                                --codex-restore checks the saved Codex pane comes back with codex resume
 //   lmux-apptest --agents        any program's own status (OSC 7501 app=), lmux wait, lmux list --json
+//   lmux-apptest --agent-manager the agent inventory (fixtures); --agent-sync: syncing it
+//   lmux-apptest --browser-ssh   links from ssh panes, through the host (a fake ssh)
+//   lmux-apptest --tmux          tmux sessions per workspace, on a private test server
+//   lmux-apptest --web-extensions   web extensions in browser tabs
 //   lmux-apptest --gpu-idle      idle surfaces release / rebuild GPU resources (scripts/ghostty.patch) under stress
 //   lmux-apptest --images        a Kitty graphics image draws in a pane, answers the query, survives the idle release
 //   lmux-apptest --codex-real    the real Codex CLI against a mock model (App/scripts/codexreal.sh), then --codex-real-restore
@@ -104,6 +108,16 @@ final class Delegate: NSObject, NSApplicationDelegate {
                 code = await runCodexRestore()
             } else if args.contains("--agents") {
                 code = await runAgents()
+            } else if args.contains("--agent-manager") {
+                code = await runAgentManager()
+            } else if args.contains("--agent-sync") {
+                code = await runAgentSync()
+            } else if args.contains("--tmux") {
+                code = await runTmux()
+            } else if args.contains("--web-extensions") {
+                code = await runWebExtensions()
+            } else if args.contains("--browser-ssh") {
+                code = await runSSHBrowser()
             } else if args.contains("--codex") {
                 code = await runCodex()
             } else if args.contains("--e2e-bench") {
@@ -226,13 +240,13 @@ final class Delegate: NSObject, NSApplicationDelegate {
 
 /// Every dispatched mode, for the unknown-flag message. Keep in step with the chain above.
 let modeNames = """
-    --agents --attention --bell --bell-shots --big --browser --browser-shots --cmux-real --codex --codex-real \
+    --agent-manager --agent-sync --agents --attention --bell --bell-shots --big --browser --browser-shots --browser-ssh --cmux-real --codex --codex-real \
     --codex-real-restore --codex-restore --command-finished --compat --context-fill --contrast --contrast-cost --contrast-matrix --e2e --e2e-bench \
     --e2e-hover --e2e-running --editor-shots --esc-idle --feedback-shots --gpu-idle --hero --icon-build --icon-shots --images \
     --latency --new-workspace-dir --new-workspace-dir-restore --newuser --pane-tabs --pane-tabs-restore --parity \
     --polish-shots --power --readme --readme-light --real-window --regressions --remote-files-shots --restore --rewind \
     --row-shots --screenshots --scrollback --scrollback-restore --security --settings --settings-shots --sidebar \
-    --ssh-editor --ssh-files --ssh-files-ui --ssh-follow --status-extras --status-extras-shots --titlebar --updater \
+    --ssh-editor --ssh-files --ssh-files-ui --ssh-follow --status-extras --status-extras-shots --titlebar --tmux --updater --web-extensions \
     --zoom-clear-reorder (no flag: the main pass)
     """
 

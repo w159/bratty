@@ -253,6 +253,31 @@ public final class LmuxController: NSObject, NSWindowDelegate {
 
     // MARK: - Startup
 
+    /// tmux sessions per workspace (sidebar line, launcher menu).
+    let tmux = TmuxMonitor()
+
+    func syncTmux() { tmux.sync(shown: windowShown, relaxed: powerState.relaxed, enabled: settings.tmuxVisibility) }
+
+    /// Terminal links, host browser tabs and tmux ask this controller.
+    private func wireLinksAndTmux() {
+        SSHBrowser.shared.preferences = { [weak self] in
+            guard let s = self?.settings else { return LinkPreferences() }
+            return LinkPreferences(openLinksIn: LinkTarget(rawValue: s.openLinksIn) ?? .system,
+                                   sshLinks: s.sshLinksInBrowser, externalSites: s.externalSites,
+                                   proxy: s.sshBrowserProxy)
+        }
+        SSHBrowser.shared.openTab = { [weak self] pane, store, badge in
+            let browser = BrowserTab(dataStore: store ?? .default(), via: badge)
+            guard self?.showBrowser(browser, in: pane) != nil else {
+                browser.didClose()
+                return nil
+            }
+            return browser
+        }
+        installLinkRouting()
+        tmux.workspaceOf = { [weak self] id in self?.pane(id: id)?.workspace?.id }
+    }
+
     /// Another lmux answered on the control socket at `start()`: nothing was started (the caller
     /// hands off to it and exits).
     public private(set) var alreadyRunning = false
@@ -280,6 +305,7 @@ public final class LmuxController: NSObject, NSWindowDelegate {
         RemoteEditor.removeLeftovers(in: paths.stateDir)
         SplitNode.stripWithOneTab = settings.tabBarWithOneTab
         buildWindow(frame: windowFrame)
+        wireLinksAndTmux()
         loadRetiredPaneTokens()
         startHookServer()
         if !restoreLayout(), openingDirectories.isEmpty { newWorkspace() }
@@ -323,11 +349,14 @@ public final class LmuxController: NSObject, NSWindowDelegate {
         guard !didShutdown else { return }
         didShutdown = true
         rowTick?.cancel()
+        tmux.stop()
         saveScrollback()
         saveNow()
         hookServer?.stop()
         controlServer?.stop()
         retirePaneTokens(paneIDByToken.filter { pane(id: $0.value)?.ranCodex == true }.map { ($0.key, $0.value) })
+        // Before the panes: the ssh masters die with them.
+        SSHBrowser.shared.shutdown()
         for p in model.workspaces.flatMap(\.panes) {
             let fg = p.surface.foregroundPID
             if fg > 0 { killpg(fg, SIGHUP) }
@@ -497,6 +526,7 @@ public final class LmuxController: NSObject, NSWindowDelegate {
     func setContextWarnAt(_ tokens: Int) { settings.contextWarnAt = tokens; Pane.contextWarnAt = tokens }
 
     func syncRowTick() {
+        syncTmux()
         guard windowShown else { rowTick?.cancel(); rowTick = nil; return }
         // Relaxed (Low Power Mode, hot, app in the background): every 5 s, 1 s leeway.
         let relaxed = powerState.relaxed

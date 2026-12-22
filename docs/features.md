@@ -40,6 +40,10 @@ Changed your mind? **Undo Import** (in the sheet, and as **lmux → Undo cmux Im
 - Your `~/.config/ghostty/config` is read, and a `keybind` there wins over lmux's defaults.
 - Unplug or rearrange displays and the window comes back onto a screen, keeping its size when it fits.
 
+The + button and a right-click on empty sidebar space open the launcher: New Project, New Coding Agent (those installed), New Terminal, New SSH Host, and tmux sessions no workspace owns.
+
+tmux: sessions started from a pane are listed under its workspace, with Watch (read-only) and Attach; others are under "Other tmux Sessions". Watch keeps the window size while another client is attached; when it is the only client, tmux resizes the window to the watching pane. TMUX_TMPDIR is not changed, so `tmux ls` works as before. lmux adds LMUX_PANE_ID to the update-environment option of running tmux servers; Settings > Panes & Tabs turns the listing off. Limit: tmux on ssh hosts is not shown.
+
 ## Tabs
 
 Every pane has a tab bar, and each tab is its own terminal. It looks and works like cmux's.
@@ -70,6 +74,10 @@ Every pane has a tab bar, and each tab is its own terminal. It looks and works l
 - A row that's been done or waiting for three minutes while you looked elsewhere breathes (its check dims and brightens with a soft accent glow behind it) until you come back. Pick the delay or turn it off in Settings; with Reduce Motion on it gets a still ring instead.
 - If a hook gets missed, a row's **Clear Status** (right-click, works on a multi-selection too) resets its badge and ring to idle by hand, without touching the agent process; the next hook event updates it normally again.
 - If a `claude` has been running in a pane for about ten seconds and lmux has heard no hook from it, that pane gets one calm card saying so, with the likely reason and a button: the hooks aren't installed, they're in `~/.claude` while this `claude` uses another `CLAUDE_CONFIG_DIR` (**Install There…** or **Choose Folder…**), or this `claude` started before you installed them (restart it). Once a hook arrives from a pane, it never asks again.
+
+omp and pi report status in the sidebar (omp built in; pi through lmux's extension). "compacting" shows while an agent compacts its context. The lmux skill and the pi extension install with one click from the lmux menu or Settings > Agents; a file lmux did not write is never overwritten.
+
+Settings > Agents also lists, per agent, the user-level settings keys, MCP servers, plugins, agents, skills and hook events. Secret values are not shown, key names only. osprey-managed items are read-only.
 
 ## Undo for the wrong session
 
@@ -147,10 +155,18 @@ The hooks go in `~/.codex/hooks.json` (or `$CODEX_HOME/hooks.json`), and Codex a
 
 ## Browser tab
 
-- The globe button in the titlebar, or **New Browser Tab** (`⌥⌘B`), opens a browser tab in the focused pane's tab strip. It uses the system WebKit engine; it does not share sign-ins or bookmarks with any other browser.
+- The globe button on a pane's tab strip opens a browser tab in that pane; **New Browser Tab** (`⌥⌘B`) opens one in the focused pane. It uses the system WebKit engine; it does not share sign-ins or bookmarks with any other browser.
 - Type an address or a search in the address field (`⌘L`). `⌘R` reloads; `⌘[` and `⌘]` go back and forward.
 - Only `http` and `https` pages load. `http://localhost` works for local dev servers; other plain `http` sites are subject to App Transport Security. Camera and microphone requests are denied. Downloads are not supported yet.
 - **Clear Browsing Data…** removes all cookies and site data. Browser tabs are not restored after a relaunch.
+
+A link clicked in an ssh pane opens in an lmux tab marked "via <host>", whatever "Open links in" says, that reaches the network and the host's localhost through the pane's existing connection. Each host has its own cookies; forwards end with the last tab and at quit. While a host tab is open, other programs on this Mac can use the same connection. In Settings > Browser, turning off "Send a host tab's traffic through the host" limits this to localhost links, and turning off "Open links from ssh sessions in lmux, through the host" makes these links follow "Open links in" like any other (a localhost link then means this Mac). Limit: ssh run inside a local tmux is not detected, so its links are treated as local. A page or redirect that goes to a localhost port not yet forwarded asks first (default: don't forward); this includes pages served by the host. WebRTC peer connections are off in host tabs, so sites that need them (calls, for example) do not work there; open those in another browser.
+
+Microsoft sign-in and Microsoft 365 links, and sites you add, always open outside lmux. "Open in Edge" and "Open in ego lite" are in the tab's menus and the View menu.
+
+### Browser extensions
+
+Off by default (Settings > Browser). Install from a folder or .zip; lmux keeps its own copy and shows the name, permissions and sites before installing. Later permission requests ask, and the default is no. Extension actions are in the browser tab's "..." menu. No Chrome Web Store download, no .crx, no native messaging. Some Chrome extensions will not work. An extension can read the pages it is allowed on. Turning the main switch on or off applies to new browser tabs.
 
 ## Updates
 
@@ -158,6 +174,43 @@ lmux runs on Apple silicon with macOS 26 or later; on any other architecture it 
 
 - **lmux, Check for Updates…** looks at the latest release of `w159/lmux` on GitHub. lmux contacts the network only when you choose it; there is no background check.
 - Before installing, lmux checks the download's SHA-256, its code signature, and that it is signed by the same Developer ID team as the running app and is a newer version. A build without a Developer ID signature (a local dev build) cannot update itself and offers the release page instead.
+
+## Managing agents
+
+Settings > Agents starts with one table of what claude, codex, omp and pi have at user level: a row per MCP server, skill, custom agent, command hook and plugin, a column per agent (present, missing, differs, not possible). Filter by kind or show only differences. A row's menu copies the item to an agent that lacks it, or replaces a different copy. Plugin rows only show where each is installed: plugins do not convert between agents.
+
+Below it, the per-agent list manages plugins, MCP servers, settings, custom agents, skills and command hooks. Listing marketplaces runs at once (it is read only). Everything else shows the command or the file edit first; nothing runs or is written until you confirm. While a change is applied, the table, the list and Sync are off, and all three read the files again afterwards. A copy or replacement that lands outside the agent's folder (through a link) asks a second time. Adding or copying an MCP server means the target agent starts it by itself at its next start.
+
+- **Marketplaces** (claude, codex, omp): list, add, remove, refresh. codex has no plugin update; **Update...** offers to refresh its marketplaces.
+- **pi packages**: list (from `packages` in pi's settings.json), install, remove and update all, by pi's own commands. A package runs code: review its source first. The buttons are off when pi is not installed.
+- **omp and pi hooks** are TypeScript files; lmux only opens their extensions folder.
+- **pi and MCP**: pi reads `mcp.json` with its built-in MCP support (turned off by `-builtin:mcp` in its settings).
+
+Limits:
+
+- Items managed by osprey are read-only.
+- A setting that looks like a secret or loosens permissions is not edited; open the file instead.
+- The table compares a server's command, URL and on/off state, a skill's files, an agent's name, description and prompt, and a hook's event, matcher and command. Env and header values are not compared, and lmux's own hooks are not listed.
+- A server that differs only in being disabled has no Replace.
+- A hook command that may hold a secret is shown as "(hidden: may hold a secret)" and is not copied or added; have the command read the value from a file or the keychain. This errs on the side of hiding (any `-H` header, for one).
+- Replacing a custom agent lists what the replaced one loses, such as its tool or sandbox limits.
+- For claude and codex, editing an MCP server removes it and adds it again. It is refused when env variables, headers or other fields would be lost; if the add fails, the server is put back as it was. Before a removal lmux checks that the server is still the one previewed and keeps the first original of the file, plus one rolling copy (`.previous`) of the version just before the latest removal or edit.
+- For omp and pi, the command or URL of a server with env variables, headers or a bearer setting is not changed (they would go to the new address); open the file.
+
+## Syncing agents
+
+Settings > Agents, **Sync** copies MCP servers, skills, custom agents and command hooks (claude and codex) from one agent to others, and can change one setting in each target. **Preview** lists every step and everything that will not carry over. Nothing runs or is written until you press **Apply...** and confirm.
+
+Limits:
+
+- Values of env variables and headers are never copied; the preview names the ones to set yourself. A server whose URL or arguments look like they hold a secret is not copied.
+- An existing server, skill or custom agent with the same name is left alone unless **Replace existing** is on (off by default). A server is then replaced by the edit above; the old skill or agent goes to the Trash. A skill that an agent only reads from another agent's folder is not replaced from there.
+- Plugins are not converted.
+- One setting can be changed per run, in claude, codex, omp or pi; setting it overwrites the old value.
+- One file is edited once per run: if two changes need the same file, the preview says which to run again after Apply.
+- Files managed by osprey are not touched. A skill with a link that leads outside its folder is not copied.
+- Skill removal moves folders to the Trash.
+- Apply stops at the first failure; steps already done are not undone, except that a replacement that fails puts the old copy back from the Trash (or says it is in the Trash). When lmux edits a file itself, it keeps the first original in `sync-pristine` (in lmux's Application Support folder). From the second change on, it also writes the version just before that change to one rolling `.previous` file beside it (readable only by you).
 
 ## Settings
 

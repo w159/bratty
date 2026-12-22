@@ -2,17 +2,19 @@
 name: lmux
 description: Drive the lmux terminal from inside one of its panes. Hand a task to another agent (Codex, Claude Code, any CLI) in a new background workspace, wait for it to finish or need the user, read its reply, post a notification, or open a tab. Use only when $LMUX_PANE_ID is set. Not for editing files, running tests in your own shell, or any terminal that is not lmux.
 ---
+<!-- lmux-managed -->
 
 # lmux
 
 First run `[ -n "$LMUX_PANE_ID" ]`. If it is empty you are not in lmux: say so and stop.
-`lmux` is on `PATH`. Reference: docs/agents.md in the lmux repository (https://github.com/w159/lmux).
+`lmux` is on `PATH`; `lmux --help` lists the commands, `lmux --version` prints the version.
+Reference: docs/agents.md in the lmux repository (https://github.com/w159/lmux).
 
 ## Commands
 
 - `lmux new-workspace --background --cwd DIR --cmd "CMD"` prints `workspace <id> pane <id>`.
   Always pass `--background`. Put the other agent's whole task in CMD: from inside a pane,
-  `lmux send` only types into your own pane.
+  `lmux send` only types into your own pane unless the user turned on `allowCrossPaneSend`.
 - `lmux new-tab [--pane ID] [--cmd CMD] [--background]`: a local-shell tab, same output.
 - `lmux list --json --pane ID`: only that pane's row. Use it, not a full `list`, to check one pane.
   Fields: `id`, `state` (`idle`, `running`, `needs input`, `done`, `failed`), `agent`, `session`,
@@ -53,3 +55,5 @@ lmux wait "$pane" --until done --timeout 1800 --max-chars 2000; echo "exit $?"
 - Exit 1 or 2: report it, do not retry blindly. A wait whose target never changes state never ends.
 - Do not close or type into panes you did not open.
 - Other programs report status by printing OSC 7501; this skill does not need it.
+- omp and pi show `running` and `done` that way (omp by itself, pi with lmux's extension), so `lmux wait`
+  works on them. They have no session in lmux, so do not count on `reply` or `turns`: have them write a file.

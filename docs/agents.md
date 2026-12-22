@@ -6,6 +6,10 @@ Any agent can also show its status in the sidebar with one escape sequence.
 
 For Claude Code there's a ready-made skill: copy [`skills/lmux`](../skills/lmux) to
 `~/.claude/skills/lmux`, and Claude uses `lmux` when you ask it to hand work to another agent.
+Or let lmux do it: **lmux → Install lmux Skill for Claude Code…** (`~/.claude/skills/lmux`, or under
+`CLAUDE_CONFIG_DIR`) and **Install lmux Skill for Codex…** (`~/.agents/skills/lmux`). Each shows the
+file first, never overwrites or removes one without lmux's `lmux-managed` line, and asks again with
+the real path when a symlink leads outside that config folder.
 The repository root also works as a Claude Code plugin (`.claude-plugin/plugin.json`, skill in `skills/lmux`).
 
 ## The commands
@@ -212,9 +216,25 @@ esac
 ```
 
 If Codex stops to ask for an approval instead, a plain `lmux wait "$pane"` returns `needs input`
-(the user answers it in that pane; `lmux send` from Claude's pane can't). For a short answer,
+(the user answers it in that pane; `lmux send` from Claude's pane can't without `allowCrossPaneSend`). For a short answer,
 `lmux wait "$pane" --until done --json` has Codex's last reply in `.reply` when its hooks are
 installed; a file, as above, is the sure way to get a long one.
+
+## Hook events
+
+lmux's Claude Code hooks also listen to `Interrupt` (the pane goes idle), `PreCompact` and
+`PostCompact` (the running row says "compacting") and `PostModelSwitch` (the model label). Its Codex
+hooks also listen to `PreCompact` and `PostCompact`; Codex asks you to trust new hooks once. When a
+release listens to more events than your installed hooks send, lmux offers the update once.
+
+## omp and pi
+
+- **omp** prints OSC 7501 itself (`app=omp`; its `terminal.programStatus` setting, on by default):
+  nothing to install.
+- **pi**: **lmux → Install pi Extension…** writes `~/.pi/agent/extensions/lmux.ts`, which reports
+  `working`, `done` and `clear` (`app=pi`). It reports no "needs you". Uninstall it from the same menu.
+
+Both are status only, as below.
 
 ## Any agent: OSC 7501
 

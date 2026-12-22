@@ -350,17 +350,17 @@ public enum UntrustedURLAlert {
     public static var testHook: ((UntrustedURLPrompt) -> Bool)?
 
     /// Apply the policy to `value` (terminal output: OSC 8 or a ⌘-clicked link).
-    static func open(_ value: String, window: NSWindow?, label: String? = nil) {
+    static func open(_ value: String, window: NSWindow?, label: String? = nil, from view: NSView? = nil) {
         let target = UntrustedURL(value)
         switch target.decision {
         case .allow(let url):
             if let shown = UntrustedURL.misleadingLabel(label, target: url) {
-                ask(.mismatch(url: url, display: target.displayString, label: shown), window: window) {
-                    GhosttyRuntime.openURL(url)
+                ask(.mismatch(url: url, display: target.displayString, label: shown), window: window) { [weak view] in
+                    GhosttyRuntime.open(url, from: view)
                 }
                 return
             }
-            GhosttyRuntime.openURL(url)
+            GhosttyRuntime.open(url, from: view)
         case .confirm(let url):
             let handler = NSWorkspace.shared.urlForApplication(toOpen: url)
                 .map { "\u{201c}\($0.deletingPathExtension().lastPathComponent)\u{201d}" }

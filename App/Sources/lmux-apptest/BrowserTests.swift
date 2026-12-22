@@ -108,14 +108,23 @@ func runBrowser() async -> Int32 {
             plist.contains("<key>NSAppTransportSecurity</key><dict><key>NSAllowsLocalNetworking</key><true/></dict>")
                 && !plist.contains("NSAllowsArbitraryLoads"))
 
-    // The titlebar globe.
+    // The globe on a pane's tab strip opens in THAT pane, not the focused one.
     let bs = LmuxTokens.Layout.titlebarButtonSize
-    await click(c.root.cluster, at: NSPoint(x: bs / 2 + 3 * (bs + 2), y: c.root.cluster.bounds.midY))
+    r.check("the titlebar has three buttons (no globe)", TitlebarCluster.width == 3 * bs + 4)
+    guard let other = c.split(terminal, .right) else { r.check("split", false); return finish(r, c) }
+    _ = await sinks.waitReady(other.id)
+    c.root.layoutSubtreeIfNeeded()
+    let strip = terminal.view.tabStrip!
+    strip.layoutSubtreeIfNeeded()
+    await click(strip, at: NSPoint(x: strip.buttonRect(3).midX, y: strip.bounds.midY))
     _ = await waitFor { !c.contentPanes.isEmpty }
     await sleepMs(200)
-    r.check("the globe button opens one browser tab in the focused pane",
-            c.contentPanes.count == 1 && ws.focusedPane === c.contentPanes.first && ws.root.find(terminal)?.tabs.count == 2,
+    r.check("the strip's globe opens one browser tab in that (unfocused) pane",
+            c.contentPanes.count == 1 && ws.focusedPane === c.contentPanes.first && ws.root.find(terminal)?.tabs.count == 2
+                && ws.root.find(other)?.tabs.count == 1,
             "\(c.contentPanes.count)")
+    c.closePane(other)
+    c.root.layoutSubtreeIfNeeded()
     guard let tab = c.contentPanes.first, let b = browser(tab), let web = b.webView else {
         r.check("there is a browser tab", false)
         return finish(r, c)

@@ -67,6 +67,23 @@ let foreignSettings = """
 @Suite struct InstallerTests {
     let hookPath = "/Applications/lmux.app/Contents/MacOS/lmux-hook"
 
+    @Test func ospreyCheckoutIsNotWritten() throws {
+        let dir = TestTemp.dir("lmux-osprey")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let settings = dir.appendingPathComponent("repo/settings.json")
+        try FileManager.default.createDirectory(at: settings.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try "{}".write(to: settings, atomically: false, encoding: .utf8)
+        let link = dir.appendingPathComponent("settings.json")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: settings)
+        let planned = try HookInstaller.planInstall(settingsPath: link.path, hookPath: hookPath)
+        try "{}".write(to: dir.appendingPathComponent("repo/osprey.json"), atomically: false, encoding: .utf8)
+        #expect(throws: HookInstaller.InstallError.self) {
+            try HookInstaller.planInstall(settingsPath: link.path, hookPath: hookPath)
+        }
+        #expect(throws: HookInstaller.InstallError.self) { try HookInstaller.apply(planned, pristineDirectory: nil) }
+        #expect(try String(contentsOf: settings, encoding: .utf8) == "{}")
+    }
+
     @Test func renderRoundTripsStringifyFormat() throws {
         // \u001b re-renders as \u001b; everything else is byte-identical.
         #expect(try JSONValue.parse(foreignSettings).render() == foreignSettings)
@@ -96,8 +113,6 @@ let foreignSettings = """
             guard case .array(let a)? = after["hooks"]?[ev] else { Issue.record("missing \(ev)"); continue }
             #expect(a.filter { "\($0)".contains(HookInstaller.marker) }.count == 1)
         }
-        // Foreign-only event untouched.
-        #expect(after["hooks"]?["PreCompact"] == before["hooks"]?["PreCompact"])
         // Full structure: dropping exactly lmux's groups gives the original document back.
         func dropLmux(_ v: JSONValue) -> JSONValue {
             guard case .object(var root) = v, let hi = root.firstIndex(where: { $0.key == "hooks" }),

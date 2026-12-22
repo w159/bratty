@@ -11,6 +11,9 @@ public struct RowMenuGrid {
 }
 
 enum RowMenu {
+    /// Pop a menu up at the pointer (tests replace it: a popped menu blocks).
+    @MainActor static var present: (NSMenu) -> Void = { $0.popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil) }
+
     static func nsMenu(_ items: [RowMenuItem?]) -> NSMenu {
         let menu = NSMenu()
         menu.autoenablesItems = false
@@ -27,6 +30,7 @@ enum RowMenu {
                 ns = ClosureMenuItem(title: item.title, run: item.run)
             }
             ns.state = item.checked ? .on : .off
+            ns.isEnabled = item.enabled
             menu.addItem(ns)
         }
         return menu

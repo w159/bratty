@@ -66,6 +66,9 @@ struct SidebarView: View {
                         .padding(.bottom, T.Spacing.m)
                         .animation(T.Motion.reduceMotion ? nil : .easeOut(duration: T.Motion.selection), value: model.selectedID)
                         .animation(T.Motion.reduceMotion ? nil : .easeOut(duration: T.Motion.selection), value: model.selection)
+                        // Right-click below the rows: the launcher. Behind them, so a row keeps its own menu.
+                        .frame(maxWidth: .infinity, minHeight: viewport.size.height, alignment: .top)
+                        .background(RowContextMenu(items: { controller.launcherMenu() }).accessibilityHidden(true))
                     }
                     .scrollIndicators(.never)
                     .coordinateSpace(name: sidebarRowsSpace)
@@ -78,6 +81,8 @@ struct SidebarView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .environment(\.lmuxMotion, model.pulseMotion)
+        // Ahead of the first menu: which agents are installed.
+        .task { AgentTools.refresh() }
         // The surface (translucent material + Nord tint, or the opaque fallback) is drawn by
         // `SidebarBackdrop` behind this view, full height, titlebar included.
     }
@@ -174,6 +179,7 @@ struct WorkspaceRow: View {
         let detail = ws.sidebarDetail(now: controller.model.clock)
         let title = ws.rowTitle
         let targets = hover ? controller.closeTargets(for: ws).count : 1
+        VStack(alignment: .leading, spacing: 0) {
         WorkspaceRowContent(title: title, accent: ws.accent, state: ws.rowIndicator,
                             detail: detail, unread: ws.unread,
                             selected: selected, inSelection: inSelection, hover: hover,
@@ -227,6 +233,10 @@ struct WorkspaceRow: View {
                 else if controller.model.hoveredRowID == ws.id { controller.model.hoveredRowID = nil }
             }
             .rowContextMenu { controller.rowMenu(for: ws) }
+        // Outside the row's gestures, so its button gets the click.
+        TmuxRow(monitor: controller.tmux, workspaceID: ws.id) { controller.runInSplit($0, from: ws.focusedPane) }
+            .padding(.leading, WorkspaceRowContent.tileSize + T.Spacing.m)
+        }
     }
 
     static func closeLabel(_ title: String) -> String { "Close \(title)" }
@@ -474,7 +484,8 @@ struct WorkspaceRowContent: View {
     private func ageText(_ age: String, warn: Bool) -> Text {
         guard warn, age.hasSuffix(" ctx") else { return Text(verbatim: age) }
         let cut = age.dropLast(4).lastIndex(of: " ").map { age.index(after: $0) } ?? age.startIndex
-        return Text(verbatim: String(age[..<cut])) + Text(verbatim: String(age[cut...])).foregroundStyle(T.Colors.stateFailed.color)
+        let size = Text(verbatim: String(age[cut...])).foregroundStyle(T.Colors.stateFailed.color)
+        return Text("\(Text(verbatim: String(age[..<cut])))\(size)")
     }
 
     private func tile(_ style: RowStyle) -> some View {
@@ -727,13 +738,14 @@ struct TitlebarCluster: View {
                         .allowsHitTesting(false)
                 }
             }
-            IconButton(symbol: "plus", help: "New Workspace (⌘N)") { controller.newWorkspace() }
-            IconButton(symbol: "globe", help: "New Browser Tab (⌥⌘B)") { controller.openBrowserTab() }
+            IconButton(symbol: "plus", help: "New... (⌘N: New Workspace)") {
+                RowMenu.present(RowMenu.nsMenu(controller.launcherMenu()))
+            }
         }
         .frame(height: T.Layout.titlebarButtonSize)
     }
 
-    static let width: CGFloat = 4 * T.Layout.titlebarButtonSize + 3 * 2
+    static let width: CGFloat = 3 * T.Layout.titlebarButtonSize + 2 * 2
 }
 
 struct IconButton: View {

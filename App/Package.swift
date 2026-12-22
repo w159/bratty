@@ -50,7 +50,8 @@ let package = Package(
             dependencies: ["LmuxTerminal", "LmuxTokens", "GhosttyKit",
                            .product(name: "LmuxHooks", package: "Core"),
                            .product(name: "LmuxTranscript", package: "Core"),
-                           .product(name: "LmuxSessions", package: "Core")],
+                           .product(name: "LmuxSessions", package: "Core"),
+                           .product(name: "LmuxAgents", package: "Core")],
             swiftSettings: [.swiftLanguageMode(.v5)]
         ),
         .executableTarget(
@@ -66,7 +67,8 @@ let package = Package(
             dependencies: ["LmuxUI", "LmuxTerminal", "LmuxTokens", "GhosttyKit",
                            .product(name: "LmuxHooks", package: "Core"),
                            .product(name: "LmuxTranscript", package: "Core"),
-                           .product(name: "LmuxSessions", package: "Core")],
+                           .product(name: "LmuxSessions", package: "Core"),
+                           .product(name: "LmuxAgents", package: "Core")],
             swiftSettings: [.swiftLanguageMode(.v5)]
         ),
         .executableTarget(

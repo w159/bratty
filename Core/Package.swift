@@ -8,6 +8,7 @@ let package = Package(
         .library(name: "LmuxTranscript", targets: ["LmuxTranscript"]),
         .library(name: "LmuxHooks", targets: ["LmuxHooks"]),
         .library(name: "LmuxSessions", targets: ["LmuxSessions"]),
+        .library(name: "LmuxAgents", targets: ["LmuxAgents"]),
     ],
     targets: [
         // PrivateFile alone, so lmux-hook (settings.json writes) doesn't link the transcript code.
@@ -20,5 +21,8 @@ let package = Package(
         .testTarget(name: "LmuxHooksTests", dependencies: ["LmuxHooks", "LmuxPrivateFile"]),
         .target(name: "LmuxSessions", dependencies: ["LmuxTranscript"], linkerSettings: [.linkedLibrary("sqlite3")]),
         .testTarget(name: "LmuxSessionsTests", dependencies: ["LmuxSessions"]),
+        // Agent inventory (settings, MCP names, plugins, agents, skills, hook events) and CLI argv.
+        .target(name: "LmuxAgents", dependencies: ["LmuxPrivateFile", "LmuxHooks"]),
+        .testTarget(name: "LmuxAgentsTests", dependencies: ["LmuxAgents"]),
     ]
 )
