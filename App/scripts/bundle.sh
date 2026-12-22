@@ -80,7 +80,7 @@ cat > "$OUT/Contents/Info.plist" <<'PLIST'
 	<key>CFBundleName</key><string>lmux</string>
 	<key>CFBundleDisplayName</key><string>lmux</string>
 	<key>CFBundlePackageType</key><string>APPL</string>
-	<key>CFBundleShortVersionString</key><string>0.4.0</string>
+	<key>CFBundleShortVersionString</key><string>0.5.0</string>
 	<key>CFBundleVersion</key><string>1</string>
 	<key>CFBundleDocumentTypes</key>
 	<array>

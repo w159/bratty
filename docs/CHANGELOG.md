@@ -2,7 +2,7 @@
 
 Changes made in this fork, newest first. Upstream history is in the git log.
 
-## Unreleased
+## 0.5.0 (2026-12-21)
 
 - Settings > Agents: a table at the top compares claude, codex, omp and pi (MCP servers, skills, custom agents, command hooks, plugins), with Copy to and Replace in. Sync also copies custom agents and command hooks, changes a setting in any of the four, and has "Replace existing" (off by default). pi packages (by pi's CLI) and claude, codex and omp marketplaces can be managed.
 - Settings > Agents now changes things: install, uninstall, update, enable and disable plugins (codex plugins have no update; refresh their marketplace); add, edit and remove MCP servers; change single settings; create, copy and remove custom agents; add, update and remove skills; add, copy and remove command hooks. Each change is shown before it runs or is written. Newly installed agents appear without a restart.
