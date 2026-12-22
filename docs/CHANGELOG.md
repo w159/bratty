@@ -2,7 +2,7 @@
 
 Newest first. Versions up to 0.5.0 were released as lmux; earlier history is in the git log.
 
-## 1.0.0 (unreleased)
+## 1.0.0 (2026-12-22)
 
 - The project is now Bratty, an independent app. The app is Bratty.app, the command is `bratty`, the bundle id is `io.github.w159.bratty`, and releases come from `w159/bratty`.
 - lmux 0.5.0 cannot update itself to Bratty: install Bratty once by hand.
