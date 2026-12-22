@@ -2,7 +2,7 @@
 
 Changes made in this fork, newest first. Upstream history is in the git log.
 
-## Unreleased
+## 0.4.0 (2026-12-21)
 
 - Remote files: an image opens as a read-only picture in the editor tab (decoded by ImageIO, 25 MB and 4096 pixel limits, first frame only, no SVG or PDF) instead of "not a UTF-8 text file"; the markdown preview shows images that are paths on the same host (12 per document, never a URL); `lmux-apptest --images` checks that Kitty graphics draw in a pane and survive the idle release (iTerm2 and Sixel images remain unsupported).
 - Build: LmuxTokens, lmux (app entry) and lmux-cli now build in the Swift 6 language mode (`lmux-cli` keeps its exit status in a `Mutex`). LmuxTerminal, LmuxUI, lmux-imetest and lmux-apptest stay on Swift 5 mode (`App/Package.swift`). Compiler warnings in the clean build are fixed where the fix changes no behavior.

@@ -1,5 +1,5 @@
 {
   "name": "lmux",
-  "version": "0.3.3",
+  "version": "0.4.0",
   "description": "Drive the lmux terminal from inside its panes: hand work to another agent in a background workspace, wait for it, read its reply."
 }
