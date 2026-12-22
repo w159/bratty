@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024" role="img" aria-label="Bratty"><title>Bratty</title>
+  <defs><linearGradient id="g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#2E2140"/><stop offset="1" stop-color="#17121F"/></linearGradient></defs>
+  <rect x="100" y="100" width="824" height="824" rx="186" fill="url(#g)"/>
+  <rect x="103" y="103" width="818" height="818" rx="183" fill="none" stroke="#fff" stroke-opacity=".10" stroke-width="6"/>
+  <g transform="translate(0 -34)"><defs><clipPath id="m"><path d="M300 652Q512 772 724 628V900H300Z"/></clipPath></defs>
+  <g clip-path="url(#m)"><g><path d="M520 640H664V764A72 72 0 0 1 520 764Z" fill="#FF3D71"/><path d="M592 700V768" stroke="#C41F50" stroke-width="16" stroke-linecap="round"/></g></g>
+  <path d="M308 312L436 412L308 512" fill="none" stroke="#FFF4E8" stroke-width="76" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="606" y="292" width="104" height="240" rx="26" fill="#FFF4E8"></rect>
+  <path d="M308 652Q512 772 716 628" fill="none" stroke="#FFF4E8" stroke-width="64" stroke-linecap="round"/></g>
+</svg>

@@ -4,7 +4,7 @@
 #
 # CI only (refuses unless GITHUB_ACTIONS=true): launches a FRESH cmux on the runner (visible; it's not
 # anyone's Mac) and builds the benchmark workload through cmux's own CLI, the same shape bench.sh restores
-# for lmux: N workspaces (default 10) x 2 idle login-shell panes. cmux starts a pane's shell lazily, so
+# for bratty: N workspaces (default 10) x 2 idle login-shell panes. cmux starts a pane's shell lazily, so
 # every workspace is selected once and every surface gets `true` typed into it (`cmux send`); the first
 # workspace is selected again at the end. `scripts/bench.sh <cmux.app> --workspaces N` then attaches,
 # checks there is exactly one live shell per pane, and measures. Fails unless the workspace and pane

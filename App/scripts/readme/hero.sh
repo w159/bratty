@@ -1,11 +1,11 @@
 # The hero video, sourced by `App/scripts/readme.sh hero` after its setup (temp HOME, fixture
 # `claude`, isolated pane shell, headless app). The app renders every 30 fps frame
-# (lmux-apptest --hero, Hero.swift); ffmpeg only encodes them. Light and dark are two runs.
+# (bratty-apptest --hero, Hero.swift); ffmpeg only encodes them. Light and dark are two runs.
 # The pane's `claude` streams in steps the harness drives (fake_claude.py's stepped mode).
 #
-#   docs/site/video/hero-{dark,light}.mp4    H.264, yuv420p, faststart (the site's hero)
-#   docs/site/video/hero-{dark,light}.webm   VP9
-#   docs/site/img/hero-{dark,light}{-1000,,-2400}.webp   posters (the first frame), 1000/1600/2400 px
+#   assets/hero/hero-{dark,light}.mp4        H.264, yuv420p, faststart
+#   assets/hero/hero-{dark,light}.webm       VP9
+#   assets/hero/poster-{dark,light}{-1000,,-2400}.webp   posters (the first frame), 1000/1600/2400 px
 #   assets/hero/hero-{dark,light}.webp       animated, for the README (the first beat, no camera moves)
 #   assets/screenshots/hero-{dark,light}.png   the same first frame as the README still
 #   assets/gifs/forget-x-{dark,light}.webp    the README's × clip (its own run, HERO_PASS=clip)
@@ -16,9 +16,9 @@
 FFMPEG="${FFMPEG:-$(command -v ffmpeg || true)}"
 [ -n "$FFMPEG" ] && [ -x "$FFMPEG" ] || { echo "hero: needs ffmpeg on PATH (or FFMPEG=/path/to/ffmpeg)" >&2; exit 1; }
 
-# The fixture repos: lmux and its worktrees, one branch each.
-for repo in lmux:fix/sidebar-redraw lmux-ime:fix/ime-jamo lmux-cmux:cmux-import \
-            lmux-release:release/v0.1 lmux-site:main; do
+# The fixture repos: Bratty and its worktrees, one branch each.
+for repo in bratty:fix/sidebar-redraw bratty-ime:fix/ime-jamo bratty-cmux:cmux-import \
+            bratty-release:release/v0.1 bratty-site:main; do
   d="$T/home/code/${repo%%:*}"
   mkdir -p "$d/.git"
   echo "ref: refs/heads/${repo#*:}" > "$d/.git/HEAD"
@@ -26,12 +26,12 @@ done
 
 # A steady cursor (a blinking one would come and go at random between frames), and type a
 # size up from the default so the text reads at the README's width.
-export LMUX_CONFIG_FILE="$T/hero-config"
-printf "cursor-style-blink = false\nfont-size = 15\n" > "$LMUX_CONFIG_FILE"
+export BRATTY_CONFIG_FILE="$T/hero-config"
+printf "cursor-style-blink = false\nfont-size = 15\n" > "$BRATTY_CONFIG_FILE"
 
 # Where the README's cut ends (film seconds; Hero.swift writes its frames up to there).
 export HERO_README_END="${HERO_README_END:-9.3}"
-VID="$ROOT/docs/site/video" IMG="$ROOT/docs/site/img"
+VID="$ROOT/assets/hero" IMG="$ROOT/assets/hero"
 [ -n "$DRAFT" ] && VID="$DRAFT" IMG="$DRAFT"
 mkdir -p "$VID" "$IMG"
 # Color tags (BT.709 matrix): untagged video renders a shade off in some browsers.
@@ -45,11 +45,11 @@ for m in ${HERO_THEMES:-dark light}; do
   # played 1.15x slower (setpts, 480/23 fps): watched at a glance, not followed.
   C="$T/clip-$m"; mkdir -p "$C/state" "$C/projects"
   cflag=(); [ "$m" = light ] && cflag=(--light)
-  HERO_PASS=clip LMUX_STATE_DIR="$C/state" LMUX_CLAUDE_PROJECTS="$C/projects" FAKE_CLAUDE_DIR="$C/projects" \
-    "$BIN/lmux-apptest" --hero "$C/out" ${cflag[@]+"${cflag[@]}"} 2>/dev/null | filter
+  HERO_PASS=clip BRATTY_STATE_DIR="$C/state" BRATTY_CLAUDE_PROJECTS="$C/projects" FAKE_CLAUDE_DIR="$C/projects" \
+    "$BIN/bratty-apptest" --hero "$C/out" ${cflag[@]+"${cflag[@]}"} 2>/dev/null | filter
   [ -f "$C/out/clip/f00000.png" ] || { echo "clip-$m: no frames" >&2; exit 1; }
   GIFS="$ROOT/assets/gifs"; [ -n "$DRAFT" ] && GIFS="$DRAFT"; mkdir -p "$GIFS"
-  BG=0x2E3440; [ "$m" = light ] && BG=0xE5E9F0   # LmuxTokens.Colors.windowBackground
+  BG=0x2E3440; [ "$m" = light ] && BG=0xE5E9F0   # BrattyTokens.Colors.windowBackground
   CD=$(echo "scale=3; $(ls "$C/out/clip" | wc -l) / 30" | bc)
   "$FFMPEG" -y -loglevel error -framerate 30 -i "$C/out/clip/f%05d.png" -loop 1 -framerate 30 -t 0.2 -i "$C/out/clip/f00000.png" -filter_complex \
     "[0:v]fade=t=out:st=$(echo "$CD - 0.2" | bc):d=0.2:color=$BG[a];[1:v]fade=t=in:st=0:d=0.2:color=$BG[b];[a][b]concat=n=2:v=1:a=0,setpts=1.15*PTS,fps=480/23,scale=${HERO_CLIP_W:-1400}:-1:flags=lanczos" \
@@ -57,8 +57,8 @@ for m in ${HERO_THEMES:-dark light}; do
   [ -n "${HERO_CLIP_ONLY:-}" ] && continue
   mkdir -p "$H/state" "$H/projects"
   flag=(); [ "$m" = light ] && flag=(--light)
-  LMUX_STATE_DIR="$H/state" LMUX_CLAUDE_PROJECTS="$H/projects" FAKE_CLAUDE_DIR="$H/projects" \
-    "$BIN/lmux-apptest" --hero "$H/out" ${flag[@]+"${flag[@]}"} 2>/dev/null | filter
+  BRATTY_STATE_DIR="$H/state" BRATTY_CLAUDE_PROJECTS="$H/projects" FAKE_CLAUDE_DIR="$H/projects" \
+    "$BIN/bratty-apptest" --hero "$H/out" ${flag[@]+"${flag[@]}"} 2>/dev/null | filter
   [ -f "$H/out/frames/f00000.png" ] || { echo "hero-$m: no frames" >&2; exit 1; }
   # HERO_FRAMES_ONLY=1 (with --draft): keep the frames for review, skip the encodes.
   if [ -n "${HERO_FRAMES_ONLY:-}" ]; then
@@ -75,10 +75,10 @@ for m in ${HERO_THEMES:-dark light}; do
   "$FFMPEG" -y -loglevel error "${IN[@]}" "${VF[@]}" -c:v libvpx-vp9 -crf "${HERO_VP9_CRF:-33}" -b:v 0 \
     -row-mt 1 -tile-columns 2 -deadline good -cpu-used 1 -g 150 "${COLOR[@]}" -an "$VID/hero-$m.webm"
   # Posters (the first frame) in the three widths the site's <picture> offers.
-  "$FFMPEG" -y -loglevel error -i "$H/out/poster.png" -c:v libwebp -quality 90 "$IMG/hero-$m-2400.webp"
+  "$FFMPEG" -y -loglevel error -i "$H/out/poster.png" -c:v libwebp -quality 90 "$IMG/poster-$m-2400.webp"
   for w in 1600 1000; do
     sfx="-$w"; [ "$w" = 1600 ] && sfx=""
-    "$FFMPEG" -y -loglevel error -i "$H/out/poster.png" -vf "scale=$w:-1:flags=lanczos" -c:v libwebp -quality 90 "$IMG/hero-$m$sfx.webp"
+    "$FFMPEG" -y -loglevel error -i "$H/out/poster.png" -vf "scale=$w:-1:flags=lanczos" -c:v libwebp -quality 90 "$IMG/poster-$m$sfx.webp"
   done
   # The README's hero: an animated WebP (GitHub won't autoplay video in a README; a GIF this
   # size is several MB and bands the colors). The window alone, no camera moves (readme/), the

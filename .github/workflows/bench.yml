@@ -1,17 +1,17 @@
 name: Bench
 
-# lmux vs the latest cmux release on the same runner, as a scaling series: 1, 10 and 20 workspaces x 2
-# idle login-shell panes, in that order, lmux then cmux at each step, each with 5 reps (--reps 5): lmux
+# Bratty vs the latest cmux release on the same runner, as a scaling series: 1, 10 and 20 workspaces x 2
+# idle login-shell panes, in that order, Bratty then cmux at each step, each with 5 reps (--reps 5): Bratty
 # gets a fresh launch per rep; cmux is launched/primed once per step by .github/scripts/cmux-workload.sh
 # and bench.sh (never launching/signaling it) takes 5 fresh settle+sample windows against that one
 # instance. Every pane has a live shell before any rep measures (checked: exactly one per pane, or the
-# step fails), each rep is 15s settle + 60s sample. Both with a real window: lmux via scripts/bench.sh
+# step fails), each rep is 15s settle + 60s sample. Both with a real window: Bratty via scripts/bench.sh
 # --visible, cmux measured by scripts/bench.sh (attach-only). If a step fails, the series stops there and
 # keeps the steps before it. The JSONs (every rep plus median/min/max), the series table + scaling chart,
-# and the 10-workspace README table + assets/bench-chart*.svg are uploaded as an artifact; nothing is
-# committed. Not part of PR CI (macOS minutes).
+# and the 10-workspace table + bench-chart*.svg are uploaded as an artifact; nothing is
+# committed or published. Not part of PR CI (macOS minutes).
 #
-# Runtime estimate (5 reps/step, 1/10/20 workspaces): per step, lmux is ~5 x (settle 15s + sample 60s +
+# Runtime estimate (5 reps/step, 1/10/20 workspaces): per step, Bratty is ~5 x (settle 15s + sample 60s +
 # ~10-15s launch/workload overhead) =~ 7-8 min, cmux is one workload build (~15-40s, bigger at 20 ws) plus
 # 5 x (settle 15s + sample 60s) =~ 6-7 min, so each step is roughly 14-16 min; three steps plus checkout/
 # bundle/cmux-download overhead =~ 50-60 min total. timeout-minutes below is set to 90 for headroom.
@@ -44,8 +44,8 @@ jobs:
       GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: ./.github/actions/setup-lmux
-      - name: Bundle lmux.app
+      - uses: ./.github/actions/setup-bratty
+      - name: Bundle Bratty.app
         run: App/scripts/bundle.sh
 
       - name: Download the latest cmux release
@@ -64,7 +64,7 @@ jobs:
           echo "version=$VER" >> "$GITHUB_OUTPUT"
           echo "cmux $TAG ($VER)"
 
-      - name: Series (lmux then cmux, at 1, 10, 20 workspaces x 2 panes)
+      - name: Series (Bratty then cmux, at 1, 10, 20 workspaces x 2 panes)
         id: series
         env:
           CMUX_VERSION: ${{ steps.cmux.outputs.version }}
@@ -72,9 +72,9 @@ jobs:
           CMUX_LABEL="cmux $CMUX_VERSION"
           ok=""; failed=""
           for N in $STEPS; do
-            echo "::group::$N workspaces x 2 panes: lmux ($REPS reps)"
-            if ! scripts/bench.sh App/build/lmux.app --label lmux --workspaces "$N" --reps "$REPS" --visible --out "$OUT/lmux-$N.json"; then
-              echo "::endgroup::"; echo "::error::lmux failed at $N workspaces"; failed="$N"; break
+            echo "::group::$N workspaces x 2 panes: Bratty ($REPS reps)"
+            if ! scripts/bench.sh App/build/Bratty.app --label Bratty --workspaces "$N" --reps "$REPS" --visible --out "$OUT/bratty-$N.json"; then
+              echo "::endgroup::"; echo "::error::bratty failed at $N workspaces"; failed="$N"; break
             fi
             echo "::endgroup::"
             sleep 10
@@ -106,9 +106,9 @@ jobs:
           SERIES_FAILED: ${{ steps.series.outputs.failed }}
         run: |
           shopt -s nullglob
-          scripts/bench-compare.sh --series "$OUT" "$OUT"/lmux-*.json "$OUT"/cmux-*.json | tee "$OUT/series.md"
-          if [ -f "$OUT/cmux-10.json" ] && [ -f "$OUT/lmux-10.json" ]; then
-            scripts/bench-compare.sh "$OUT/cmux-10.json" "$OUT/lmux-10.json" | tee "$OUT/table.md"
+          scripts/bench-compare.sh --series "$OUT" "$OUT"/bratty-*.json "$OUT"/cmux-*.json | tee "$OUT/series.md"
+          if [ -f "$OUT/cmux-10.json" ] && [ -f "$OUT/bratty-10.json" ]; then
+            scripts/bench-compare.sh "$OUT/cmux-10.json" "$OUT/bratty-10.json" | tee "$OUT/table.md"
             cp assets/bench-chart.svg assets/bench-chart-dark.svg "$OUT/"
           fi
           jq -n --arg cmux_tag "$CMUX_TAG" --arg cmux_version "$CMUX_VERSION" \
@@ -116,10 +116,10 @@ jobs:
                 --arg xcode "$(xcodebuild -version | head -1)" --arg commit "$GITHUB_SHA" \
                 --arg steps "$SERIES_OK" --arg failed "$SERIES_FAILED" \
                 '{cmux_tag: $cmux_tag, cmux_version: $cmux_version, runner_image: $image, macos: $os, xcode: $xcode,
-                  lmux_commit: $commit, steps_measured: $steps, failed_at: $failed}' \
+                  bratty_commit: $commit, steps_measured: $steps, failed_at: $failed}' \
                 | tee "$OUT/meta.json"
           {
-            echo "## lmux vs cmux $CMUX_VERSION: 1 / 10 / 20 workspaces x 2 panes"
+            echo "## Bratty vs cmux $CMUX_VERSION: 1 / 10 / 20 workspaces x 2 panes"
             echo ""
             echo "Runner: ${ImageOS:-?} ${ImageVersion:-?}, macOS $(sw_vers -productVersion)"
             echo ""

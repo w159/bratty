@@ -1,7 +1,7 @@
 #!/bin/bash
 # release/check.sh <path-to-.app|.zip|.dmg>
 #
-# Verifies a packaged lmux artifact produced by release/package.sh:
+# Verifies a packaged Bratty artifact produced by release/package.sh:
 #   - codesign --verify --deep --strict  (signature integrity)
 #   - spctl -a -vv                       (Gatekeeper assessment)
 #   - stapler validate                   (notarization ticket, if any)
@@ -89,11 +89,11 @@ STAPLE_STATUS=$?
 set -e
 if [[ $STAPLE_STATUS -ne 0 ]]; then
   echo "(no valid notarization ticket is stapled — expected unless package.sh ran with"
-  echo " LMUX_SIGN_IDENTITY and LMUX_NOTARY_PROFILE set)"
+  echo " BRATTY_SIGN_IDENTITY and BRATTY_NOTARY_PROFILE set)"
 fi
 
 echo ""
-echo "== lipo -info (architectures; lmux is Apple silicon only, so exactly arm64) =="
+echo "== lipo -info (architectures; Bratty is Apple silicon only, so exactly arm64) =="
 # Fails the whole check unless lipo reports exactly "arm64" for the file.
 require_arm64_only() {
   local archs
@@ -104,14 +104,14 @@ require_arm64_only() {
     exit 1
   fi
 }
-EXECUTABLE="$APP_PATH/Contents/MacOS/lmux"
+EXECUTABLE="$APP_PATH/Contents/MacOS/bratty"
 # A release without its executable fails (a missing file is not "no wrong architecture").
 require_file() {
   [[ -f "$1" ]] || { echo "error: $1 not found" >&2; exit 1; }
 }
 require_file "$EXECUTABLE"
 require_arm64_only "$EXECUTABLE"
-for name in lmux lmux-hook; do
+for name in bratty bratty-hook; do
   bin="$APP_PATH/Contents/Resources/bin/$name"
   [[ ! -f "$bin" ]] || require_arm64_only "$bin"
 done
@@ -126,7 +126,7 @@ if [[ "$TARGET" == *.dmg ]]; then
   if codesign -d "$TARGET" >/dev/null 2>&1; then
     codesign --verify --strict --verbose=2 "$TARGET"
   else
-    echo "(the dmg is not signed — expected only without LMUX_SIGN_IDENTITY)"
+    echo "(the dmg is not signed — expected only without BRATTY_SIGN_IDENTITY)"
   fi
   set +e
   spctl -a -t open --context context:primary-signature -vv "$TARGET"

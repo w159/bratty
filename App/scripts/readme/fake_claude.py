@@ -3,7 +3,7 @@
 # (App/scripts/readme.sh).
 # It replays a fixture session: draws the transcript the way Claude Code 2.1 lays it out,
 # shows the input box, and answers typed prompts with canned replies. Hooks go through
-# the real lmux-hook (SessionStart / UserPromptSubmit / Stop / SessionEnd), so lmux sees
+# the real bratty-hook (SessionStart / UserPromptSubmit / Stop / SessionEnd), so Bratty sees
 # exactly what it sees from Claude Code. No model is ever called.
 #
 #   claude [--resume ID] [flags...]      session files: $FAKE_CLAUDE_DIR/*/<ID>.{jsonl,json}
@@ -14,7 +14,7 @@
 # permission "dialog" (drawn instead of the input box) or a "working" line. It is re-read
 # when it changes, so the harness can raise a permission prompt mid-scene. With a dialog up,
 # `1` or Enter approves it: the dialog goes, "approved" (screen text) is added to the last
-# turn, "approved_working" becomes the working line and PostToolUse goes to lmux, like Claude
+# turn, "approved_working" becomes the working line and PostToolUse goes to Bratty, like Claude
 # Code running the approved tool.
 #
 # Stepped (meta "step": true, the hero video): a reply's screen and the approved text appear
@@ -74,7 +74,7 @@ def hook(name, **extra):
         o.update({"model": "gpt-5-codex", "permission_mode": "default", "turn_id": sid[:8]})
     o.update(extra)
     try:
-        subprocess.run(["lmux-hook"] + (["codex"] if CODEX else []), input=json.dumps(o).encode(), timeout=2)
+        subprocess.run(["bratty-hook"] + (["codex"] if CODEX else []), input=json.dumps(o).encode(), timeout=2)
     except Exception:
         pass
 

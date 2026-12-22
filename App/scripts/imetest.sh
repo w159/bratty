@@ -1,5 +1,5 @@
 #!/bin/bash
-# Run the lmux IME checklist in-process and headless: no window is shown, no
+# Run the Bratty IME checklist in-process and headless: no window is shown, no
 # focus is taken, nothing appears in the Dock (prohibited activation policy,
 # borderless off-screen windows). Exit code 0 = all checks passed.
 #
@@ -14,19 +14,21 @@ APP_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 export DEVELOPER_DIR="${DEVELOPER_DIR:-$(xcode-select -p)}"
 source "$APP_DIR/scripts/swift-sdk.sh"
 cd "$APP_DIR"
-swift build --product lmux-imetest >/dev/null
-BIN="$(swift build --show-bin-path)/lmux-imetest"
+swift build --product bratty-imetest >/dev/null
+BIN="$(swift build --show-bin-path)/bratty-imetest"
 # Everything the harness writes to the temp dir (sink scripts, pasted images) goes in one run dir.
-export TMPDIR="$(mktemp -d /tmp/lmux-imetest-run.XXXXXX)"
+export TMPDIR="$(mktemp -d /tmp/bratty-imetest-run.XXXXXX)"
+# This Mac's own terminal settings stay out of the test, as in apptest.sh.
+export BRATTY_IGNORE_GHOSTTY_CONFIG=1 BRATTY_CONFIG_FILE="$TMPDIR/bratty-config"
 trap 'rm -rf "$TMPDIR"' EXIT
 # Its panes are byte sinks, never a shell; anything that does start one gets an isolated zsh.
 source "$APP_DIR/scripts/isolated-shell.sh"
 HIST0="$(history_stamp)"
-lmux_isolated_shell "$TMPDIR/shell"
-# Fonts are normally registered from lmux.app/Contents/Resources/Fonts.
-export LMUX_FONTS_DIR="$APP_DIR/Resources/Fonts"
-export LMUX_HEADLESS=1
-# Theme files as bundled in lmux.app (Contents/Resources/ghostty/themes).
+bratty_isolated_shell "$TMPDIR/shell"
+# Fonts are normally registered from Bratty.app/Contents/Resources/Fonts.
+export BRATTY_FONTS_DIR="$APP_DIR/Resources/Fonts"
+export BRATTY_HEADLESS=1
+# Theme files as bundled in Bratty.app (Contents/Resources/ghostty/themes).
 RES="$APP_DIR/build/test-resources/ghostty"
 mkdir -p "$RES/themes" && cp "$APP_DIR/Resources/themes/"* "$RES/themes/"
 export GHOSTTY_RESOURCES_DIR="$RES"
@@ -38,10 +40,10 @@ st=${PIPESTATUS[0]}
 set -e
 # 0 = passed, 1 = a check failed; anything else is the harness dying mid-run: show what it said last.
 if [ "$st" -gt 1 ]; then
-  echo "FAIL  [harness] lmux-imetest exited $st before reporting (a crash?); its last stderr lines:"
+  echo "FAIL  [harness] bratty-imetest exited $st before reporting (a crash?); its last stderr lines:"
   grep -v '^\(info\|debug\)(' "$ERRLOG" | tail -25 | sed 's/^/      /'
   # …and the crash report macOS wrote for it, if any: why it stopped and the crashed thread's top frames.
-  IPS="$(ls -t "$HOME/Library/Logs/DiagnosticReports"/lmux-imetest*.ips 2>/dev/null | head -1 || true)"
+  IPS="$(ls -t "$HOME/Library/Logs/DiagnosticReports"/bratty-imetest*.ips 2>/dev/null | head -1 || true)"
   if [ -n "$IPS" ] && [ "$IPS" -nt "$ERRLOG.start" ]; then
     echo "      crash report: $IPS"
     python3 - "$IPS" <<'PY' | sed 's/^/      /'
@@ -59,8 +61,8 @@ for t in body.get("threads", []):
 PY
   fi
 fi
-if ls -d "$TMPDIR"/lmux-imetest-* >/dev/null 2>&1; then
-  echo "FAIL  [hygiene] the harness left its temp dir behind: $(ls -d "$TMPDIR"/lmux-imetest-*)"; st=1
+if ls -d "$TMPDIR"/bratty-imetest-* >/dev/null 2>&1; then
+  echo "FAIL  [hygiene] the harness left its temp dir behind: $(ls -d "$TMPDIR"/bratty-imetest-*)"; st=1
 else
   echo "PASS  [hygiene] the harness removed its temp dir"
 fi

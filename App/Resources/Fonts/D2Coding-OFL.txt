@@ -1,5 +1,5 @@
 D2Coding Regular and Bold (D2Coding-Regular.woff, D2Coding-Bold.woff: the two D2Coding
-faces of D2Coding-Ver1.3.3-20260725-all.ttc in WOFF 1.0, font data unchanged; lmux.app ships
+faces of D2Coding-Ver1.3.3-20260725-all.ttc in WOFF 1.0, font data unchanged; Bratty.app ships
 them as D2Coding-Regular.ttf, D2Coding-Bold.ttf with the same tables)
 Copyright (c) 2015, NAVER Corporation (https://www.navercorp.com/),
 with Reserved Font Name D2Coding.

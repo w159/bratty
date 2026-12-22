@@ -6,7 +6,7 @@
 //     a display, and each of them with a regular (Dock) activation policy, is written to OUT
 //     once. Stops when STOP_FILE exists or ROOT_PID is gone. OUT empty = clean.
 //   window-watch --all OUT [STOP_FILE]
-//     same for every process named lmux* not running from /Applications (manual audits).
+//     same for every process named bratty* not running from /Applications (manual audits).
 
 import AppKit
 import Darwin
@@ -48,7 +48,7 @@ func watched(_ p: pid_t) -> Bool {
     let w: Bool
     if all {
         let exe = path(p)
-        w = (exe as NSString).lastPathComponent.hasPrefix("lmux") && !exe.hasPrefix("/Applications/")
+        w = (exe as NSString).lastPathComponent.hasPrefix("bratty") && !exe.hasPrefix("/Applications/")
     } else {
         var q = p, hops = 0
         while q > 1 && q != root && hops < 64 { q = parent(q); hops += 1 }

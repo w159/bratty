@@ -1,7 +1,7 @@
 #!/bin/bash
-# Build lmux with SwiftPM and assemble a proper lmux.app bundle.
+# Build Bratty with SwiftPM and assemble a proper Bratty.app bundle.
 #   App/scripts/bundle.sh [debug|release]   (default: release)
-# Output: App/build/lmux.app
+# Output: App/build/Bratty.app
 set -euo pipefail
 
 CONFIG="${1:-release}"
@@ -18,38 +18,40 @@ if [ -d "$GHOSTTY/.git" ] && ! git -C "$GHOSTTY" apply --reverse --check "$APP_D
   if [ "$CONFIG" = release ]; then echo "error: $msg" >&2; exit 1; fi
   echo "warning: $msg" >&2
 fi
-swift build -c "$CONFIG" --product lmux
-swift build -c "$CONFIG" --product lmux-cli
+swift build -c "$CONFIG" --product bratty
+swift build -c "$CONFIG" --product bratty-cli
 BINDIR="$(swift build -c "$CONFIG" --show-bin-path)"
-BIN="$BINDIR/lmux"
+BIN="$BINDIR/bratty"
 # AppKit keeps old behavior for a binary linked against an old SDK (⌘-drag in the sidebar breaks).
 # A toolchain without a full Xcode can record SDK 26.0 here whatever SDK it compiled with.
 SDK="$(otool -l "$BIN" | awk '/LC_BUILD_VERSION/ { b = 1 } b && $1 == "sdk" { print $2; exit }')"
 if [ "${SDK%%.*}" -lt 26 ] 2>/dev/null || [ -z "$SDK" ]; then
-  echo "error: lmux was built against SDK ${SDK:-unknown}; set DEVELOPER_DIR to a full Xcode (26 or later)" >&2
+  echo "error: Bratty was built against SDK ${SDK:-unknown}; set DEVELOPER_DIR to a full Xcode (26 or later)" >&2
   exit 1
 fi
-# lmux-hook (Claude Code hook client) comes from the Core package.
-(cd "$APP_DIR/../Core" && swift build -c "$CONFIG" --product lmux-hook)
-HOOK="$(cd "$APP_DIR/../Core" && swift build -c "$CONFIG" --show-bin-path)/lmux-hook"
+# bratty-hook (Claude Code hook client) comes from the Core package.
+(cd "$APP_DIR/../Core" && swift build -c "$CONFIG" --product bratty-hook)
+HOOK="$(cd "$APP_DIR/../Core" && swift build -c "$CONFIG" --show-bin-path)/bratty-hook"
 
-OUT="$APP_DIR/build/lmux.app"
+OUT="$APP_DIR/build/Bratty.app"
 rm -rf "$OUT"
 mkdir -p "$OUT/Contents/MacOS" "$OUT/Contents/Resources/ghostty/themes" "$OUT/Contents/Resources/Fonts" \
          "$OUT/Contents/Resources/bin"
-cp "$BIN" "$OUT/Contents/MacOS/lmux"
-# Helpers on PATH inside panes: `lmux` (CLI) and `lmux-hook` (installed into Claude Code settings).
-cp "$BINDIR/lmux-cli" "$OUT/Contents/Resources/bin/lmux"
-cp "$HOOK" "$OUT/Contents/Resources/bin/lmux-hook"
+cp "$BIN" "$OUT/Contents/MacOS/bratty"
+# Helpers on PATH inside panes: `bratty` (CLI) and `bratty-hook` (installed into Claude Code settings).
+cp "$BINDIR/bratty-cli" "$OUT/Contents/Resources/bin/bratty"
+cp "$HOOK" "$OUT/Contents/Resources/bin/bratty-hook"
+# The CLI's earlier name, for scripts and skills written before the rename.
+ln -s bratty "$OUT/Contents/Resources/bin/lmux"
 cp "$APP_DIR/../assets/AppIcon.icns" "$OUT/Contents/Resources/AppIcon.icns"
 # The Settings ▸ App Icon choices (AppIcon.swift).
 mkdir -p "$OUT/Contents/Resources/icons"
 cp "$APP_DIR/../assets/icons/"*.png "$OUT/Contents/Resources/icons/"
 
-# The lmux skill and pi's extension (SkillSetup.swift).
+# The Bratty skill and pi's extension (SkillSetup.swift).
 cp -R "$APP_DIR/Resources/agents" "$OUT/Contents/Resources/agents"
-mkdir -p "$OUT/Contents/Resources/agents/skills/lmux"
-cp "$APP_DIR/../skills/lmux/SKILL.md" "$OUT/Contents/Resources/agents/skills/lmux/"
+mkdir -p "$OUT/Contents/Resources/agents/skills/bratty"
+cp "$APP_DIR/../skills/bratty/SKILL.md" "$OUT/Contents/Resources/agents/skills/bratty/"
 
 # libghostty resources. Ghostty finds them by looking for
 # Contents/Resources/terminfo/78/xterm-ghostty next to the executable.
@@ -73,14 +75,14 @@ cat > "$OUT/Contents/Info.plist" <<'PLIST'
 <plist version="1.0">
 <dict>
 	<key>CFBundleDevelopmentRegion</key><string>en</string>
-	<key>CFBundleExecutable</key><string>lmux</string>
+	<key>CFBundleExecutable</key><string>bratty</string>
 	<key>CFBundleIconFile</key><string>AppIcon</string>
-	<key>CFBundleIdentifier</key><string>dev.lmux.app</string>
+	<key>CFBundleIdentifier</key><string>io.github.w159.bratty</string>
 	<key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
-	<key>CFBundleName</key><string>lmux</string>
-	<key>CFBundleDisplayName</key><string>lmux</string>
+	<key>CFBundleName</key><string>Bratty</string>
+	<key>CFBundleDisplayName</key><string>Bratty</string>
 	<key>CFBundlePackageType</key><string>APPL</string>
-	<key>CFBundleShortVersionString</key><string>0.5.0</string>
+	<key>CFBundleShortVersionString</key><string>1.0.0</string>
 	<key>CFBundleVersion</key><string>1</string>
 	<key>CFBundleDocumentTypes</key>
 	<array>
@@ -98,32 +100,32 @@ cat > "$OUT/Contents/Info.plist" <<'PLIST'
 	<key>NSPrincipalClass</key><string>NSApplication</string>
 	<!-- Browser tabs: http://localhost dev servers load; App Transport Security stays on otherwise. -->
 	<key>NSAppTransportSecurity</key><dict><key>NSAllowsLocalNetworking</key><true/></dict>
-	<!-- TCC prompts for programs running in a pane are attributed to lmux; without these keys macOS
+	<!-- TCC prompts for programs running in a pane are attributed to Bratty; without these keys macOS
 	     denies (or kills) them silently. Same set and wording as Ghostty's macOS app. -->
-	<key>NSAppleEventsUsageDescription</key><string>A program running in lmux would like to use AppleScript.</string>
-	<key>NSAudioCaptureUsageDescription</key><string>A program running in lmux would like to access your system's audio.</string>
-	<key>NSBluetoothAlwaysUsageDescription</key><string>A program running in lmux would like to use Bluetooth.</string>
-	<key>NSCalendarsUsageDescription</key><string>A program running in lmux would like to access your Calendar.</string>
-	<key>NSCameraUsageDescription</key><string>A program running in lmux would like to use the camera.</string>
-	<key>NSContactsUsageDescription</key><string>A program running in lmux would like to access your Contacts.</string>
-	<key>NSLocalNetworkUsageDescription</key><string>A program running in lmux would like to access the local network.</string>
-	<key>NSLocationUsageDescription</key><string>A program running in lmux would like to access your location information.</string>
-	<key>NSMicrophoneUsageDescription</key><string>A program running in lmux would like to use your microphone.</string>
-	<key>NSMotionUsageDescription</key><string>A program running in lmux would like to access motion data.</string>
-	<key>NSPhotoLibraryUsageDescription</key><string>A program running in lmux would like to access your Photo Library.</string>
-	<key>NSRemindersUsageDescription</key><string>A program running in lmux would like to access your reminders.</string>
-	<key>NSSpeechRecognitionUsageDescription</key><string>A program running in lmux would like to use speech recognition.</string>
-	<key>NSSystemAdministrationUsageDescription</key><string>A program running in lmux requires elevated privileges.</string>
+	<key>NSAppleEventsUsageDescription</key><string>A program running in Bratty would like to use AppleScript.</string>
+	<key>NSAudioCaptureUsageDescription</key><string>A program running in Bratty would like to access your system's audio.</string>
+	<key>NSBluetoothAlwaysUsageDescription</key><string>A program running in Bratty would like to use Bluetooth.</string>
+	<key>NSCalendarsUsageDescription</key><string>A program running in Bratty would like to access your Calendar.</string>
+	<key>NSCameraUsageDescription</key><string>A program running in Bratty would like to use the camera.</string>
+	<key>NSContactsUsageDescription</key><string>A program running in Bratty would like to access your Contacts.</string>
+	<key>NSLocalNetworkUsageDescription</key><string>A program running in Bratty would like to access the local network.</string>
+	<key>NSLocationUsageDescription</key><string>A program running in Bratty would like to access your location information.</string>
+	<key>NSMicrophoneUsageDescription</key><string>A program running in Bratty would like to use your microphone.</string>
+	<key>NSMotionUsageDescription</key><string>A program running in Bratty would like to access motion data.</string>
+	<key>NSPhotoLibraryUsageDescription</key><string>A program running in Bratty would like to access your Photo Library.</string>
+	<key>NSRemindersUsageDescription</key><string>A program running in Bratty would like to access your reminders.</string>
+	<key>NSSpeechRecognitionUsageDescription</key><string>A program running in Bratty would like to use speech recognition.</string>
+	<key>NSSystemAdministrationUsageDescription</key><string>A program running in Bratty requires elevated privileges.</string>
 </dict>
 </plist>
 PLIST
 
-# Release: drop local symbols from the binaries (-3.7 MB on lmux). Crash reports from the bundle
-# then name few lmux functions: symbolicate them against the unstripped build output (same UUID),
-# e.g. `atos -o App/.build/release/lmux -l <load address> <addresses>`. Before signing, which
+# Release: drop local symbols from the binaries (-3.7 MB on Bratty). Crash reports from the bundle
+# then name few Bratty functions: symbolicate them against the unstripped build output (same UUID),
+# e.g. `atos -o App/.build/release/bratty -l <load address> <addresses>`. Before signing, which
 # covers the result.
 if [ "$CONFIG" = release ]; then
-  strip -x "$OUT/Contents/MacOS/lmux" "$OUT/Contents/Resources/bin/lmux" "$OUT/Contents/Resources/bin/lmux-hook"
+  strip -x "$OUT/Contents/MacOS/bratty" "$OUT/Contents/Resources/bin/bratty" "$OUT/Contents/Resources/bin/bratty-hook"
 fi
 
 # Ad-hoc sign so TCC / input methods treat it as a stable app identity.

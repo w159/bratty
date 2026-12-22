@@ -1,5 +1,5 @@
 {
-  "name": "lmux",
-  "version": "0.5.0",
-  "description": "Drive the lmux terminal from inside its panes: hand work to another agent in a background workspace, wait for it, read its reply."
+  "name": "bratty",
+  "version": "1.0.0",
+  "description": "Drive the Bratty terminal from inside its panes: hand work to another agent in a background workspace, wait for it, read its reply."
 }

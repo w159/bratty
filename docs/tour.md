@@ -1,6 +1,6 @@
 # A Quick Tour
 
-Recorded from the real app. The Claude Code sessions are replayed, so no tokens were spent. Codex side by side with Claude, `⇧⌘↩` zoom and dragging a row are in the video at the top of [lmux.dev](https://lmux.dev/).
+Recorded from the real app. The Claude Code sessions are replayed, so no tokens were spent. The pictures are made with `App/scripts/readme.sh`.
 
 **An agent needs you.** A ring on the pane, a badge on the workspace, and ⇧⌘J takes you straight there.
 

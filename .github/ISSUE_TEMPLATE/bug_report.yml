@@ -1,5 +1,5 @@
 name: Bug report
-description: Something in lmux is broken or behaving wrong.
+description: Something in Bratty is broken or behaving wrong.
 labels: [bug]
 body:
   - type: input
@@ -7,16 +7,16 @@ body:
     attributes:
       label: macOS version
       description: "System Settings > General > About, or `sw_vers`"
-      placeholder: "macOS 15.1 (24B83)"
+      placeholder: "macOS 26.1"
     validations:
       required: true
 
   - type: input
-    id: lmux-version
+    id: bratty-version
     attributes:
-      label: lmux version
-      description: "lmux menu > About lmux, or `lmux-cli --version` if you have the CLI"
-      placeholder: "0.2.0"
+      label: Bratty version
+      description: "Bratty menu > About Bratty, or `bratty --version` in a Bratty pane"
+      placeholder: "1.0.0"
     validations:
       required: true
 
@@ -35,7 +35,7 @@ body:
       label: Steps to reproduce
       description: What did you do, in order?
       placeholder: |
-        1. Open lmux, open two workspaces
+        1. Open Bratty, open two workspaces
         2. ...
     validations:
       required: true
@@ -67,11 +67,11 @@ body:
     id: ghostty-repro
     attributes:
       label: Does it reproduce in plain Ghostty?
-      description: If you can, try the same steps in a vanilla Ghostty window (no lmux). This helps tell apart a libghostty/terminal issue from something lmux itself did.
+      description: If you can, try the same steps in a vanilla Ghostty window (no Bratty). This helps tell apart a libghostty/terminal issue from something Bratty itself did.
       options:
         - "Not tested"
         - "Yes, happens in plain Ghostty too"
-        - "No, only happens in lmux"
+        - "No, only happens in Bratty"
     validations:
       required: true
 

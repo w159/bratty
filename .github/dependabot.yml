@@ -2,7 +2,7 @@ version: 2
 updates:
   - package-ecosystem: github-actions
     # "/" covers .github/workflows; the local composite action is listed explicitly.
-    directories: ["/", "/.github/actions/setup-lmux"]
+    directories: ["/", "/.github/actions/setup-bratty"]
     schedule:
       interval: weekly
     groups:

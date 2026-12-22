@@ -13,7 +13,7 @@
 #
 # Either side can be "missing" -- pass its path as "TBD", "-", or any path
 # that doesn't exist -- and that side renders as a TBD placeholder in both
-# the table and the chart. Which JSON is "cmux" and which is "lmux" is read
+# the table and the chart. Which JSON is "cmux" and which is "bratty" is read
 # from each file's "app_kind" field (set by bench.sh), not argument order.
 #
 # A result measured with bench.sh --reps N (N > 1) carries an "aggregate" of
@@ -44,7 +44,7 @@ if [ "${1:-}" = "--series" ]; then
   [ $# -ge 3 ] || { usage >&2; exit 1; }
   OUTDIR="$2"; shift 2
   mkdir -p "$OUTDIR"
-  SERIES_PY="$(mktemp /tmp/lmux-bench-series.XXXXXX.py)"
+  SERIES_PY="$(mktemp /tmp/bratty-bench-series.XXXXXX.py)"
   trap 'rm -f "$SERIES_PY"' EXIT
   cat > "$SERIES_PY" <<'SERIES'
 import json, sys, os
@@ -53,7 +53,7 @@ runs = {}
 for f in files:
     d = json.load(open(f))
     runs[(d.get("app_kind") or "?", d["workload_detail"]["requested_workspaces"])] = d
-kinds = [k for k in ("cmux", "lmux") if any(k == r[0] for r in runs)] + sorted({r[0] for r in runs} - {"cmux", "lmux"})
+kinds = [k for k in ("cmux", "bratty") if any(k == r[0] for r in runs)] + sorted({r[0] for r in runs} - {"cmux", "bratty"})
 steps = sorted({r[1] for r in runs})
 first = {k: next(d for (kk, _), d in sorted(runs.items()) if kk == k) for k in kinds}
 label = {k: first[k]["label"] for k in kinds}
@@ -111,15 +111,15 @@ def tick(v):  # a round grid step giving 4-5 lines up to v
 def render(theme):
     if theme == "light":
         title, muted, lab, grid = "#2E3440", "#5B657A", "#4C566A", "#D3D9E3"
-        color = {"cmux": "#4C566A", "lmux": "#4C6E99", "lmux-bg": "#6FA5B8"}
+        color = {"cmux": "#4C566A", "bratty": "#4C6E99", "bratty-bg": "#6FA5B8"}
     else:
         title, muted, lab, grid = "#ECEFF4", "#99A2B3", "#C4CBD7", "#3B4252"
-        color = {"cmux": "#D8DEE9", "lmux": "#88C0D0", "lmux-bg": "#5E81AC"}
+        color = {"cmux": "#D8DEE9", "bratty": "#88C0D0", "bratty-bg": "#5E81AC"}
     W, H = 760, 330
     panels = [("Memory", "all app processes, MB", "footprint_mb", 0),
               ("Idle CPU", "60 s mean, %", "cpu_mean_pct", 1)]
     o = [f'<svg xmlns="http://www.w3.org/2000/svg" width="{W}" height="{H}" viewBox="0 0 {W} {H}" role="img" aria-labelledby="t d">',
-         '  <title id="t">lmux vs cmux: memory and idle CPU vs workspace count</title>']
+         '  <title id="t">Bratty vs cmux: memory and idle CPU vs workspace count</title>']
     desc = "; ".join(f"{label[k]} at {n} workspaces: {median(runs[(k, n)], 'footprint_mb'):.0f} MB, "
                      f"{median(runs[(k, n)], 'cpu_mean_pct'):.1f}% CPU" for k in kinds for n in steps if (k, n) in runs)
     desc_suffix = f" {reps_note.capitalize()}." if reps_note else ""
@@ -198,7 +198,7 @@ fi
 
 [ $# -eq 2 ] || { usage >&2; exit 1; }
 
-HELPER="$(mktemp /tmp/lmux-bench-compare.XXXXXX.py)"
+HELPER="$(mktemp /tmp/bratty-bench-compare.XXXXXX.py)"
 trap 'rm -f "$HELPER"' EXIT
 
 cat > "$HELPER" <<'PY'
@@ -242,16 +242,16 @@ assets_dir = sys.argv[3]
 
 sides = [(sys.argv[1], a_raw), (sys.argv[2], b_raw)]
 cmux = next((d for _, d in sides if d and d.get("app_kind") == "cmux"), None)
-lmux = next((d for _, d in sides if d and d.get("app_kind") == "lmux"), None)
-leftover = [d for _, d in sides if d is not None and d is not cmux and d is not lmux]
+Bratty = next((d for _, d in sides if d and d.get("app_kind") == "bratty"), None)
+leftover = [d for _, d in sides if d is not None and d is not cmux and d is not bratty]
 if cmux is None and leftover:
     cmux = leftover.pop(0)
     print(f"bench-compare.sh: warning: {sys.argv[1] if cmux is a_raw else sys.argv[2]} has no recognizable app_kind, assuming it's the cmux side", file=sys.stderr)
-if lmux is None and leftover:
-    lmux = leftover.pop(0)
-    print("bench-compare.sh: warning: remaining file assumed to be the lmux side", file=sys.stderr)
+if Bratty is None and leftover:
+    Bratty = leftover.pop(0)
+    print("bench-compare.sh: warning: remaining file assumed to be the Bratty side", file=sys.stderr)
 
-cmux_m, lmux_m = metrics(cmux), metrics(lmux)
+cmux_m, bratty_m = metrics(cmux), metrics(Bratty)
 
 # --- Markdown table row (paste into README's "## how light" table) ------
 def fmt(v, suffix, decimals=0):
@@ -267,13 +267,13 @@ def fmt_range(m, key, suffix, decimals=0):
     return f"{v:.{decimals}f}{suffix}"
 
 cmux_label = cmux_m["label"] if cmux_m else "cmux"
-lmux_label = lmux_m["label"] if lmux_m else "lmux"
-print(f"|                        | {cmux_label} | {lmux_label} |")
+bratty_label = bratty_m["label"] if bratty_m else "bratty"
+print(f"|                        | {cmux_label} | {bratty_label} |")
 print("|------------------------|------------:|-----:|")
-print(f"| App size               | {fmt(cmux_m and cmux_m['app_size_mb'], ' MB')} | {fmt(lmux_m and lmux_m['app_size_mb'], ' MB')} |")
-print(f"| Memory (all processes) | {fmt_range(cmux_m, 'footprint_mb', ' MB')} | {fmt_range(lmux_m, 'footprint_mb', ' MB')} |")
-print(f"| Idle CPU               | {fmt_range(cmux_m, 'cpu_mean', ' %', 1)} | {fmt_range(lmux_m, 'cpu_mean', ' %', 1)} |")
-print(f"| Live shells            | {fmt(cmux_m and cmux_m['shells'], '')} | {fmt(lmux_m and lmux_m['shells'], '')} |")
+print(f"| App size               | {fmt(cmux_m and cmux_m['app_size_mb'], ' MB')} | {fmt(bratty_m and bratty_m['app_size_mb'], ' MB')} |")
+print(f"| Memory (all processes) | {fmt_range(cmux_m, 'footprint_mb', ' MB')} | {fmt_range(bratty_m, 'footprint_mb', ' MB')} |")
+print(f"| Idle CPU               | {fmt_range(cmux_m, 'cpu_mean', ' %', 1)} | {fmt_range(bratty_m, 'cpu_mean', ' %', 1)} |")
+print(f"| Live shells            | {fmt(cmux_m and cmux_m['shells'], '')} | {fmt(bratty_m and bratty_m['shells'], '')} |")
 
 # --- SVG chart generation ------------------------------------------------
 BLOCKS = [
@@ -284,7 +284,7 @@ BLOCKS = [
     {"title": "Idle CPU", "sub": "60 s average", "metric": "cpu_mean", "range": ("cpu_min", "cpu_max"), "suffix": " %", "decimals": 1,
      "title_y": 236, "sub_y": 254, "sep_y": None},
 ]
-# Per block, row A = cmux slot (upper), row B = lmux slot (lower). Offsets
+# Per block, row A = cmux slot (upper), row B = Bratty slot (lower). Offsets
 # are relative to title_y and match the hand-authored template exactly.
 ROW_A = {"label_dy": -4, "bar_top_dy": -15, "bar_bot_dy": -1, "value_dy": -3}
 ROW_B = {"label_dy": 20, "line_dy": 16, "value_dy": 21}
@@ -300,22 +300,22 @@ def bar_path(x0, y_top, y_bot, w):
 def render(theme):
     if theme == "light":
         bg_title, bg_muted, bg_label, bg_div = "#2E3440", "#5B657A", "#4C566A", "#D3D9E3"
-        cmux_color, lmux_color = "#4C566A", "#4C6E99"   # Nord nord3, frost blue
+        cmux_color, bratty_color = "#4C566A", "#4C6E99"   # Nord nord3, frost blue
     else:
         bg_title, bg_muted, bg_label, bg_div = "#ECEFF4", "#99A2B3", "#C4CBD7", "#3B4252"
-        cmux_color, lmux_color = "#D8DEE9", "#88C0D0"   # Nord nord4, frost blue
+        cmux_color, bratty_color = "#D8DEE9", "#88C0D0"   # Nord nord4, frost blue
 
     svg = []
     svg.append('<svg xmlns="http://www.w3.org/2000/svg" width="760" height="318" '
                 'viewBox="0 0 760 318" role="img" aria-labelledby="t d">')
-    svg.append('  <title id="t">cmux vs lmux: app size, memory, idle CPU</title>')
+    svg.append('  <title id="t">cmux vs bratty: app size, memory, idle CPU</title>')
 
     def desc_part(name, m):
         if m is None:
             return f"{name}: to be measured (TBD)"
         return (f"{name}: app {m['app_size_mb']:.0f} MB, memory {m['footprint_mb']:.0f} MB "
                 f"(all processes), idle CPU {m['cpu_mean']:.1f}%")
-    svg.append(f'  <desc id="d">{desc_part(cmux_label, cmux_m)}. {desc_part(lmux_label, lmux_m)}. '
+    svg.append(f'  <desc id="d">{desc_part(cmux_label, cmux_m)}. {desc_part(bratty_label, bratty_m)}. '
                f'Lower is better.</desc>')
 
     svg.append('  <g font-family="-apple-system, BlinkMacSystemFont, \'Segoe UI\', Helvetica, Arial, sans-serif">')
@@ -326,15 +326,15 @@ def render(theme):
         svg.append(f'      <rect x="564" y="11" width="12" height="12" rx="3" fill="{cmux_color}"/><text x="582" y="21">{cmux_label}</text>')
     else:
         svg.append(f'      <line x1="564" x2="576" y1="17" y2="17" stroke="{cmux_color}" stroke-width="1.5" stroke-dasharray="2 3" stroke-linecap="round"/><text x="582" y="21">{cmux_label} (TBD)</text>')
-    if lmux_m:
-        svg.append(f'      <rect x="672" y="11" width="12" height="12" rx="3" fill="{lmux_color}"/><text x="690" y="21">{lmux_label}</text>')
+    if bratty_m:
+        svg.append(f'      <rect x="672" y="11" width="12" height="12" rx="3" fill="{bratty_color}"/><text x="690" y="21">{bratty_label}</text>')
     else:
-        svg.append(f'      <line x1="672" x2="684" y1="17" y2="17" stroke="{lmux_color}" stroke-width="1.5" stroke-dasharray="2 3" stroke-linecap="round"/><text x="690" y="21">{lmux_label} (TBD)</text>')
+        svg.append(f'      <line x1="672" x2="684" y1="17" y2="17" stroke="{bratty_color}" stroke-width="1.5" stroke-dasharray="2 3" stroke-linecap="round"/><text x="690" y="21">{bratty_label} (TBD)</text>')
     svg.append('    </g>')
 
     for b in BLOCKS:
         cv = cmux_m[b["metric"]] if cmux_m else None
-        lv = lmux_m[b["metric"]] if lmux_m else None
+        lv = bratty_m[b["metric"]] if bratty_m else None
         svg.append(f'    <text x="0" y="{b["title_y"]}" font-size="13" font-weight="600" fill="{bg_title}">{b["title"]}</text>')
         svg.append(f'    <text x="0" y="{b["sub_y"]}" font-size="11" fill="{bg_muted}">{b["sub"]}</text>')
 
@@ -374,15 +374,15 @@ def render(theme):
             svg.append(f'    <line x1="{X0}" x2="{X0+WIDTH}" y1="{mid}" y2="{mid}" stroke="{cmux_color}" stroke-width="1.5" stroke-dasharray="2 4" stroke-linecap="round" stroke-opacity="0.7"/>')
             svg.append(f'    <text x="{VALUE_X}" y="{a_val_y}" font-size="12" font-weight="600" fill="{bg_muted}">TBD</text>')
 
-        svg.append(f'    <text x="{LABEL_X}" y="{by_}" font-size="11" text-anchor="end" fill="{bg_label}">{lmux_label.split()[0]}</text>')
+        svg.append(f'    <text x="{LABEL_X}" y="{by_}" font-size="11" text-anchor="end" fill="{bg_label}">{bratty_label.split()[0]}</text>')
         if lv is not None:
             w = WIDTH * lv / larger
             bar_top_b, bar_bot_b = b_line_y - 7, b_line_y + 7
-            svg.append(f'    <path d="{bar_path(X0, bar_top_b, bar_bot_b, w)}" fill="{lmux_color}"/>')
-            whisker(lmux_m, lv, bar_top_b, bar_bot_b)
+            svg.append(f'    <path d="{bar_path(X0, bar_top_b, bar_bot_b, w)}" fill="{bratty_color}"/>')
+            whisker(bratty_m, lv, bar_top_b, bar_bot_b)
             svg.append(f'    <text x="{VALUE_X}" y="{b_val_y}" font-size="12" font-weight="600" fill="{bg_title}" style="font-variant-numeric: tabular-nums">{lv:.{b["decimals"]}f}{b["suffix"]}</text>')
         else:
-            svg.append(f'    <line x1="{X0}" x2="{X0+WIDTH}" y1="{b_line_y}" y2="{b_line_y}" stroke="{lmux_color}" stroke-width="1.5" stroke-dasharray="2 4" stroke-linecap="round" stroke-opacity="0.7"/>')
+            svg.append(f'    <line x1="{X0}" x2="{X0+WIDTH}" y1="{b_line_y}" y2="{b_line_y}" stroke="{bratty_color}" stroke-width="1.5" stroke-dasharray="2 4" stroke-linecap="round" stroke-opacity="0.7"/>')
             svg.append(f'    <text x="{VALUE_X}" y="{b_val_y}" font-size="12" font-weight="600" fill="{bg_muted}">TBD</text>')
 
         if b["sep_y"] is not None:
@@ -393,7 +393,7 @@ def render(theme):
             return f"{name}: to be measured by scripts/bench.sh"
         reps_part = f", median of {m['reps']} runs (min–max shown)" if m["reps"] > 1 else ""
         return f"{name}: scripts/bench.sh, {m['workload']} workload{reps_part}, {m['timestamp'][:10]}"
-    svg.append(f'    <text x="0" y="310" font-size="11" fill="{bg_muted}">{footer_part(cmux_label, cmux_m)}. {footer_part(lmux_label, lmux_m)}.</text>')
+    svg.append(f'    <text x="0" y="310" font-size="11" fill="{bg_muted}">{footer_part(cmux_label, cmux_m)}. {footer_part(bratty_label, bratty_m)}.</text>')
     svg.append('  </g>')
     svg.append('</svg>')
     return "\n".join(svg) + "\n"

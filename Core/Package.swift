@@ -2,27 +2,27 @@
 import PackageDescription
 
 let package = Package(
-    name: "LmuxCore",
+    name: "BrattyCore",
     platforms: [.macOS(.v26)],
     products: [
-        .library(name: "LmuxTranscript", targets: ["LmuxTranscript"]),
-        .library(name: "LmuxHooks", targets: ["LmuxHooks"]),
-        .library(name: "LmuxSessions", targets: ["LmuxSessions"]),
-        .library(name: "LmuxAgents", targets: ["LmuxAgents"]),
+        .library(name: "BrattyTranscript", targets: ["BrattyTranscript"]),
+        .library(name: "BrattyHooks", targets: ["BrattyHooks"]),
+        .library(name: "BrattySessions", targets: ["BrattySessions"]),
+        .library(name: "BrattyAgents", targets: ["BrattyAgents"]),
     ],
     targets: [
-        // PrivateFile alone, so lmux-hook (settings.json writes) doesn't link the transcript code.
-        .target(name: "LmuxPrivateFile"),
-        .target(name: "LmuxTranscript", dependencies: ["LmuxPrivateFile"], exclude: ["FORMAT.md"]),
-        .target(name: "LmuxHooks", dependencies: ["LmuxPrivateFile"]),
-        .executableTarget(name: "lmux-transcript", dependencies: ["LmuxTranscript"]),
-        .executableTarget(name: "lmux-hook", dependencies: ["LmuxHooks"]),
-        .testTarget(name: "LmuxTranscriptTests", dependencies: ["LmuxTranscript"], resources: [.copy("Fixtures")]),
-        .testTarget(name: "LmuxHooksTests", dependencies: ["LmuxHooks", "LmuxPrivateFile"]),
-        .target(name: "LmuxSessions", dependencies: ["LmuxTranscript"], linkerSettings: [.linkedLibrary("sqlite3")]),
-        .testTarget(name: "LmuxSessionsTests", dependencies: ["LmuxSessions"]),
+        // PrivateFile alone, so bratty-hook (settings.json writes) doesn't link the transcript code.
+        .target(name: "BrattyPrivateFile"),
+        .target(name: "BrattyTranscript", dependencies: ["BrattyPrivateFile"], exclude: ["FORMAT.md"]),
+        .target(name: "BrattyHooks", dependencies: ["BrattyPrivateFile"]),
+        .executableTarget(name: "bratty-transcript", dependencies: ["BrattyTranscript"]),
+        .executableTarget(name: "bratty-hook", dependencies: ["BrattyHooks"]),
+        .testTarget(name: "BrattyTranscriptTests", dependencies: ["BrattyTranscript"], resources: [.copy("Fixtures")]),
+        .testTarget(name: "BrattyHooksTests", dependencies: ["BrattyHooks", "BrattyPrivateFile"]),
+        .target(name: "BrattySessions", dependencies: ["BrattyTranscript"], linkerSettings: [.linkedLibrary("sqlite3")]),
+        .testTarget(name: "BrattySessionsTests", dependencies: ["BrattySessions"]),
         // Agent inventory (settings, MCP names, plugins, agents, skills, hook events) and CLI argv.
-        .target(name: "LmuxAgents", dependencies: ["LmuxPrivateFile", "LmuxHooks"]),
-        .testTarget(name: "LmuxAgentsTests", dependencies: ["LmuxAgents"]),
+        .target(name: "BrattyAgents", dependencies: ["BrattyPrivateFile", "BrattyHooks"]),
+        .testTarget(name: "BrattyAgentsTests", dependencies: ["BrattyAgents"]),
     ]
 )

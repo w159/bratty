@@ -16,7 +16,7 @@ if [ -z "${DEVELOPER_DIR:-}" ] && xcode-select -p 2>/dev/null | grep -q CommandL
   [ -n "$xcode" ] && export DEVELOPER_DIR="$xcode/Contents/Developer"
 fi
 
-logs="${LOGS:-$(mktemp -d -t lmux-test-local)}"
+logs="${LOGS:-$(mktemp -d -t bratty-test-local)}"
 mkdir -p "$logs"
 echo "Logs: $logs${DEVELOPER_DIR:+ (DEVELOPER_DIR=$DEVELOPER_DIR)}"
 
@@ -34,10 +34,10 @@ step() {
 }
 
 # apptest.sh, imetest.sh, measure_idle.sh and perf_budget.py go headless on their own, each with a
-# private LMUX_STATE_DIR. Don't export LMUX_HEADLESS here: lmux refuses it without a state dir.
+# private BRATTY_STATE_DIR. Don't export BRATTY_HEADLESS here: Bratty refuses it without a state dir.
 step core       bash -c 'cd Core && swift test'
 step bundle     App/scripts/bundle.sh
-if [ -d App/build/lmux.app ]; then
+if [ -d App/build/Bratty.app ]; then
   if [ $quick = 1 ]; then step apptest App/scripts/apptest.sh --quick
   else step apptest App/scripts/apptest.sh; fi
   step imetest    App/scripts/imetest.sh

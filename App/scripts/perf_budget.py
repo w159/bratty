@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""Performance budgets of lmux.app, headless (LMUX_HEADLESS=1: no window, no focus change).
+"""Performance budgets of Bratty.app, headless (BRATTY_HEADLESS=1: no window, no focus change).
 
     App/scripts/perf_budget.py [scenario ...]     (default: all; needs App/scripts/bundle.sh first)
 
 Scenarios (each prints its numbers and PASS/FAIL against a budget with a wide margin, so a
 noisy CI runner doesn't flake but a regression of the kind fixed before does fail):
   idle20      20 workspaces x 2 panes, idle: CPU and footprint
-  footprint   phys_footprint (graphics included) of 1 x 2 and 20 x 2 with lmux in the background (window
+  footprint   phys_footprint (graphics included) of 1 x 2 and 20 x 2 with Bratty in the background (window
               not key: no pane focused, idle panes release their GPU memory) and 1 x 2 in front (the
               focused pane keeps its GPU memory); meaningful on a real Mac, see BUDGET
   running     10 x 2, the 18 hidden panes' Claude running, a tool event every 1.5s each (12 events/s)
@@ -25,8 +25,8 @@ are synthetic, sent on the real hook socket), and state, projects and config are
 """
 import ctypes, ctypes.util, json, os, plistlib, random, shutil, signal, socket, subprocess, sys, tempfile, time, uuid
 
-APP = os.environ.get("LMUX_APP", os.path.join(os.path.dirname(os.path.abspath(__file__)), "../build/lmux.app"))
-EXE = os.path.join(APP, "Contents/MacOS/lmux")
+APP = os.environ.get("BRATTY_APP", os.path.join(os.path.dirname(os.path.abspath(__file__)), "../build/Bratty.app"))
+EXE = os.path.join(APP, "Contents/MacOS/bratty")
 
 # Budgets: measured values (release, M-series laptop) are in the PR; these leave 2-5x room.
 BUDGET = {
@@ -45,9 +45,9 @@ BUDGET = {
     "indexer_peak_mb": 150,
 }
 
-# CI only (LMUX_CI_SLOW, set by .github/workflows/ci.yml; unset on a Mac: every budget as above). GitHub's
+# CI only (BRATTY_CI_SLOW, set by .github/workflows/ci.yml; unset on a Mac: every budget as above). GitHub's
 # macOS runners are 3-vCPU VMs with a paravirtual GPU; measured there against an M-series Mac:
-CI_SLOW = max(1.0, float(os.environ.get("LMUX_CI_SLOW") or 1))
+CI_SLOW = max(1.0, float(os.environ.get("BRATTY_CI_SLOW") or 1))
 CI_ALLOWANCE = {
     "event_cpu_ms": CI_SLOW,                # the same work on a slower CPU: 1.4-2.4ms vs ~0.5ms
     "running_cpu_pct": CI_SLOW,             # those events, 12/s: 1.1-1.84% there vs the 1.5% budget
@@ -81,7 +81,7 @@ TICK = _tb.numer / _tb.denom / 1e9
 def usage(pid):
     r = RU()
     if libc.proc_pid_rusage(int(pid), 4, ctypes.byref(r)) != 0:
-        raise RuntimeError(f"lmux {pid} is gone")
+        raise RuntimeError(f"Bratty {pid} is gone")
     return (r.user_time + r.system_time) * TICK, r.phys_footprint / 2**20
 
 
@@ -107,11 +107,11 @@ def tree(k, axis="horizontal"):
     return {"axis": axis, "ratio": a / k, "children": [l, r]}, li + ri
 
 
-class Lmux:
-    """One headless lmux on a temp state dir with a restored layout of `workspaces` x `per` panes."""
+class Bratty:
+    """One headless Bratty on a temp state dir with a restored layout of `workspaces` x `per` panes."""
 
     def __init__(self, workspaces, per, env=None, tabs=1, settings=None):
-        self.dir = tempfile.mkdtemp(prefix="lmux-perf.", dir="/tmp")  # short: socket paths < 104 bytes
+        self.dir = tempfile.mkdtemp(prefix="bratty-perf.", dir="/tmp")  # short: socket paths < 104 bytes
         state = os.path.join(self.dir, "s"); os.makedirs(state)
         self.panes = []
         ws = []
@@ -129,20 +129,20 @@ class Lmux:
         hist = os.path.join(sh, "zsh_history"); open(hist, "w").close()
         open(os.path.join(sh, "zdot/.zshrc"), "w").write(f"HISTFILE='{hist}'\nPROMPT='%~ %# '\n")
         self.pane_shell = os.path.join(sh, "pane-shell")
-        # Each pane leaves its LMUX_PANE_NONCE here: the app drops hook events and `send`s without it.
+        # Each pane leaves its BRATTY_PANE_NONCE here: the app drops hook events and `send`s without it.
         self.tokens_file, self.tokens = os.path.join(self.dir, "tokens"), {}
         open(self.pane_shell, "w").write(f"#!/bin/sh\nexport ZDOTDIR='{sh}/zdot' HISTFILE='{hist}' SHELL_SESSIONS_DISABLE=1\n"
-                                         f'echo "$LMUX_PANE_ID $LMUX_PANE_NONCE" >> \'{self.tokens_file}\'\n'
+                                         f'echo "$BRATTY_PANE_ID $BRATTY_PANE_NONCE" >> \'{self.tokens_file}\'\n'
                                          'exec /bin/zsh "$@"\n')
         os.chmod(self.pane_shell, 0o755)
         cfg = os.path.join(self.dir, "claude"); self.projects = os.path.join(cfg, "projects"); os.makedirs(self.projects)
-        self.env = {k: v for k, v in os.environ.items() if not k.startswith(("CLAUDE", "LMUX_", "GHOSTTY_", "TERM_PROGRAM", "CMUX_"))}
-        self.env.update({"LMUX_HEADLESS": "1", "LMUX_STATE_DIR": state, "LMUX_PANE_COMMAND": self.pane_shell,
+        self.env = {k: v for k, v in os.environ.items() if not k.startswith(("CLAUDE", "BRATTY_", "GHOSTTY_", "TERM_PROGRAM", "CMUX_"))}
+        self.env.update({"BRATTY_HEADLESS": "1", "BRATTY_STATE_DIR": state, "BRATTY_PANE_COMMAND": self.pane_shell,
                          "SHELL_SESSIONS_DISABLE": "1", "HISTFILE": hist, "CLAUDE_CONFIG_DIR": cfg,
-                         "LMUX_CLAUDE_PROJECTS": self.projects, "LMUX_CONFIG_FILE": os.path.join(self.dir, "config"),
-                         "LMUX_CMUX_HOME": os.path.join(self.dir, "no-cmux"), "PATH": "/usr/bin:/bin:/usr/sbin:/sbin"})
+                         "BRATTY_CLAUDE_PROJECTS": self.projects, "BRATTY_CONFIG_FILE": os.path.join(self.dir, "config"),
+                         "BRATTY_CMUX_HOME": os.path.join(self.dir, "no-cmux"), "PATH": "/usr/bin:/bin:/usr/sbin:/sbin"})
         self.env.update(env or {})
-        self.ctl_sock = os.path.join(state, "control.sock"); self.hook_sock = os.path.join(state, "lmux.sock")
+        self.ctl_sock = os.path.join(state, "control.sock"); self.hook_sock = os.path.join(state, "bratty.sock")
         self.proc = None
 
     def __enter__(self):
@@ -156,7 +156,7 @@ class Lmux:
             except OSError:
                 time.sleep(0.02)
         else:
-            raise RuntimeError("lmux did not answer on its control socket")
+            raise RuntimeError("Bratty did not answer on its control socket")
         self.ready_s = time.time() - t0
         return self
 
@@ -183,7 +183,7 @@ class Lmux:
         return self.tokens[pane]
 
     def hook(self, sock, pane, payload):
-        sock.sendall((json.dumps({"lmux": 1, "pane": pane, "token": self.token(pane), "sent_ns": time.time_ns(),
+        sock.sendall((json.dumps({"bratty": 1, "pane": pane, "token": self.token(pane), "sent_ns": time.time_ns(),
                                   "hook": payload}) + "\n").encode())
 
     def states(self):
@@ -221,11 +221,11 @@ def check(name, value, budget, unit):
 
 
 def s_idle20():
-    with Lmux(20, 2) as L:
+    with Bratty(20, 2) as L:
         L.wait_shells(40); time.sleep(10)
         cpu, foot = cpu_pct(L.pid, 20)
         budget = BUDGET["idle20_cpu_pct"] * CI_ALLOWANCE["idle20_cpu_pct"]
-        # Over budget: one more 20 s of the same process, and the lower read counts. Work lmux does
+        # Over budget: one more 20 s of the same process, and the lower read counts. Work Bratty does
         # while idle (a timer, a redraw) is in both; a burst on the runner is in one. On CI one window
         # read 1.02% where the same commit reads 0.29-0.78%, the job's other idle checks normal.
         if cpu >= budget:
@@ -237,18 +237,18 @@ def s_idle20():
 
 
 def s_footprint():
-    # Headless LMUX_HEADLESS_BACKGROUND=1: the window counts as not key, like lmux behind another app.
+    # Headless BRATTY_HEADLESS_BACKGROUND=1: the window counts as not key, like Bratty behind another app.
     for (w, per), key in (((1, 2), "foot_bg_1x2_mb"), ((20, 2), "foot_bg_20x2_mb")):
-        with Lmux(w, per, env={"LMUX_HEADLESS_BACKGROUND": "1"}) as L:
+        with Bratty(w, per, env={"BRATTY_HEADLESS_BACKGROUND": "1"}) as L:
             L.wait_shells(w * per); time.sleep(12)  # idle GPU release after 3 s without a frame
-            check(f"footprint {w}x{per}, lmux in the background", usage(L.pid)[1], BUDGET[key], "MB")
-    with Lmux(1, 2) as L:
+            check(f"footprint {w}x{per}, Bratty in the background", usage(L.pid)[1], BUDGET[key], "MB")
+    with Bratty(1, 2) as L:
         L.wait_shells(2); time.sleep(12)
-        check("footprint 1x2, lmux in front (focused pane blinking)", usage(L.pid)[1], BUDGET["foot_fg_1x2_mb"], "MB")
+        check("footprint 1x2, Bratty in front (focused pane blinking)", usage(L.pid)[1], BUDGET["foot_fg_1x2_mb"], "MB")
 
 
 def s_running():
-    with Lmux(10, 2) as L:
+    with Bratty(10, 2) as L:
         L.wait_shells(20); time.sleep(6)
         hidden = [p for ws in L.panes[1:] for p in ws]
         s = L.hook_socket(); L.start_claude(s, hidden)
@@ -263,7 +263,7 @@ def s_running():
 
 
 def s_events():
-    with Lmux(20, 1) as L:
+    with Bratty(20, 1) as L:
         L.wait_shells(20); time.sleep(6)
         hidden = [ws[0] for ws in L.panes[1:]]
         s = L.hook_socket(); L.start_claude(s, hidden); time.sleep(2)
@@ -280,7 +280,7 @@ def s_events():
 
 
 def s_titles():
-    with Lmux(10, 1) as L:
+    with Bratty(10, 1) as L:
         L.wait_shells(10); time.sleep(6)
         spin = os.path.join(L.dir, "spin.py")
         open(spin, "w").write("import sys,time\ng='⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏'\ni=0\nwhile True:\n i+=1\n"
@@ -299,12 +299,12 @@ def s_titles():
 
 def s_hidden():
     k = 10
-    with Lmux(1, 1) as L:
+    with Bratty(1, 1) as L:
         L.wait_shells(1); time.sleep(8); a = usage(L.pid)[1]
-    with Lmux(1 + k, 1) as L:
+    with Bratty(1 + k, 1) as L:
         L.wait_shells(1 + k); time.sleep(10); b = usage(L.pid)[1]
     check("memory per never-shown workspace", (b - a) / k, BUDGET["never_shown_mb"], "MB")
-    with Lmux(1, 1) as L:
+    with Bratty(1, 1) as L:
         L.wait_shells(1); time.sleep(8); c = usage(L.pid)[1]
         for _ in range(k):
             L.ctl({"cmd": "new-workspace"}); time.sleep(1.5)  # selected (shown), then hidden by the next one
@@ -314,13 +314,13 @@ def s_hidden():
 
 def s_tabs():
     k = 9
-    with Lmux(1, 1) as L:
+    with Bratty(1, 1) as L:
         L.wait_shells(1); time.sleep(8); a = usage(L.pid)[1]
-    with Lmux(1, 1, tabs=1 + k) as L:
+    with Bratty(1, 1, tabs=1 + k) as L:
         L.wait_shells(1 + k); time.sleep(10); b = usage(L.pid)[1]
     print(f"      1 pane: {a:.1f}MB; with {k} tabs behind it (never shown): {b:.1f}MB", flush=True)
     check("memory per tab behind another, never shown", (b - a) / k, BUDGET["tab_never_shown_mb"], "MB")
-    with Lmux(1, 1) as L:
+    with Bratty(1, 1) as L:
         L.wait_shells(1); time.sleep(8); c = usage(L.pid)[1]
         for _ in range(k):
             L.ctl({"cmd": "new-tab"}); time.sleep(1.5)  # shown, then put behind by the next one
@@ -329,21 +329,21 @@ def s_tabs():
     check("memory per tab shown once, then behind another", (d - c) / k, BUDGET["tab_shown_hidden_mb"], "MB")
     foot = {}
     for on in (True, False):
-        with Lmux(20, 2, env={"LMUX_HEADLESS_BACKGROUND": "1"}, settings={"tabBarWithOneTab": on}) as L:
+        with Bratty(20, 2, env={"BRATTY_HEADLESS_BACKGROUND": "1"}, settings={"tabBarWithOneTab": on}) as L:
             L.wait_shells(40); time.sleep(12)
             foot[on] = usage(L.pid)[1]
     print(f"      20x2 one-tab panes in the background: tab bar on {foot[True]:.1f}MB, off {foot[False]:.1f}MB", flush=True)
     check("the tab bar on 40 one-tab panes (20x2, on minus off)", foot[True] - foot[False], BUDGET["tab_bar_40_mb"] * CI_ALLOWANCE["tab_bar_40_mb"], "MB")
-    with Lmux(1, 1, tabs=1 + k, env={"LMUX_HEADLESS_BACKGROUND": "1"}) as L:
+    with Bratty(1, 1, tabs=1 + k, env={"BRATTY_HEADLESS_BACKGROUND": "1"}) as L:
         L.wait_shells(1 + k); time.sleep(12); bg = usage(L.pid)[1]
-    with Lmux(1, 1, tabs=1 + k) as L:
+    with Bratty(1, 1, tabs=1 + k) as L:
         L.wait_shells(1 + k); time.sleep(12); fg = usage(L.pid)[1]
-    print(f"      1 pane + {k} tabs behind it: lmux in front {fg:.1f}MB, in the background {bg:.1f}MB", flush=True)
-    check(f"footprint 1 pane + {k} tabs, lmux in the background", bg, BUDGET["foot_bg_1x10tabs_mb"], "MB")
+    print(f"      1 pane + {k} tabs behind it: Bratty in front {fg:.1f}MB, in the background {bg:.1f}MB", flush=True)
+    check(f"footprint 1 pane + {k} tabs, Bratty in the background", bg, BUDGET["foot_bg_1x10tabs_mb"], "MB")
 
 
 def s_restore():
-    with Lmux(120, 1) as L:
+    with Bratty(120, 1) as L:
         check("restore 120 workspaces x 1 pane (same folder): ready", L.ready_s, BUDGET["restore120_ready_s"] * CI_ALLOWANCE["restore120_ready_s"], "s")
         L.wait_shells(120, timeout=60); time.sleep(5)
         walls = []
@@ -354,7 +354,7 @@ def s_restore():
 
 
 def s_indexer():
-    root = tempfile.mkdtemp(prefix="lmux-perf-index.", dir="/tmp")
+    root = tempfile.mkdtemp(prefix="bratty-perf-index.", dir="/tmp")
     try:
         random.seed(7)
         words = "refund validation 환불 금액 검증 login bug test fix cache index session sidebar terminal render pane".split()
@@ -380,7 +380,7 @@ def s_indexer():
                     for l in lines: f.write(l + "\n"); w += len(l) + 1
                     parent = f'"{sid}-a{n}"'
         os.makedirs(os.path.join(root, "archive"))
-        out = subprocess.run(["/usr/bin/time", "-l", EXE, "--lmux-index", "refresh", os.path.join(root, "sessions.db"), projects,
+        out = subprocess.run(["/usr/bin/time", "-l", EXE, "--bratty-index", "refresh", os.path.join(root, "sessions.db"), projects,
                               os.path.join(root, "archive")], capture_output=True, text=True)
         peak = next((int(l.split()[0]) for l in out.stderr.splitlines() if "peak memory footprint" in l), None)
         if out.returncode != 0 or peak is None:

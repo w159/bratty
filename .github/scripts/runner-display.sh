@@ -10,7 +10,7 @@ if [ "${GITHUB_ACTIONS:-}" != "true" ]; then
   exit 2
 fi
 
-# The runner image turns Reduce Transparency on; lmux's sidebar is then opaque by design, and the
+# The runner image turns Reduce Transparency on; Bratty's sidebar is then opaque by design, and the
 # real-window polish checks look at the translucent one a default Mac shows.
 defaults write com.apple.universalaccess reduceTransparency -bool false \
   || echo "::warning::could not turn Reduce Transparency off"

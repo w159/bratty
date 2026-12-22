@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="200 200 624 680" role="img" aria-label="Bratty"><title>Bratty</title>
+  <defs><clipPath id="m"><path d="M300 652Q512 772 724 628V900H300Z"/></clipPath></defs>
+  <g clip-path="url(#m)"><g><path d="M520 640H664V764A72 72 0 0 1 520 764Z" fill="#FF3D71"/><path d="M592 700V768" stroke="#C41F50" stroke-width="16" stroke-linecap="round"/></g></g>
+  <path d="M308 312L436 412L308 512" fill="none" stroke="#FFF4E8" stroke-width="76" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="606" y="292" width="104" height="240" rx="26" fill="#FFF4E8"></rect>
+  <path d="M308 652Q512 772 716 628" fill="none" stroke="#FFF4E8" stroke-width="64" stroke-linecap="round"/>
+</svg>

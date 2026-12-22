@@ -2,25 +2,25 @@
 
 ## Ghostty (libghostty / GhosttyKit and adapted macOS sources)
 
-lmux links libghostty (GhosttyKit.xcframework) built from
+Bratty links libghostty (GhosttyKit.xcframework) built from
 https://github.com/ghostty-org/ghostty at commit `ff23824`, bundles its
 `terminfo` and `shell-integration` resources, and contains source code adapted
 from Ghostty's macOS app.
 
-**Modified.** The libghostty in lmux is built from that commit with lmux's changes applied
-(`scripts/ghostty.patch`, every change marked `lmux:`): `src/main_ghostty.zig` (no per-thread
+**Modified.** The libghostty in Bratty is built from that commit with Bratty's changes applied
+(`scripts/ghostty.patch`, every change marked `lmux:`, the app's earlier name): `src/main_ghostty.zig` (no per-thread
 alternate signal stack) and `src/renderer/{Metal,generic,Thread}.zig` (an idle, unfocused surface
 releases its GPU memory). The Swift files below are modified adaptations, not verbatim copies:
 
-| lmux file | adapted from (ghostty `macos/Sources/...`) |
+| Bratty file | adapted from (ghostty `macos/Sources/...`) |
 |---|---|
-| `Sources/LmuxTerminal/SurfaceView.swift` | `Ghostty/Surface View/SurfaceView_AppKit.swift` (key handling, NSTextInputClient/IME, mouse, scroll, copy/paste) |
-| `Sources/LmuxTerminal/GhosttyRuntime.swift` | `Ghostty/Ghostty.App.swift` (runtime callbacks, clipboard, actions) |
-| `Sources/LmuxTerminal/GhosttyConfig.swift` | `Ghostty/Ghostty.Config.swift` (config loading) |
-| `Sources/LmuxTerminal/GhosttyInput.swift` | `Ghostty/Ghostty.Input.swift`, `Ghostty/NSEvent+Extension.swift`, `Helpers/KeyboardLayout.swift`, `Helpers/Extensions/String+Extension.swift` |
-| `Sources/LmuxTerminal/SurfaceScroller.swift` | `Ghostty/Surface View/SurfaceScrollView.swift` (scrollback scroller) |
-| `Sources/LmuxTerminal/UntrustedURL.swift` | `Helpers/UntrustedURL.swift`, `Helpers/UntrustedURLAlert.swift` (opening links from terminal output); `Ghostty/Ghostty.App.swift` (`openURL`) |
-| `Sources/LmuxUI/Overlays.swift` (`LinkBanner`) | `Helpers/URLHoverBanner.swift`, `Helpers/UntrustedURL.swift` (`displayString`) (link hover banner) |
+| `Sources/BrattyTerminal/SurfaceView.swift` | `Ghostty/Surface View/SurfaceView_AppKit.swift` (key handling, NSTextInputClient/IME, mouse, scroll, copy/paste) |
+| `Sources/BrattyTerminal/GhosttyRuntime.swift` | `Ghostty/Ghostty.App.swift` (runtime callbacks, clipboard, actions) |
+| `Sources/BrattyTerminal/GhosttyConfig.swift` | `Ghostty/Ghostty.Config.swift` (config loading) |
+| `Sources/BrattyTerminal/GhosttyInput.swift` | `Ghostty/Ghostty.Input.swift`, `Ghostty/NSEvent+Extension.swift`, `Helpers/KeyboardLayout.swift`, `Helpers/Extensions/String+Extension.swift` |
+| `Sources/BrattyTerminal/SurfaceScroller.swift` | `Ghostty/Surface View/SurfaceScrollView.swift` (scrollback scroller) |
+| `Sources/BrattyTerminal/UntrustedURL.swift` | `Helpers/UntrustedURL.swift`, `Helpers/UntrustedURLAlert.swift` (opening links from terminal output); `Ghostty/Ghostty.App.swift` (`openURL`) |
+| `Sources/BrattyUI/Overlays.swift` (`LinkBanner`) | `Helpers/URLHoverBanner.swift`, `Helpers/UntrustedURL.swift` (`displayString`) (link hover banner) |
 
 ```
 MIT License
@@ -64,7 +64,7 @@ the binary on macOS, as Ghostty's built-in fallbacks: JetBrains Mono and Symbols
 
 ### FreeType
 
-FreeType is dual-licensed. lmux elects the **FreeType License (FTL)** (the
+FreeType is dual-licensed. Bratty elects the **FreeType License (FTL)** (the
 BSD-style option, not the GPLv2 option), per the credit requirement below:
 
 > Portions of this software are copyright © the FreeType Project (www.freetype.org). All rights
@@ -280,7 +280,7 @@ SUCH DAMAGE.
 ### simdutf
 
 simdutf (confirmed linked via `nm`/`strings`, version 9.0.0) is dual-licensed Apache-2.0 / MIT by
-the simdutf project (https://github.com/simdutf/simdutf); lmux uses it under the MIT License
+the simdutf project (https://github.com/simdutf/simdutf); Bratty uses it under the MIT License
 (`LICENSE-MIT` at tag v9.0.0, below). The vendored amalgamation also embeds one file adapted from
 PyTorch, `include/simdutf/internal/isadetection.h`, whose BSD-style notice follows.
 
@@ -562,7 +562,7 @@ Copyright (c) The Highway Project Authors. Apache License 2.0 (an alternative BS
 
 ### Wuffs
 
-Copyright 2023 The Wuffs Authors. Dual-licensed MIT / Apache-2.0; lmux elects the MIT option (reproduced below).
+Copyright 2023 The Wuffs Authors. Dual-licensed MIT / Apache-2.0; Bratty elects the MIT option (reproduced below).
 
 ```
 Copyright 2023 The Wuffs Authors
@@ -1868,7 +1868,7 @@ Ghostty's debug UI links Dear ImGui through generated C bindings
 pinned to ImGui v1.92.5-docking). The actually-compiled, copyrightable code is Dear ImGui itself
 (Omar Cornut), MIT-licensed. Dear Bindings' generated wrapper files carry no separate license
 header of their own beyond a pointer back to the dear_bindings project; Dear Bindings is itself
-distributed under the MIT license, but lmux does not ship the generator, only its generated,
+distributed under the MIT license, but Bratty does not ship the generator, only its generated,
 ImGui-MIT-covered output, and so only the ImGui license is reproduced here.
 
 ```
@@ -3370,13 +3370,13 @@ authorization of the copyright holder.
 ### z2d
 
 Copyright © 2024-2026 Chris Marchesi. **Mozilla Public License 2.0** (MPL-2.0) — the only
-copyleft-flavored (as opposed to permissive) license among lmux's linked dependencies. z2d is used
+copyleft-flavored (as opposed to permissive) license among Bratty's linked dependencies. z2d is used
 for sprite/glyph rasterization (`font/sprite/canvas.zig`, `font/sprite/Face.zig`,
 `font/glyf_rasterize.zig`, `renderer/Overlay.zig`). MPL-2.0 is file-level copyleft: it requires
 that modifications to z2d's own source files be made available in source form, but it explicitly
 permits combining MPL-covered files with proprietary code in a "Larger Work" (Section 3.3) without
-that surrounding code becoming MPL-licensed — so this does not require lmux itself to be
-open-sourced. lmux has not modified z2d's sources, so no additional disclosure obligation is
+that surrounding code becoming MPL-licensed — so this does not require Bratty itself to be
+open-sourced. Bratty has not modified z2d's sources, so no additional disclosure obligation is
 triggered beyond carrying this notice and the license text (Section 3.1/3.2). z2d's Source Code
 Form is available at https://github.com/vancluever/z2d (commit `8787d71`, the one Ghostty pins). z2d's `LICENSE` file
 also carries forward notices for code it adapted from Cairo (MPL 1.1 relicensed to MPL 2.0),
@@ -4258,7 +4258,7 @@ SOFTWARE.
 ## Fonts embedded in libghostty
 
 Ghostty compiles two fonts into libghostty (`src/font/embedded.zig`), used as its built-in
-fallbacks; they are inside lmux's executable, unmodified.
+fallbacks; they are inside Bratty's executable, unmodified.
 
 ### JetBrains Mono
 
@@ -4398,8 +4398,8 @@ SOFTWARE.
 
 ## Ghostty shell integration scripts
 
-`lmux.app/Contents/Resources/ghostty/shell-integration/` is Ghostty's `src/shell-integration/`,
-unmodified. They are standalone scripts the shell sources, not linked into lmux, and they are
+`Bratty.app/Contents/Resources/ghostty/shell-integration/` is Ghostty's `src/shell-integration/`,
+unmodified. They are standalone scripts the shell sources, not linked into Bratty, and they are
 their own source code. Two of them are under licenses other than Ghostty's MIT:
 
 - `bash/ghostty.bash`, `zsh/.zshenv`, `zsh/ghostty-integration`: based on kitty's shell
@@ -4439,7 +4439,7 @@ NAVER Corporation, Reserved Font Name "D2Coding". SIL Open Font License 1.1;
 full text in `Resources/Fonts/D2Coding-OFL.txt`. They are the Regular and Bold faces of
 D2Coding-Ver1.3.3-20260725-all.ttc (kept in `assets/fonts/`), packed as WOFF 1.0 with the
 font tables unchanged and no WOFF metadata (`App/scripts/make-fonts.py`), which the OFL FAQ
-(2.2) does not count as a Modified Version. `lmux.app` ships them unpacked back to TrueType
+(2.2) does not count as a Modified Version. `Bratty.app` ships them unpacked back to TrueType
 (`D2Coding-Regular.ttf`, `D2Coding-Bold.ttf`, the same tables; `App/scripts/woff-to-ttf.py`).
 
 ## Color themes
@@ -4453,11 +4453,11 @@ https://github.com/mbadolato/iTerm2-Color-Schemes, MIT License, Copyright (c) Ma
 The color schemes are the work of their original authors (Catppuccin, Tokyo Night, Dracula,
 Gruvbox, Solarized, Atom One, Rosé Pine, Kanagawa, Everforest, GitHub Primer, Ayu); the theme
 files are distributed under iTerm2-Color-Schemes' MIT License as in Ghostty. The Nord palette
-(`Sources/LmuxTerminal/Nord.swift`) is by Arctic Ice Studio & Sven Greb,
+(`Sources/BrattyTerminal/Nord.swift`) is by Arctic Ice Studio & Sven Greb,
 https://www.nordtheme.com, MIT License.
 
-**Modified: Nord Light.** lmux's default light theme. Its green, yellow and cyan (palette 2 / 10,
-3 / 11, 6, 14) are darkened, same hue, just enough to reach 2.2:1 on its background, so lmux's
+**Modified: Nord Light.** Bratty's default light theme. Its green, yellow and cyan (palette 2 / 10,
+3 / 11, 6, 14) are darkened, same hue, just enough to reach 2.2:1 on its background, so Bratty's
 `minimum-contrast = 2` keeps `git diff` and `ls` colored instead of drawing them black:
 2 / 10 `#96b17f` -> `#89a76f`, 3 / 11 `#c5a565` -> `#bd9950`, 6 `#7bb3c3` -> `#67a7ba`,
 14 `#82afae` -> `#75a7a6`. Everything else is as in Ghostty's file.

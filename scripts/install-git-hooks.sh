@@ -13,16 +13,16 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 HOOK="$(git -C "$ROOT" rev-parse --git-path hooks)/pre-push"
 case "$HOOK" in /*) ;; *) HOOK="$ROOT/$HOOK" ;; esac
-MARK="# lmux pre-push hook (scripts/install-git-hooks.sh)"
+MARK="# Bratty pre-push hook (scripts/install-git-hooks.sh)"
 
 if [ "${1:-}" = "--uninstall" ]; then
-  if [ -f "$HOOK" ] && grep -qF "$MARK" "$HOOK"; then rm -f "$HOOK"; echo "removed $HOOK"; else echo "no lmux pre-push hook installed"; fi
+  if [ -f "$HOOK" ] && grep -qF "$MARK" "$HOOK"; then rm -f "$HOOK"; echo "removed $HOOK"; else echo "no Bratty pre-push hook installed"; fi
   exit 0
 fi
 [ -z "${1:-}" ] || { sed -n '2,11p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 1; }
 
 if [ -e "$HOOK" ] && ! grep -qF "$MARK" "$HOOK"; then
-  echo "error: $HOOK already exists and is not lmux's; move it away first" >&2
+  echo "error: $HOOK already exists and is not Bratty's; move it away first" >&2
   exit 1
 fi
 mkdir -p "$(dirname "$HOOK")"

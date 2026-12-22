@@ -1,21 +1,20 @@
 name: Feature request
-description: Suggest something lmux doesn't do yet.
+description: Suggest something Bratty doesn't do yet.
 labels: [enhancement]
 body:
   - type: markdown
     attributes:
       value: |
-        lmux stays light: features many people use stay; things that are mostly weight go.
-        Please describe how many people would use this and what it costs — in app size, idle
-        CPU/memory, settings, or complexity. See the README's
-        ["Things That Are Missing on Purpose"](../../README.md#things-that-are-missing-on-purpose)
-        section for what's already been left out on purpose, and why.
+        Bratty stays light: features many people use stay; things that are mostly weight go.
+        Please describe how many people would use this and what it costs: app size, idle
+        CPU and memory, settings, or complexity. The bar is in
+        [the scope rule](https://github.com/w159/bratty/blob/main/CONTRIBUTING.md#the-scope-rule).
 
   - type: textarea
     id: problem
     attributes:
       label: What problem does this solve?
-      description: What are you trying to do that lmux doesn't help with today?
+      description: What are you trying to do that Bratty doesn't help with today?
     validations:
       required: true
 
@@ -23,7 +22,7 @@ body:
     id: proposal
     attributes:
       label: Proposed feature
-      description: What would you want lmux to do instead?
+      description: What would you want Bratty to do instead?
     validations:
       required: true
 
@@ -31,7 +30,7 @@ body:
     id: who
     attributes:
       label: Who would use this?
-      description: Is this a "most people who use lmux" thing, or a niche workflow? Be honest — this is the main thing that decides whether it fits.
+      description: Is this a "most people who use Bratty" thing, or a niche workflow? Be honest — this is the main thing that decides whether it fits.
     validations:
       required: true
 
@@ -47,6 +46,6 @@ body:
     id: alternatives
     attributes:
       label: Alternatives considered
-      description: Can this be done today with existing lmux/Ghostty config, a shell alias, or another tool?
+      description: Can this be done today with existing Bratty or Ghostty config, a shell alias, or another tool?
     validations:
       required: false

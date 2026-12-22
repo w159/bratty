@@ -7,7 +7,7 @@ left, its Edit (diff) preview and the prompt box with the "accept edits on" hint
   build_fixtures.py CAPTURE_DIR OUT_DIR --markdown    Claude's markdown reply, 4 themes: claude-markdown.{ans,json}
   build_fixtures.py CAPTURE_DIR OUT_DIR --samples     ls / git / ANSI / 256 / truecolor: samples.{ans,json}
 The .json lists each run of text (same attributes, one row): its cells, SGR and kind; the
-contrast apptest (lmux-apptest --contrast) measures them from the renderer's pixels.
+contrast apptest (bratty-apptest --contrast) measures them from the renderer's pixels.
 """
 import json, os, re, sys
 

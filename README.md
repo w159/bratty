@@ -1,130 +1,181 @@
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="assets/logo-dark.svg">
-    <img src="assets/logo.svg" alt="lmux" width="240">
+    <source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="assets/brand/logo-dark.svg">
+    <source media="(prefers-reduced-motion: reduce)" srcset="assets/brand/logo.svg">
+    <source media="(prefers-color-scheme: dark)" srcset="assets/brand/logo-animated-dark.svg">
+    <img src="assets/brand/logo-animated.svg" alt="Bratty" width="360">
   </picture>
 </p>
 
-<h3 align="center">light mux.</h3>
+<h3 align="center">The terminal for agents that want attention.</h3>
+
+<p align="center">A native macOS terminal that shows which of your coding agents is working, which is done and which is waiting for you.</p>
 
 <p align="center">
-  A light, native macOS terminal for living in Claude Code and Codex all day.
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/screenshots/hero-dark.png">
+    <img src="assets/screenshots/hero-light.png" alt="Bratty with workspaces in the sidebar and two Claude Code sessions side by side" width="900">
+  </picture>
 </p>
 
+<p align="center"><a href="https://github.com/w159/bratty/releases/latest/download/bratty-arm64.dmg"><b>Download for macOS</b></a></p>
 
 <p align="center">
-  <a href="https://github.com/w159/lmux/releases/latest/download/lmux-arm64.dmg">
-    <picture>
-      <source media="(prefers-color-scheme: dark)" srcset="assets/download-macos-dark.svg">
-      <img src="assets/download-macos.svg" alt="Download app for macOS" width="146" height="60">
-    </picture>
-  </a>
+  <img src="https://img.shields.io/badge/macOS-26%2B-2E2140?logo=apple&logoColor=white" alt="macOS 26+">
+  <img src="https://img.shields.io/badge/Apple%20silicon-arm64-2E2140" alt="Apple silicon">
+  <a href="https://github.com/w159/bratty/releases/latest"><img src="https://img.shields.io/github/v/release/w159/bratty?label=release&color=E0245A" alt="latest release"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-2E2140" alt="MIT license"></a>
 </p>
 
-<p align="center">
-  <img src="https://img.shields.io/badge/macOS-26%2B-2E3440?logo=apple&logoColor=white" alt="macOS 26+">
-  <img src="https://img.shields.io/badge/built%20on-libghostty-5E81AC" alt="built on libghostty">
-  <a href="https://github.com/w159/lmux/releases/latest"><img src="https://img.shields.io/github/v/release/w159/lmux?label=release&color=88C0D0" alt="latest release"></a>
-  <img src="https://img.shields.io/badge/license-MIT-A3BE8C" alt="MIT">
-</p>
+<p align="center"><a href="#install">Install</a> &middot; <a href="#what-it-does">Features</a> &middot; <a href="#limits">Limits</a> &middot; <a href="docs/README.md">Docs</a></p>
 
----
+## Install
 
-lmux is a native macOS terminal multiplexer built on libghostty: workspaces in a sidebar, splits and tabs in each one, and status for the Claude Code and Codex sessions running in them. This repository is a fork that adds manual color control, richer sidebar rows, SSH file tools, a browser tab and a built-in updater.
+1. [Download bratty-arm64.dmg](https://github.com/w159/bratty/releases/latest/download/bratty-arm64.dmg). Older versions and the zip are on [Releases](https://github.com/w159/bratty/releases).
+2. Open it and drag Bratty.app to Applications.
 
-## What this fork adds
+**Bratty, Check for Updates...** installs newer releases. It runs only when you choose it.
 
-- **Colors you set yourself.**<br>
-  Settings has a Colors list for the app (sidebar background, text, accents, borders) and for the terminal (background, foreground, cursor, selection and the 16 ANSI colors). Each color has its own reset, and the 26 themes still work as a starting point.
+## Why Bratty
 
-- **Sidebar rows that say more.**<br>
-  A row is titled with its folder, shows the last input or output on a second line, and carries a glyph for what is happening (working, needs input, done, failed). Right-click a row to give it one of nine colors or a custom one, pick an icon from a grid of SF Symbols, pin it to the top, or put it in a collapsible group. The active row is filled with its color; inactive rows are tinted.
+- **You see who needs you.** Every workspace in the sidebar shows the state of its agents, and `⇧⌘J` jumps to the one that is waiting.
+- **It listens, it does not wrap.** `claude` and `codex` start, run and print exactly as they do without Bratty. It reads their hooks and the files they already write.
+- **It comes back.** After a quit, an update or a restart, the same workspaces, splits and folders return and the agent sessions resume.
 
-- **SSH that looks and works right.**<br>
-  Panes start with `TERM=xterm-256color`, so remote shells have color without a terminfo entry on the host. When the focused pane runs `ssh`, a Remote Files panel opens beside it and reuses that login (OpenSSH connection sharing), so there is no second password prompt. New tabs and splits opened from an ssh pane connect to the same host. Browse, rename, delete, make folders, download, and upload by drag and drop or from the context menu. The panel collapses to a rail and `⌥⌘F` toggles it.
+## What it does
 
-- **Edit remote files in a tab.**<br>
-  Double-click a file in Remote Files, or right-click it and choose Edit, to open it in a tab next to the terminal. `⌘S` saves back to the host through a temporary file, so a failed upload leaves the original as it was. Markdown files get an Edit / Split / Preview switch. Line endings and file mode are kept.
+### Agents
 
-- **A browser tab.**<br>
-  The globe button at the right of a pane's tab bar opens a WebKit browser tab in that pane, and `⌥⌘B` opens one in the focused pane. It is meant for docs and local dev servers (`http://localhost` works). Only `http` and `https` pages load, and camera, microphone and location requests are denied.
+- **Status.** Running, needs you, done or failed, for Claude Code and Codex, with a ring on the pane, a mark on the row and one notification per event. omp and pi report status in the sidebar too, and any program can by printing [OSC 7501](docs/agents.md#any-agent-osc-7501).
 
-- **A darker icon, and a choice of icons.**<br>
-  The app icon is dark purple. Settings has an App Icon grid with five more (the original white, graphite, midnight, forest and ember) that change the Dock icon while lmux runs.
+  <img src="assets/gifs/needs-input.gif" alt="A background agent waits for a permission and ⇧⌘J jumps to it" width="800">
 
-- **Updates from this repository.**<br>
-  **lmux, Check for Updates...** reads the latest release here and installs it after checking its SHA-256, its code signature and that it was signed by the same Developer ID team as the running app. Nothing is checked in the background.
+- **Hooks you approve.** Claude Code and Codex hooks are optional. Bratty shows the exact diff before it changes a file, and uninstall takes its lines out again.
+- **Undo a prompt.** Sent it to the wrong session? Press `⌘Z` while the "Sent to" toast is up, or hover a turn and press `×` to rewind to just before it, `✎` to edit it again. Claude Code only.
 
-## What it already did
+  <img src="assets/gifs/forget.gif" alt="Taking back a prompt that went to the wrong session" width="800">
 
-- **Know which agent needs you.** Status comes from Claude Code's hooks and from Codex: running, needs you, done or failed. There is a ring on the pane, a glyph on the row and one notification per event; `⇧⌘J` jumps to whoever is waiting.
+- **History.** `⇧⌘H` searches past Claude Code and Codex sessions, Korean included, and resumes one in its own folder.
 
-  <img src="assets/gifs/needs-input.gif" alt="Five workspaces in the sidebar; two agents stop on a permission prompt, their rows get a badge and the pane a ring, and ⇧⌘J jumps to each one" width="700">
+  <img src="assets/gifs/history.gif" alt="Searching History and resuming a past session" width="800">
 
-- **Take back a prompt.** Hover a turn and press `×` to rewind Claude to just before it, or `✎` to get the prompt back for editing. `⌘Z` undoes the prompt you just sent.
-- **Everything comes back.** After a quit, an update or a reboot, the same workspaces, splits and folders return, and Claude Code and Codex sessions resume. History (`⇧⌘H`) finds closed sessions.
-- **cmux import.** One click brings over a cmux theme, fonts, shortcuts and open workspaces.
-- **CJK input.** Korean, Japanese and Chinese input methods compose in place, and wide characters take exactly two cells.
-- **Never wraps `claude` or `codex`.** lmux listens through hooks and the files the agents already write, so they behave the same with or without it.
+### SSH
 
-The full list is in [docs/features.md](docs/features.md). Changes made in this fork are in [docs/CHANGELOG.md](docs/CHANGELOG.md).
+- **Remote files.** When a pane runs `ssh`, a file panel opens beside it over the same login. Browse, upload, download, rename, delete, and edit files in a tab.
+- **Links through the host.** A link clicked in an `ssh` pane opens in a Bratty browser tab that reaches the network, and the host's localhost, through that pane's connection.
+- **New tabs follow.** A split or tab opened from an `ssh` pane connects to the same host.
 
-## Installation
+### Browser and extensions
 
-Download [lmux-arm64.dmg](https://github.com/w159/lmux/releases/latest/download/lmux-arm64.dmg), open it and drag lmux.app to Applications. Older versions and the zip are on [Releases](https://github.com/w159/lmux/releases). It needs macOS 26 or later on Apple silicon (Intel Macs are not supported).
+- **Browser tabs** next to your terminals (`⌥⌘B`), using the system WebKit engine. Microsoft sign-in and Microsoft 365 links, and sites you add, always open outside Bratty.
+- **Extensions** are off by default. Install one from a folder or .zip; Bratty shows its permissions first.
 
-Releases are signed with a Developer ID and notarized by Apple. After the first install, **lmux, Check for Updates...** installs newer releases.
+### tmux
 
-To build from source, run `scripts/bootstrap.sh` once and then `App/scripts/bundle.sh`. Details are in [App/README.md](App/README.md).
+tmux sessions started from a pane are listed under its workspace, with Watch (read-only) and Attach. The `+` menu has the others.
 
-## Usage
+<img src="assets/screenshots/launcher.png" alt="The sidebar with a tmux line under a workspace, and the launcher menu's items" width="800">
 
-On first launch lmux offers to install a few Claude Code hooks, and Codex hooks if the Codex CLI is present. It shows the exact diff before changing anything, and the app works without them; you only lose agent status.
+### Settings > Agents
 
-These are the default shortcuts. A `keybind` line in your Ghostty config overrides them, and the menus show whatever is bound.
+One manager for Claude Code, Codex, omp and pi: a side-by-side table of MCP servers, skills, custom agents, hooks and plugins, with copy and sync between agents. Changes are previewed, and nothing runs or is written until you confirm.
 
-| to do this                                    | press                                            |
-|-----------------------------------------------|--------------------------------------------------|
-| new workspace                                 | `⌘N`                                             |
-| split right / down                            | `⌘D` / `⇧⌘D`                                     |
-| close a tab / a workspace                     | `⌘W` / `⇧⌘W`, or `×` on a hovered row            |
-| new tab in the pane                           | `⌘T`                                             |
-| switch tab                                    | `⇧⌘[` / `⇧⌘]`, `⌃1`–`⌃8`, `⌃9` for the last      |
-| switch workspace                              | `⌘1`–`⌘8`, `⌘9` for the last, `⌃⌘[` / `⌃⌘]`     |
-| reorder workspaces                            | drag a row                                       |
-| move between panes                            | `⌘[` / `⌘]`                                      |
-| zoom the focused pane (hide the rest)         | `⇧⌘↩`                                            |
-| jump to the agent that needs you              | `⇧⌘J`                                            |
-| latest unread / recent notifications          | `⇧⌘U` / click the bell                           |
-| reset a row's status by hand                  | right-click it, then **Clear Status**            |
-| search past sessions                          | `⇧⌘H`                                            |
-| copy / edit & resend / remove a turn          | hover it, then `⧉` / `✎` / `×`                   |
-| copy the last reply as markdown               | `⌥⌘C`                                            |
-| undo the prompt you just sent                 | `⌘Z` while the "Sent to …" toast is up          |
-| find in scrollback                            | `⌘F`                                             |
-| toggle the sidebar                            | `⌃⌘S`                                            |
-| color, icon, pin or group a workspace        | right-click its row                              |
-| show or hide Remote Files (ssh panes)         | `⌥⌘F`                                            |
-| edit a remote file                            | double-click it in Remote Files; `⌘S` saves      |
-| new browser tab                               | `⌥⌘B`, or the globe button on a pane's tab bar   |
-| new project, coding agent, terminal or SSH   | `+`, or right-click empty sidebar space          |
-| check for updates                             | **lmux, Check for Updates...**                   |
-| theme, font and the rest                      | `⌘,`                                             |
+<img src="assets/screenshots/settings-agents.png" alt="The table in Settings > Agents comparing what claude, codex, omp and pi have" width="700">
+
+### Settings
+
+`⌘,` opens themes, fonts, colors you set one by one, notifications, the app icon and more. Your Ghostty config is read as it is. Workspaces can be colored, pinned and grouped, and Korean, Japanese and Chinese input compose in place.
+
+The full list is in [docs/features.md](docs/features.md).
+
+## First five minutes
+
+1. On first launch Bratty offers the Claude Code hooks, and the Codex hooks if Codex is installed. **Show the exact change** shows the diff. Codex asks once to trust them: choose **Trust all and continue**.
+2. Run `claude` or `codex` in the pane and give it a task. The sidebar row shows a spinner.
+3. Press `⌘N` for a second workspace and keep working. When the first agent needs you, `⇧⌘J` takes you there.
+4. Split with `⌘D`, open a tab with `⌘T`, search past sessions with `⇧⌘H`.
+5. Quit and open Bratty again. Your workspaces and sessions come back.
+
+Coming from cmux? Bratty offers to [bring over your setup](docs/guide/from-cmux.md).
+
+## The `bratty` command
+
+`bratty` is on the `PATH` in every Bratty pane.
+
+```sh
+# Every workspace and pane, with each agent's state
+bratty list --json
+
+# Start a Codex review in the background; it prints the new pane's id
+bratty new-workspace --background --cwd . --cmd "codex 'Review the diff. Write your findings to .review.md.'"
+# Wait for it, using that id
+bratty wait <pane> --until done --timeout 1800
+
+# Post a notification from a script
+bratty notify --title "Build" "done"
+```
+
+More in [the CLI guide](docs/guide/cli.md) and [docs/agents.md](docs/agents.md).
+
+## Shortcuts
+
+A `keybind` line in your Ghostty config overrides these.
+
+| to do this | press |
+|---|---|
+| new workspace | `⌘N` |
+| split right / down | `⌘D` / `⇧⌘D` |
+| new tab | `⌘T` |
+| close a tab / a workspace | `⌘W` / `⇧⌘W` |
+| switch tab | `⇧⌘[` / `⇧⌘]` |
+| switch workspace | `⌘1` to `⌘9`, `⌃⌘[` / `⌃⌘]` |
+| move between panes | `⌘[` / `⌘]` |
+| zoom the focused pane | `⇧⌘↩` |
+| jump to the agent that needs you | `⇧⌘J` |
+| search past sessions | `⇧⌘H` |
+| copy the last reply as markdown | `⌥⌘C` |
+| find in scrollback | `⌘F` |
+| new browser tab | `⌥⌘B` |
+| show or hide Remote Files | `⌥⌘F` |
+| toggle the sidebar | `⌃⌘S` |
+| Settings | `⌘,` |
+
+All of them: [docs/guide/shortcuts.md](docs/guide/shortcuts.md).
 
 ## Privacy
 
-There is no telemetry, no crash reporting and no background network activity. lmux uses the network only when you ask: Check for Updates reads this repository's latest release, a browser tab loads the pages you open, and Remote Files talks to the host your pane is already connected to. What lmux writes to disk, and how to remove it, is listed in [docs/features.md](docs/features.md).
+Bratty has no telemetry, no crash reporting and no background update check. The network is used by what you do: Check for Updates reads this repository's latest release, browser tabs load the pages you open, Remote Files talks to your `ssh` host, and the programs you run do what they do. Every file Bratty writes, and how to remove it, is listed in [Privacy and files on disk](docs/guide/privacy.md).
 
-## Development
+## Limits
 
-- Tests: `cd Core && swift test`, and `App/scripts/apptest.sh --quick` for the headless app checks. See [CONTRIBUTING.md](CONTRIBUTING.md).
-- Idle cost matters: nothing should run on a timer when no pane is changing.
-- No code from cmux (GPL) goes into this repository.
+- Apple silicon and macOS 26 or later only. No Intel, Linux or Windows.
+- Microsoft sign-in and Microsoft 365 pages open outside Bratty.
+- No Chrome Web Store downloads, no .crx, no native messaging. Some Chrome extensions will not work.
+- tmux sessions are listed for this Mac only, not for `ssh` hosts.
+- While a host's browser tab is open, other programs on this Mac can use the same connection.
+- Edit, remove and undo of a sent prompt work with Claude Code only.
 
-## Acknowledgements
+## Moving from lmux
 
-- lmux was created by Soohwan Kim; this fork builds on that work under the MIT license
-- [Ghostty](https://github.com/ghostty-org/ghostty) and libghostty, for the terminal itself
-- [cmux](https://github.com/manaflow-ai/cmux), for the idea and the layout
+lmux cannot update itself to Bratty, so install Bratty by hand once. At its first start Bratty copies your lmux settings, layout, history and terminal config, and leaves lmux's files as they are. Quit lmux first: while it is running, Bratty asks you to quit it, or to start without copying. Details are in [Privacy and files on disk](docs/guide/privacy.md#coming-from-lmux).
 
-<sub>MIT. Not affiliated with cmux, Ghostty, Anthropic or OpenAI; their names are used only to describe what lmux works with. Third-party licenses are in <a href="App/THIRD_PARTY_NOTICES.md">THIRD_PARTY_NOTICES</a>, also shipped inside lmux.app.</sub>
+## Build from source
+
+You need an Apple silicon Mac on macOS 26 or later with a full Xcode (Swift 6.2 tools or newer).
+
+```sh
+git clone https://github.com/w159/bratty.git
+cd bratty
+scripts/bootstrap.sh     # fetches the pinned Ghostty and Zig, builds GhosttyKit
+App/scripts/bundle.sh    # builds App/build/Bratty.app
+```
+
+Tests and the ground rules are in [CONTRIBUTING.md](CONTRIBUTING.md). Report security issues as described in [SECURITY.md](SECURITY.md). The name, mark and colours are in [the brand guide](docs/brand.md).
+
+## Credits
+
+Bratty began as a fork of [lmux](https://github.com/sooftware/lmux) by Soohwan Kim, under the MIT license, and is now developed independently. It is built on [Ghostty](https://github.com/ghostty-org/ghostty), and the layout idea comes from [cmux](https://github.com/manaflow-ai/cmux).
+
+## License
+
+MIT, see [LICENSE](LICENSE). Third-party licenses are in [THIRD_PARTY_NOTICES](App/THIRD_PARTY_NOTICES.md). Bratty is not affiliated with cmux, Ghostty, Anthropic or OpenAI.

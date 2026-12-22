@@ -1,5 +1,5 @@
 #!/bin/bash
-# The REAL Codex CLI in headless lmux panes, against a local mock of the Responses API
+# The REAL Codex CLI in headless Bratty panes, against a local mock of the Responses API
 # (codex-mock.py): no login, no API key, no network. CODEX_HOME, HOME and the work dir are temp
 # dirs; panes run the isolated zsh. Needs `codex` on PATH (any version with hooks, 0.166+).
 #
@@ -8,17 +8,17 @@
 # Runs three times (see CodexReal.swift): Codex as installed (its shared app-server daemon runs
 # every session's hooks with the environment of the codex that started it), with the daemon off
 # (`features.daemon_auto_start = false`, as a user may set it), and with a daemon started outside
-# lmux already running.
+# Bratty already running.
 set -euo pipefail
 APP_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 export DEVELOPER_DIR="${DEVELOPER_DIR:-$(xcode-select -p)}"
 source "$APP_DIR/scripts/swift-sdk.sh"
 CODEX="$(command -v codex)" || { echo "codexreal.sh: codex not on PATH" >&2; exit 2; }
 cd "$APP_DIR"
-swift build --product lmux-apptest >/dev/null
-(cd ../Core && swift build --product lmux-hook >/dev/null)
+swift build --product bratty-apptest >/dev/null
+(cd ../Core && swift build --product bratty-hook >/dev/null)
 BIN="$(swift build --show-bin-path)"
-T="$(mktemp -d /tmp/lmux-cxreal.XXXXXX)"   # short: Unix socket paths
+T="$(mktemp -d /tmp/bratty-cxreal.XXXXXX)"   # short: Unix socket paths
 B="$(mkdir -p "${1:-$T}" && cd "${1:-$T}" && pwd -P)/codexreal.$$"
 mkdir -p "$T/bin" "$T/state" "$T/tmp" "$B/codex" "$B/home" "$B/work"
 MOCK=""
@@ -31,18 +31,18 @@ kill_codex() {
 cleanup() {
   [ -n "$MOCK" ] && kill "$MOCK" 2>/dev/null
   kill_codex
-  pkill -f "lmux-apptest --codex-real" 2>/dev/null || true
+  pkill -f "bratty-apptest --codex-real" 2>/dev/null || true
   rm -rf "$T" "$B"
 }
 trap cleanup EXIT
 source "$APP_DIR/scripts/isolated-shell.sh"
 HIST0="$(history_stamp)"
-lmux_isolated_shell "$T/shell"
+bratty_isolated_shell "$T/shell"
 cat >> "$T/shell/zdot/.zshrc" <<RC
 export HOME='$B/home' CODEX_HOME='$B/codex' MOCK_KEY=mock PATH='$(dirname "$CODEX")':\$PATH
 RC
 export TMPDIR="$T/tmp"
-cp "$(cd ../Core && swift build --show-bin-path)/lmux-hook" "$T/bin/lmux-hook"
+cp "$(cd ../Core && swift build --show-bin-path)/bratty-hook" "$T/bin/bratty-hook"
 MOCK_PORT_FILE="$T/port" MOCK_LOG="$T/mock.log" python3 "$APP_DIR/scripts/codex-mock.py" &
 MOCK=$!
 for _ in $(seq 50); do [ -s "$T/port" ] && break; sleep 0.1; done
@@ -63,25 +63,25 @@ env_key = "MOCK_KEY"
 trust_level = "trusted"
 $FEATURES
 TOML
-  # The user's own hook, which lmux's install keeps and its uninstall gives back byte for byte.
+  # The user's own hook, which Bratty's install keeps and its uninstall gives back byte for byte.
   printf '{\n  "hooks": {\n    "Stop": [\n      {\n        "hooks": [\n          {\n            "type": "command",\n            "command": "true"\n          }\n        ]\n      }\n    ]\n  }\n}\n' > "$B/codex/hooks.json"
 
-  export LMUX_HEADLESS=1 LMUX_STATE_DIR="$T/state" LMUX_BIN_DIR="$T/bin"
-  export LMUX_FONTS_DIR="$APP_DIR/Resources/Fonts"
-  export CLAUDE_CONFIG_DIR="$T/claude" CODEX_HOME="$B/codex" LMUX_CODEX_HOME="$B/codex"
-  export LMUX_CONFIG_FILE="$T/lmux-config" LMUX_CMUX_HOME="$T/no-cmux" LMUX_QA_CODEX_WORK="$B/work"
-  export GHOSTTY_RESOURCES_DIR="$APP_DIR/../vendor/ghostty/zig-out/share/ghostty" LMUX_QA_CODEX_MODE="$1"
+  export BRATTY_HEADLESS=1 BRATTY_STATE_DIR="$T/state" BRATTY_BIN_DIR="$T/bin"
+  export BRATTY_FONTS_DIR="$APP_DIR/Resources/Fonts"
+  export CLAUDE_CONFIG_DIR="$T/claude" CODEX_HOME="$B/codex" BRATTY_CODEX_HOME="$B/codex"
+  export BRATTY_CONFIG_FILE="$T/bratty-config" BRATTY_CMUX_HOME="$T/no-cmux" BRATTY_QA_CODEX_WORK="$B/work"
+  export GHOSTTY_RESOURCES_DIR="$APP_DIR/../vendor/ghostty/zig-out/share/ghostty" BRATTY_QA_CODEX_MODE="$1"
   if [ "$1" = outside ]; then
     env -i HOME="$B/home" CODEX_HOME="$B/codex" PATH="$PATH" MOCK_KEY=mock "$CODEX" app-server daemon start >/dev/null 2>&1
   fi
   filter() { grep -v '^\(info\|debug\|warning\)(' || true; }
   echo "INFO  [codex real] mode: $1"
-  "$BIN/lmux-apptest" --codex-real 2>/dev/null | filter || status=1
+  "$BIN/bratty-apptest" --codex-real 2>/dev/null | filter || status=1
   kill_codex
-  "$BIN/lmux-apptest" --codex-real-restore 2>/dev/null | filter || status=1
+  "$BIN/bratty-apptest" --codex-real-restore 2>/dev/null | filter || status=1
   kill_codex
 }
-for m in ${LMUX_QA_CODEX_MODES:-daemon nodaemon outside}; do run_mode "$m"; done
+for m in ${BRATTY_QA_CODEX_MODES:-daemon nodaemon outside}; do run_mode "$m"; done
 now="$(history_stamp)"
 if [ "$now" != "$HIST0" ]; then echo "FAIL  [hygiene] ~/.zsh_history changed"; status=1; fi
 exit $status

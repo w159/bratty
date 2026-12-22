@@ -1,15 +1,15 @@
 #!/bin/bash
 # scripts/bootstrap.sh [--dry-run]
 #
-# Builds what a fresh checkout of lmux needs before App/scripts/bundle.sh works:
+# Builds what a fresh checkout of Bratty needs before App/scripts/bundle.sh works:
 # App/Frameworks/GhosttyKit.xcframework is a symlink into vendor/ghostty, which is not
 # part of the repo. This script, run from anywhere inside the checkout:
 #   1. clones ghostty-org/ghostty into vendor/ghostty at the commit pinned in GHOSTTY_COMMIT
 #      (skipped if vendor/ghostty is already a checkout of exactly that commit) and applies
-#      scripts/ghostty.patch (lmux's changes to libghostty; skipped if already applied);
+#      scripts/ghostty.patch (Bratty's changes to libghostty; skipped if already applied);
 #   2. downloads Zig 0.17.0 (the version that commit requires) into .tools/zig, checking the
 #      tarball's sha256 against the value pinned below (skipped if .tools/zig is 0.17.0);
-#   3. builds libghostty as an xcframework, with exactly the flags lmux is developed with.
+#   3. builds libghostty as an xcframework, with exactly the flags Bratty is developed with.
 # Needs: git, curl, shasum, tar, and Xcode (zig build uses its SDK and Metal compiler; set
 # DEVELOPER_DIR if your Xcode isn't the selected one). --dry-run prints the plan, runs nothing.
 set -euo pipefail
@@ -29,8 +29,8 @@ GHOSTTY_COMMIT="$(tr -d '[:space:]' < "$ROOT/GHOSTTY_COMMIT")"
 GHOSTTY_DIR="$ROOT/vendor/ghostty"
 
 ZIG_VERSION="0.17.0"
-# lmux is Apple silicon only, so there is no x86_64 Zig branch.
-[[ "$(uname -m)" == "arm64" ]] || { echo "error: lmux builds on Apple silicon (arm64) only; this machine is $(uname -m)" >&2; exit 1; }
+# Bratty is Apple silicon only, so there is no x86_64 Zig branch.
+[[ "$(uname -m)" == "arm64" ]] || { echo "error: Bratty builds on Apple silicon (arm64) only; this machine is $(uname -m)" >&2; exit 1; }
 ZIG_ARCH="aarch64"; ZIG_SHA256="b607e9b9234790a008116ae5bdb71c6243b84b9fb42a53a9e70fde41c06c536a"
 ZIG_TARBALL="zig-$ZIG_ARCH-macos-$ZIG_VERSION.tar.xz"
 ZIG_URL="https://ziglang.org/download/$ZIG_VERSION/$ZIG_TARBALL"
@@ -41,7 +41,7 @@ run() {
   if [[ "$DRY_RUN" -eq 1 ]]; then printf '  $'; printf ' %q' "$@"; printf '\n'; else "$@"; fi
 }
 
-echo "== lmux bootstrap$([[ $DRY_RUN -eq 1 ]] && echo ' (dry run: nothing is run)') =="
+echo "== Bratty bootstrap$([[ $DRY_RUN -eq 1 ]] && echo ' (dry run: nothing is run)') =="
 echo "checkout: $ROOT"
 echo ""
 
@@ -58,7 +58,7 @@ else
   run git -C "$GHOSTTY_DIR" fetch -q --depth 1 origin "$GHOSTTY_COMMIT"
   run git -C "$GHOSTTY_DIR" checkout -q --detach FETCH_HEAD
 fi
-# lmux's changes to libghostty, kept as one patch on top of GHOSTTY_COMMIT (see the patch's header).
+# Bratty's changes to libghostty, kept as one patch on top of GHOSTTY_COMMIT (see the patch's header).
 PATCH="$ROOT/scripts/ghostty.patch"
 if [[ "$DRY_RUN" -eq 1 ]]; then
   run git -C "$GHOSTTY_DIR" apply "$PATCH"

@@ -81,7 +81,7 @@ class Handler(BaseHTTPRequestHandler):
                     'input': {'file_path': words[words.index('WRITEFILE') + 1], 'content': 'written by the mock\n'}}
         if 'ASKTOOL' in words and not after_tool:
             tool = {'type': 'tool_use', 'id': 'toolu_mock_%d' % int(time.time() * 1000), 'name': 'Bash',
-                    'input': {'command': 'curl -s https://example.invalid/lmux-e2e', 'description': 'Fetch a page'}}
+                    'input': {'command': 'curl -s https://example.invalid/bratty-e2e', 'description': 'Fetch a page'}}
         text = 'Wrote it.' if after_tool else 'OK ' + ''.join(ch for ch in prompt[:24] if ch.isalnum() or ch == ' ').strip()
         usage = {'input_tokens': 10, 'output_tokens': 5, 'cache_creation_input_tokens': 0, 'cache_read_input_tokens': 0}
         content = [tool] if tool else [{'type': 'text', 'text': text}]

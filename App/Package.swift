@@ -20,13 +20,13 @@ let ghosttyLinker: [LinkerSetting] = [
 ]
 
 let package = Package(
-    name: "lmux",
+    name: "bratty",
     platforms: [.macOS(.v26)],
     products: [
-        .executable(name: "lmux", targets: ["lmux"]),
-        .executable(name: "lmux-cli", targets: ["lmux-cli"]),
-        .executable(name: "lmux-imetest", targets: ["lmux-imetest"]),
-        .executable(name: "lmux-apptest", targets: ["lmux-apptest"]),
+        .executable(name: "bratty", targets: ["bratty"]),
+        .executable(name: "bratty-cli", targets: ["bratty-cli"]),
+        .executable(name: "bratty-imetest", targets: ["bratty-imetest"]),
+        .executable(name: "bratty-apptest", targets: ["bratty-apptest"]),
     ],
     dependencies: [
         // Agent-awareness libraries (hooks socket, state machine, installer).
@@ -37,43 +37,44 @@ let package = Package(
         // ghostty-org/ghostty ff23824).
         .binaryTarget(name: "GhosttyKit", path: "Frameworks/GhosttyKit.xcframework"),
         .target(
-            name: "LmuxTerminal",
+            name: "BrattyTerminal",
             dependencies: ["GhosttyKit"],
             swiftSettings: [.swiftLanguageMode(.v5)],
             linkerSettings: ghosttyLinker
         ),
         // Design tokens (design/Tokens.swift is a symlink to this file).
-        .target(name: "LmuxTokens", swiftSettings: [.swiftLanguageMode(.v6)]),
+        .target(name: "BrattyTokens", swiftSettings: [.swiftLanguageMode(.v6)]),
         // Window, sidebar, workspaces/splits, agent awareness, persistence, CLI socket.
         .target(
-            name: "LmuxUI",
-            dependencies: ["LmuxTerminal", "LmuxTokens", "GhosttyKit",
-                           .product(name: "LmuxHooks", package: "Core"),
-                           .product(name: "LmuxTranscript", package: "Core"),
-                           .product(name: "LmuxSessions", package: "Core"),
-                           .product(name: "LmuxAgents", package: "Core")],
+            name: "BrattyUI",
+            dependencies: ["BrattyTerminal", "BrattyTokens", "GhosttyKit",
+                           .product(name: "BrattyHooks", package: "Core"),
+                           .product(name: "BrattyTranscript", package: "Core"),
+                           .product(name: "BrattySessions", package: "Core"),
+                           .product(name: "BrattyAgents", package: "Core")],
             swiftSettings: [.swiftLanguageMode(.v5)]
         ),
         .executableTarget(
-            name: "lmux",
-            dependencies: ["LmuxUI", "LmuxTerminal", "GhosttyKit"],
+            name: "bratty",
+            dependencies: ["BrattyUI", "BrattyTerminal", "GhosttyKit",
+                           .product(name: "BrattyHooks", package: "Core")],
             swiftSettings: [.swiftLanguageMode(.v6)]
         ),
-        // `lmux` command-line client (bundled as Contents/Resources/bin/lmux).
-        .executableTarget(name: "lmux-cli", swiftSettings: [.swiftLanguageMode(.v6)]),
+        // `bratty` command-line client (bundled as Contents/Resources/bin/bratty).
+        .executableTarget(name: "bratty-cli", swiftSettings: [.swiftLanguageMode(.v6)]),
         // Headless app test harness (workspaces, splits, focus, persistence, hooks, CLI).
         .executableTarget(
-            name: "lmux-apptest",
-            dependencies: ["LmuxUI", "LmuxTerminal", "LmuxTokens", "GhosttyKit",
-                           .product(name: "LmuxHooks", package: "Core"),
-                           .product(name: "LmuxTranscript", package: "Core"),
-                           .product(name: "LmuxSessions", package: "Core"),
-                           .product(name: "LmuxAgents", package: "Core")],
+            name: "bratty-apptest",
+            dependencies: ["BrattyUI", "BrattyTerminal", "BrattyTokens", "GhosttyKit",
+                           .product(name: "BrattyHooks", package: "Core"),
+                           .product(name: "BrattyTranscript", package: "Core"),
+                           .product(name: "BrattySessions", package: "Core"),
+                           .product(name: "BrattyAgents", package: "Core")],
             swiftSettings: [.swiftLanguageMode(.v5)]
         ),
         .executableTarget(
-            name: "lmux-imetest",
-            dependencies: ["LmuxTerminal", "LmuxUI", "GhosttyKit"],
+            name: "bratty-imetest",
+            dependencies: ["BrattyTerminal", "BrattyUI", "GhosttyKit"],
             swiftSettings: [.swiftLanguageMode(.v5)]
         ),
     ]

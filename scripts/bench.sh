@@ -1,15 +1,15 @@
 #!/bin/bash
-# Fair, scripted benchmark for one app (lmux or cmux): app size, per-group
+# Fair, scripted benchmark for one app (Bratty or cmux): app size, per-group
 # process memory (RSS + phys_footprint), idle CPU (mean/p95), and launch
-# time (lmux headless only). Writes a JSON result; scripts/bench-compare.sh
+# time (Bratty headless only). Writes a JSON result; scripts/bench-compare.sh
 # turns two of them into the README table + assets/bench-chart*.svg.
 #
 #   scripts/bench.sh <app-path> [--label NAME] [--workload small|standard] [--workspaces N] [--reps N] [--out results.json] [--visible]
 #
 # --reps N (default 1) repeats the measurement N times and writes every rep
 # into the JSON (rep_results) plus median/min/max across reps (aggregate):
-# for lmux each rep is a fresh launch (own lifecycle: new temp state dir,
-# launch, prime, measure, kill); lmux is the only app this script ever
+# for Bratty each rep is a fresh launch (own lifecycle: new temp state dir,
+# launch, prime, measure, kill); Bratty is the only app this script ever
 # launches/kills, so it owns that loop. For an attach-only app (e.g. cmux)
 # this script never launches or signals it (same rule as always: it's never
 # relaunched here), so each rep there is a fresh settle+sample window against
@@ -17,16 +17,16 @@
 # reps is the CI workflow's job, same as it's always done once per step (see
 # scripts/BENCH.md).
 #
-# Every pane must have a live shell before anything is measured: lmux's panes get a `true` typed
-# into them (`lmux send`), cmux's are primed the same way by .github/scripts/cmux-workload.sh, and
+# Every pane must have a live shell before anything is measured: Bratty's panes get a `true` typed
+# into them (`bratty send`), cmux's are primed the same way by .github/scripts/cmux-workload.sh, and
 # this script then counts the shell processes under the app and fails (exit 3) unless the count is
 # exactly the number of panes. The count goes into the JSON (workload_detail.shells_live).
 #
 # Safety:
-#   - lmux (detected by bundle id / executable name) is the ONLY app this
-#     script ever launches, headless (LMUX_HEADLESS=1) unless --visible is
+#   - Bratty (detected by bundle id / executable name) is the ONLY app this
+#     script ever launches, headless (BRATTY_HEADLESS=1) unless --visible is
 #     given (CI only), never with `open`. Its state lives in a temp dir (never
-#     ~/Library/Application Support/lmux). It is killed again on exit, always.
+#     ~/Library/Application Support/bratty). It is killed again on exit, always.
 #   - Any other app (e.g. cmux) is NEVER launched or signaled by this
 #     script. It must already be running -- set it up by hand first, see
 #     scripts/BENCH.md -- and this script only attaches to it to measure.
@@ -40,7 +40,7 @@ Usage: scripts/bench.sh <app-path> [--label NAME] [--workload small|standard] [-
 
   <app-path>                  Path to the .app bundle to measure.
   --label NAME                Label for this run (default: derived from the
-                               bundle, e.g. "lmux" or "cmux").
+                               bundle, e.g. "bratty" or "cmux").
   --workload small|standard   small = quick smoke run (~15s), 1 workspace, 1 pane.
                                standard = the fair-comparison workload: 10
                                workspaces x 2 panes = 20 idle shells, 15s settle,
@@ -48,19 +48,19 @@ Usage: scripts/bench.sh <app-path> [--label NAME] [--workload small|standard] [-
   --workspaces N              standard only: N workspaces x 2 panes instead of 10
                                (the scaling series runs 1, 10 and 20).
   --reps N                    Repeat the measurement N times (default: 1).
-                               lmux: each rep is a fresh launch. Attach-only
+                               bratty: each rep is a fresh launch. Attach-only
                                apps (e.g. cmux): each rep is a fresh settle+
                                sample window against the already-running,
                                already-primed instance (never relaunched).
                                Every rep is written to the JSON, plus the
                                median/min/max across reps (see scripts/BENCH.md).
   --out results.json          Where to write the JSON result. (default: results.json)
-  --visible                   lmux only, CI only (GITHUB_ACTIONS=true): launch lmux
+  --visible                   Bratty only, CI only (GITHUB_ACTIONS=true): launch Bratty
                                with a real on-screen window (like any other app), not
                                headless, so both sides of a comparison render the same way.
   -h, --help                  Show this help.
 
-lmux is launched by this script (headless unless --visible), with its state in
+Bratty is launched by this script (headless unless --visible), with its state in
 a temp dir holding the workload's layout, and killed again before it exits.
 Any other app (cmux included) is never launched here -- start it yourself
 per scripts/BENCH.md, then point this script at it to measure.
@@ -105,12 +105,12 @@ MAIN_BIN="$APP_PATH/Contents/MacOS/$EXEC_NAME"
 
 APP_SIZE_VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$INFO_PLIST" 2>/dev/null || true)"
 
-# App kind: only "lmux" ever gets launched by this script. Everything else
+# App kind: only "bratty" ever gets launched by this script. Everything else
 # (cmux, or anything else) is attach-only.
 lc() { echo "$1" | tr '[:upper:]' '[:lower:]'; }
 APP_KIND="other"
 case "$(lc "$BUNDLE_ID")$(lc "$EXEC_NAME")$(lc "$(basename "$APP_PATH")")" in
-  *lmux*) APP_KIND="lmux" ;;
+  *bratty*) APP_KIND="bratty" ;;
 esac
 case "$(lc "$BUNDLE_ID")$(lc "$EXEC_NAME")$(lc "$(basename "$APP_PATH")")" in
   *cmux*) APP_KIND="cmux" ;;
@@ -139,7 +139,7 @@ WL_ACTUAL_PANES=1
 WL_NOTE=""
 SHELLS_LIVE=0
 
-LMUX_BENCH_STATE=""
+BRATTY_BENCH_STATE=""
 cleanup() {
   if [ "$LAUNCHED_BY_SCRIPT" = true ] && [ -n "$MAIN_PID" ]; then
     kill "$MAIN_PID" >/dev/null 2>&1 || true
@@ -151,35 +151,35 @@ cleanup() {
       echo "$STRAY" | xargs -I{} kill -9 {} >/dev/null 2>&1 || true
     fi
   fi
-  if [ -n "$LMUX_BENCH_STATE" ]; then rm -rf "$LMUX_BENCH_STATE"; fi
+  if [ -n "$BRATTY_BENCH_STATE" ]; then rm -rf "$BRATTY_BENCH_STATE"; fi
   LAUNCHED_BY_SCRIPT=false
   MAIN_PID=""
-  LMUX_BENCH_STATE=""
+  BRATTY_BENCH_STATE=""
 }
 trap cleanup EXIT
 
 if [ "$VISIBLE" = true ]; then
-  [ "$APP_KIND" = "lmux" ] || die "--visible only applies to lmux (other apps are never launched here)"
+  [ "$APP_KIND" = "bratty" ] || die "--visible only applies to Bratty (other apps are never launched here)"
   [ "${GITHUB_ACTIONS:-}" = "true" ] || die "--visible is for CI runners only (GITHUB_ACTIONS=true): it shows a window and takes focus"
 fi
 
-# --- Acquire the app: fresh launch (lmux, called once per rep below) or ---
+# --- Acquire the app: fresh launch (Bratty, called once per rep below) or ---
 # --- attach to an already-running instance (everything else, once). -------
 ISOLATED_SHELL_SRC="$(cd "$(dirname "$0")/../App/scripts" && pwd)/isolated-shell.sh"
-LMUX_CLI="$APP_PATH/Contents/Resources/bin/lmux"
+BRATTY_CLI="$APP_PATH/Contents/Resources/bin/bratty"
 
-count_lmux_panes() {
+count_bratty_panes() {
   ps -axo ppid=,comm= | awk -v p="$MAIN_PID" -v b="$MAIN_BIN" '$1==p && index($0,b)==0 {n++} END{print n+0}'
 }
 
-acquire_lmux() {
+acquire_bratty() {
   LAUNCHED_BY_SCRIPT=true
   # The workload is a restored layout in a temp state dir (N workspaces x 2
-  # panes, the same shape a cmux run is built with), so the user's real lmux
+  # panes, the same shape a cmux run is built with), so the user's real Bratty
   # state, sockets and History are never touched. Prints the pane ids.
-  LMUX_BENCH_STATE="$(mktemp -d /tmp/lmux-bench.XXXXXX)"
-  mkdir -p "$LMUX_BENCH_STATE/projects"
-  python3 - "$LMUX_BENCH_STATE/layout.json" "$WL_WORKSPACES" "$WL_PANES" <<'LAYOUT'
+  BRATTY_BENCH_STATE="$(mktemp -d /tmp/bratty-bench.XXXXXX)"
+  mkdir -p "$BRATTY_BENCH_STATE/projects"
+  python3 - "$BRATTY_BENCH_STATE/layout.json" "$WL_WORKSPACES" "$WL_PANES" <<'LAYOUT'
 import json, sys, uuid
 out, nws, npanes = sys.argv[1], int(sys.argv[2]), int(sys.argv[3])
 counts = [npanes // nws + (1 if i < npanes % nws else 0) for i in range(nws)]
@@ -193,30 +193,30 @@ json.dump({"version": 1, "workspaces": ws, "selected": ws[0]["id"],
 def ids(n): return [n["pane"]["id"]] if "pane" in n else [i for c in n["children"] for i in ids(c)]
 open(out + ".panes", "w").write("\n".join(i for w in ws for i in ids(w["root"])) + "\n")
 LAYOUT
-  SOCKET_PATH="$LMUX_BENCH_STATE/lmux.sock"
+  SOCKET_PATH="$BRATTY_BENCH_STATE/bratty.sock"
   # The panes' idle shells: an isolated zsh (temp ZDOTDIR / HISTFILE), never the user's login shell.
   source "$ISOLATED_SHELL_SRC"
-  lmux_isolated_shell "$LMUX_BENCH_STATE/shell"
+  bratty_isolated_shell "$BRATTY_BENCH_STATE/shell"
   if [ "$VISIBLE" = true ]; then
     LAUNCH_MODE="visible"
     # No first-launch hooks sheet on the runner (it's a CI machine's defaults, not a user's).
-    defaults write dev.lmux.app hooksOnboardingDone -bool true
-    LMUX_ENV=(LMUX_ALLOW_EXTERNAL_SEND=1 LMUX_STATE_DIR="$LMUX_BENCH_STATE" LMUX_CLAUDE_PROJECTS="$LMUX_BENCH_STATE/projects" LMUX_PANE_COMMAND="$LMUX_PANE_COMMAND")
+    defaults write io.github.w159.bratty hooksOnboardingDone -bool true
+    BRATTY_ENV=(BRATTY_ALLOW_EXTERNAL_SEND=1 BRATTY_STATE_DIR="$BRATTY_BENCH_STATE" BRATTY_CLAUDE_PROJECTS="$BRATTY_BENCH_STATE/projects" BRATTY_PANE_COMMAND="$BRATTY_PANE_COMMAND")
   else
     LAUNCH_MODE="headless"
-    LMUX_ENV=(LMUX_ALLOW_EXTERNAL_SEND=1 LMUX_HEADLESS=1 LMUX_STATE_DIR="$LMUX_BENCH_STATE" LMUX_CLAUDE_PROJECTS="$LMUX_BENCH_STATE/projects" LMUX_PANE_COMMAND="$LMUX_PANE_COMMAND")
+    BRATTY_ENV=(BRATTY_ALLOW_EXTERNAL_SEND=1 BRATTY_HEADLESS=1 BRATTY_STATE_DIR="$BRATTY_BENCH_STATE" BRATTY_CLAUDE_PROJECTS="$BRATTY_BENCH_STATE/projects" BRATTY_PANE_COMMAND="$BRATTY_PANE_COMMAND")
   fi
 
   T0="$(now)"
-  env "${LMUX_ENV[@]}" "$MAIN_BIN" >/tmp/lmux-bench.$$.log 2>&1 &
+  env "${BRATTY_ENV[@]}" "$MAIN_BIN" >/tmp/bratty-bench.$$.log 2>&1 &
   MAIN_PID=$!
 
   # Ready = socket appears, or the pty child (login shell) shows up, or timeout.
   READY=false
   for _ in $(seq 1 200); do
     if ! kill -0 "$MAIN_PID" 2>/dev/null; then
-      cat /tmp/lmux-bench.$$.log >&2 || true
-      die "lmux exited during startup (see log above)"
+      cat /tmp/bratty-bench.$$.log >&2 || true
+      die "Bratty exited during startup (see log above)"
     fi
     if [ -S "$SOCKET_PATH" ]; then READY=true; break; fi
     if ps -axo pid=,ppid= | awk -v p="$MAIN_PID" '$2==p{found=1} END{exit !found}'; then
@@ -226,25 +226,25 @@ LAYOUT
   done
   T1="$(now)"
   LAUNCH_SECONDS="$(python3 -c "print(round($T1-$T0,3))")"
-  [ "$READY" = true ] || echo "bench.sh: warning: lmux readiness signal not seen within 10s, measuring anyway" >&2
+  [ "$READY" = true ] || echo "bench.sh: warning: Bratty readiness signal not seen within 10s, measuring anyway" >&2
 
-  # Panes actually open = pty children of lmux (one per pane; the History
-  # indexer, `lmux --lmux-index`, is not one). Wait up to 10s for all of them.
+  # Panes actually open = pty children of Bratty (one per pane; the History
+  # indexer, `bratty --bratty-index`, is not one). Wait up to 10s for all of them.
   for _ in $(seq 1 100); do
-    [ "$(count_lmux_panes)" -ge "$WL_PANES" ] && break
+    [ "$(count_bratty_panes)" -ge "$WL_PANES" ] && break
     sleep 0.1
   done
-  WL_ACTUAL_PANES="$(count_lmux_panes)"
+  WL_ACTUAL_PANES="$(count_bratty_panes)"
   WL_ACTUAL_WORKSPACES="$WL_WORKSPACES"
   # Make sure every pane's shell is up and has run something: type `true` into each one.
-  [ -x "$LMUX_CLI" ] || die "no lmux CLI in the bundle: $LMUX_CLI"
+  [ -x "$BRATTY_CLI" ] || die "no Bratty CLI in the bundle: $BRATTY_CLI"
   sleep 2
   while read -r PANE_ID; do
     [ -n "$PANE_ID" ] || continue
-    LMUX_CONTROL_SOCKET="$LMUX_BENCH_STATE/control.sock" "$LMUX_CLI" send --pane "$PANE_ID" 'true\n' \
-      || die "lmux send to pane $PANE_ID failed"
-  done < "$LMUX_BENCH_STATE/layout.json.panes"
-  WL_NOTE="restored layout in a temp state dir: $WL_WORKSPACES workspaces, $WL_PANES panes requested, $WL_ACTUAL_PANES pty children seen, \`true\` sent to each pane (lmux send); $LAUNCH_MODE"
+    BRATTY_CONTROL_SOCKET="$BRATTY_BENCH_STATE/control.sock" "$BRATTY_CLI" send --pane "$PANE_ID" 'true\n' \
+      || die "bratty send to pane $PANE_ID failed"
+  done < "$BRATTY_BENCH_STATE/layout.json.panes"
+  WL_NOTE="restored layout in a temp state dir: $WL_WORKSPACES workspaces, $WL_PANES panes requested, $WL_ACTUAL_PANES pty children seen, \`true\` sent to each pane (bratty send); $LAUNCH_MODE"
   echo "bench.sh: $WL_NOTE" >&2
 }
 
@@ -319,9 +319,9 @@ APP_SIZE_MB="$(python3 -c "print(round($APP_SIZE_KB/1024,1))")"
 # 3.2 (macOS's /bin/bash) mis-parses a heredoc nested inside $(...) once
 # the body's quote count hits certain parity, so this avoids that nesting
 # entirely rather than fighting it. Reused for every rep.
-MEASURE_PY="$(mktemp /tmp/lmux-bench-measure.XXXXXX.py)"
-MEASURE_OUT="$(mktemp /tmp/lmux-bench-measure.XXXXXX.json)"
-REPDIR="$(mktemp -d /tmp/lmux-bench-reps.XXXXXX)"
+MEASURE_PY="$(mktemp /tmp/bratty-bench-measure.XXXXXX.py)"
+MEASURE_OUT="$(mktemp /tmp/bratty-bench-measure.XXXXXX.json)"
+REPDIR="$(mktemp -d /tmp/bratty-bench-reps.XXXXXX)"
 trap 'rm -rf "$REPDIR"; rm -f "$MEASURE_PY" "$MEASURE_OUT"; cleanup' EXIT
 cat > "$MEASURE_PY" <<'PY'
 import os, re, subprocess, sys, time, json
@@ -490,14 +490,14 @@ print(json.dumps({
 }))
 PY
 
-# --- Reps: acquire (lmux: fresh each rep; others: once) + settle/sample. ---
-if [ "$APP_KIND" != "lmux" ]; then
+# --- Reps: acquire (bratty: fresh each rep; others: once) + settle/sample. ---
+if [ "$APP_KIND" != "bratty" ]; then
   acquire_other
 fi
 for REP in $(seq 1 "$REPS"); do
   echo "bench.sh: rep $REP/$REPS..." >&2
-  if [ "$APP_KIND" = "lmux" ]; then
-    acquire_lmux
+  if [ "$APP_KIND" = "bratty" ]; then
+    acquire_bratty
   fi
 
   check_shells_live
@@ -527,13 +527,13 @@ for REP in $(seq 1 "$REPS"); do
       }
     } + $measure' > "$REPDIR/rep-$(printf '%03d' "$REP").json"
 
-  if [ "$APP_KIND" = "lmux" ]; then
+  if [ "$APP_KIND" = "bratty" ]; then
     cleanup  # fresh launch next rep: kill this one, wipe its temp state dir
   fi
 done
 
 # --- Aggregate across reps: median/min/max of footprint and idle-CPU mean,
-# plus launch seconds (lmux only; null -> omitted for attach-only apps). ----
+# plus launch seconds (Bratty only; null -> omitted for attach-only apps). ----
 REP_RESULTS_JSON="$(jq -s '.' "$REPDIR"/rep-*.json)"
 AGGREGATE_JSON="$(python3 -c '
 import json, sys, statistics

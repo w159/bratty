@@ -1,6 +1,27 @@
-# Changelog (w159/lmux fork)
+# Changelog
 
-Changes made in this fork, newest first. Upstream history is in the git log.
+Newest first. Versions up to 0.5.0 were released as lmux; earlier history is in the git log.
+
+## 1.0.0 (unreleased)
+
+- The project is now Bratty, an independent app. The app is Bratty.app, the command is `bratty`, the bundle id is `io.github.w159.bratty`, and releases come from `w159/bratty`.
+- lmux 0.5.0 cannot update itself to Bratty: install Bratty once by hand.
+- At its first start, when it has no state of its own, Bratty copies `~/Library/Application Support/lmux`, `~/.config/lmux/config` and the preferences of `dev.lmux.app`. If lmux is running, it asks you to quit it or to start without copying. A failed or interrupted copy is tried again at the next start. Sockets, and files over 200 MB other than the History index, are left out. Nothing of lmux's is moved or deleted.
+- Installing hooks, the skill or the pi extension replaces what lmux installed; uninstalling removes it. Until then, lmux's hooks and the `lmux` command keep working inside Bratty's panes.
+- New mark, wordmark, app icon and brand guide ([docs/brand.md](brand.md)). Icon choices: Aubergine (default), Graphite, Midnight, Forest, Ember and Blush. A saved choice that no longer exists becomes Aubergine.
+- New About window. Its mark winks once when the window opens or when you click it, never with Reduce Motion or in Low Power Mode.
+- The accent color is now raspberry. Your own colors in Settings > Colors still win.
+- Fixed: a link from an ssh session no longer opens on this Mac's network when the session has no shared connection; the tab offers "Connect Through <host>" or "Open on This Mac".
+- Fixed: links in the markdown preview of a remote file open through that host.
+- Added: the browser button and New Browser Tab in an ssh pane open a tab through the host.
+- Added: Settings > Browser shows whether the current pane's ssh session is shared.
+- Fixed: a host tab now says when the server refuses forwarding, instead of loading without end.
+- Fixed: a link clicked in a local tmux pane running ssh opens through that host.
+- Fixed: background ssh connections left by a crash are ended at the next start.
+- Tabs that go through a host have no force-click link previews and no browser extensions, so neither loads anything outside the host.
+- A link clicked in a split tmux window opens only if all its panes lead to the same place; otherwise the tab asks.
+- A page's own request for a new localhost port still asks after "Connect Through".
+- Turning "Send a host tab's traffic through the host" on takes effect at once.
 
 ## 0.5.0 (2026-12-21)
 

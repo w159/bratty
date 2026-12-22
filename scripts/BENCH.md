@@ -1,4 +1,4 @@
-# Benchmarking lmux vs cmux
+# Benchmarking Bratty vs cmux
 
 A fair comparison needs the same Mac and the same workload for both apps.
 `scripts/bench.sh` measures one app; `scripts/bench-compare.sh` turns two
@@ -8,17 +8,17 @@ whole scaling series into one table and `bench-scaling*.svg`.
 ## Where the README numbers come from
 
 The README table, `assets/bench-scaling*.svg` and the site are one local
-run on an M4 Pro Mac (macOS 26.6.2), lmux 0.0.102 vs cmux 0.65.2, made with
+run on an M4 Pro Mac (macOS 26.6.2), Bratty 0.0.102 vs cmux 0.65.2, made with
 the scripts below:
 
 - **Shape**: the scaling series, 1, 10 and 20 workspaces x 2 panes, every
   pane's shell live before measuring (same check as below).
-- **Three sides per step**: lmux in front, lmux in the background
-  (`LMUX_HEADLESS_BACKGROUND=1`: the window counts as not key, as when
-  lmux sits behind another app, so idle panes release their GPU memory;
+- **Three sides per step**: Bratty in front, Bratty in the background
+  (`BRATTY_HEADLESS_BACKGROUND=1`: the window counts as not key, as when
+  Bratty sits behind another app, so idle panes release their GPU memory;
   see `App/README.md`), and cmux.
-- **Interleaved, fresh launches**: for each step, 5 rounds of lmux front,
-  lmux background, cmux, each a fresh launch measured by `bench.sh --reps 1`
+- **Interleaved, fresh launches**: for each step, 5 rounds of Bratty front,
+  Bratty background, cmux, each a fresh launch measured by `bench.sh --reps 1`
   (15 s settle, 60 s sample), with 10 s of quiet in between. The 5 runs per
   side are merged into one result and the tables show the median. Doing it
   this way spreads any slow minute on the machine across all three sides
@@ -29,11 +29,11 @@ the scripts below:
   a throwaway `ZDOTDIR`/`HISTFILE`, and its saved session is deleted after
   each run so nothing is restored into the next one.
 - **Screen locked**: the display was locked and asleep for the whole run.
-  lmux's front/background split is set by the env var above, so it is
+  Bratty's front/background split is set by the env var above, so it is
   unaffected, but cmux had no visible window either. cmux's memory moves
   a lot with window state (an earlier run with the screen on measured it
   noticeably differently), so its numbers are one snapshot, not a constant.
-- **App size**: `du -sk` of each Apple-silicon `.app`: lmux's arm64 build
+- **App size**: `du -sk` of each Apple-silicon `.app`: Bratty's arm64 build
   (24.7 MB) and the app inside cmux's `cmux-macos-arm64.dmg` (241.6 MB),
   the same DMG `bench.yml` downloads. cmux's universal `cmux-macos.dmg`
   (x86_64 + arm64) installs a 454 MB app; that is the one memory and CPU
@@ -41,7 +41,7 @@ the scripts below:
 
 `bench.yml` below is the reproducible path: anyone can dispatch it and
 get both apps on the same GitHub-hosted Mac. Its numbers will be
-re-published when lmux launches.
+re-published when Bratty launches.
 
 ## The standard workload
 
@@ -52,8 +52,8 @@ panes). `--workload small` (1 workspace, 1 pane, short) is a smoke test only.
 
 **Every pane has a live shell before anything is measured.** cmux starts a
 pane's shell lazily (in an early CI run only 4 of its 10 panes had one), so
-both apps get the same treatment: `true` is typed into every pane (lmux:
-`lmux send`, by `bench.sh`; cmux: each workspace selected once, then `cmux
+both apps get the same treatment: `true` is typed into every pane (bratty:
+`bratty send`, by `bench.sh`; cmux: each workspace selected once, then `cmux
 send` to each surface, by `cmux-workload.sh`). `bench.sh` then counts the
 pane shells under the app -- the outermost `zsh`/`bash`/... processes, login
 `-zsh` included, subshells not -- waits up to 30 s for the count to reach
@@ -71,9 +71,9 @@ measuring as *less* idle CPU than a smaller one) purely from that noise.
 `bench.sh` invocation and reports the **median**, with the **min-max range**
 alongside it, instead of a single noisy number:
 
-- **lmux**: each rep is a fully fresh launch -- new temp state dir, launch,
+- **bratty**: each rep is a fully fresh launch -- new temp state dir, launch,
   wait for the workload, prime every pane, measure, kill -- the same
-  lifecycle `bench.sh` always gave lmux, just repeated.
+  lifecycle `bench.sh` always gave Bratty, just repeated.
 - **cmux** (or any attach-only app): `bench.sh` never launches or signals it
   (same rule as always), so a "fresh" rep there is a fresh settle+sample
   window against the one already-running, already-primed instance. Re-priming
@@ -100,7 +100,7 @@ decimal digit once you're averaging 5 runs and showing a range anyway, and
 one fewer digit makes the median/min-max triplet (`0.3 % (0.1-0.6)`) easier
 to read at a glance. Memory footprint stays at 0 decimals (whole MB), as
 before. This is a display-only change in `bench.sh` and `bench-compare.sh`.
-The README table spells idle CPU out to 2 decimals anyway, because lmux's
+The README table spells idle CPU out to 2 decimals anyway, because Bratty's
 sits below 0.1 % and 1 decimal would round it away.
 
 The comparison/scaling series (`.github/workflows/bench.yml`) runs with
@@ -108,36 +108,36 @@ The comparison/scaling series (`.github/workflows/bench.yml`) runs with
 
 ## Running it
 
-### lmux
+### Bratty
 
 ```sh
-scripts/bench.sh App/build/lmux.app --label lmux --out lmux.json                    # 10 x 2
-scripts/bench.sh App/build/lmux.app --label lmux --workspaces 20 --out lmux-20.json # 20 x 2
-scripts/bench.sh App/build/lmux.app --label lmux --reps 5 --out lmux.json           # 10 x 2, median of 5
+scripts/bench.sh App/build/Bratty.app --label Bratty --out bratty.json                    # 10 x 2
+scripts/bench.sh App/build/Bratty.app --label Bratty --workspaces 20 --out bratty-20.json # 20 x 2
+scripts/bench.sh App/build/Bratty.app --label Bratty --reps 5 --out bratty.json           # 10 x 2, median of 5
 ```
 
-This script launches lmux itself, **headless** (`LMUX_HEADLESS=1`: no
+This script launches Bratty itself, **headless** (`BRATTY_HEADLESS=1`: no
 window on screen, no Dock icon, no stolen focus) and kills it again when
 it's done, every time. The workload is a layout restored from a temp state
 dir (N workspaces, each split into 2 panes, the same shape the CI cmux run
-is built with), so your real lmux state, sockets and History are never
+is built with), so your real Bratty state, sockets and History are never
 used. `--visible` (CI only, refused unless `GITHUB_ACTIONS=true`) launches
 it with a real window instead, so a comparison against a visible cmux
 renders the same way on both sides.
 
 ### On CI (`.github/workflows/bench.yml`)
 
-`bench.yml` (manual dispatch + weekly) builds lmux, downloads the latest
+`bench.yml` (manual dispatch + weekly) builds Bratty, downloads the latest
 cmux release DMG, and runs the scaling series on one runner, in a fixed
-order: 1, 10, then 20 workspaces x 2 panes, lmux then cmux at each step,
-**each with `--reps 5`**. lmux is measured by `bench.sh --visible --reps 5`:
+order: 1, 10, then 20 workspaces x 2 panes, Bratty then cmux at each step,
+**each with `--reps 5`**. Bratty is measured by `bench.sh --visible --reps 5`:
 5 fully fresh launches per step. cmux is launched once per step by
 `.github/scripts/cmux-workload.sh` (CI only), which builds the same shape
 through cmux's own CLI (`new-workspace`, `new-split right`), primes every
 pane and fails unless the workspace and pane counts are exact, then
 `bench.sh --reps 5` measures it attach-only -- 5 fresh settle+sample windows
 against that one launch, never relaunching or re-signaling cmux itself. Each
-*step* (workspace count) still starts from a fresh launch of each app: lmux
+*step* (workspace count) still starts from a fresh launch of each app: Bratty
 from a new temp state dir on its first rep, cmux after the previous step's
 instance has exited and its saved session file was deleted (so nothing is
 restored), with 10 s of quiet between runs on top of each rep's 15 s settle.
@@ -146,7 +146,7 @@ the earlier steps are still compared and uploaded, and the job is marked
 failed.
 
 **Runtime**: 5 reps/step is roughly 5x the sampling time of a single run.
-Per step, lmux is ~5 x (15 s settle + 60 s sample + ~10-15 s launch/workload
+Per step, Bratty is ~5 x (15 s settle + 60 s sample + ~10-15 s launch/workload
 overhead) =~ 7-8 min; cmux is one workload build (~15-40 s) plus 5 x (15 s
 settle + 60 s sample) =~ 6-7 min. Each step is roughly 14-16 min, so the full
 1/10/20 series is roughly 45-55 min of measuring, plus checkout/bundle/
@@ -167,7 +167,7 @@ this script will never touch. When you're ready to run the real
 comparison:
 
 1. Save your work, then quit your current cmux yourself and relaunch it.
-2. Build the workload by hand so it matches lmux's:
+2. Build the workload by hand so it matches Bratty's:
    - Open 10 workspaces.
    - Split each one once: 20 panes total.
    - Click into every pane and run `true`, so each one has a live shell
@@ -186,7 +186,7 @@ comparison:
 ### Compare and update the chart
 
 ```sh
-scripts/bench-compare.sh cmux.json lmux.json
+scripts/bench-compare.sh cmux.json bratty.json
 ```
 
 Prints the measured README table rows (App size, Memory, Idle CPU, Live
@@ -200,7 +200,7 @@ field says which side it is. Either argument can be `TBD` (or any path that
 doesn't exist) to render that side as a placeholder.
 
 ```sh
-scripts/bench-compare.sh --series out/ lmux-*.json cmux-*.json
+scripts/bench-compare.sh --series out/ bratty-*.json cmux-*.json
 ```
 
 Scaling series: prints app size once, then one table with a row per metric
@@ -211,8 +211,8 @@ column per (workspace count, app), and writes `out/bench-scaling.svg` +
 across reps, with a thin min-max whisker drawn through it (caption: "median
 of N runs, bars show min-max"). It doesn't touch `assets/`. Results are
 grouped by `app_kind`, so a third side gets its own line: the README chart's
-background lmux is the same JSONs with `app_kind` set to `lmux-bg` (and
-`label` to `lmux (background)`).
+background Bratty is the same JSONs with `app_kind` set to `bratty-bg` (and
+`label` to `bratty (background)`).
 
 ## What gets measured, and how
 
@@ -236,7 +236,7 @@ background lmux is the same JSONs with `app_kind` set to `lmux-bg` (and
     root. Without `sudo`, this group is honestly reported as empty rather
     than guessed by process name -- a name-only guess was tried during
     development and it mis-attributed another, unrelated app's WebKit
-    processes to lmux, which has no browser engine at all. Re-run
+    processes to Bratty, which has no browser engine at all. Re-run
     `bench.sh` with `sudo` if you need this group measured.
 - **Memory**: RSS (`ps -o rss=`) and physical footprint (`footprint -p`,
   falling back to `vmmap --summary`) summed per group. Footprint is the
@@ -247,14 +247,14 @@ background lmux is the same JSONs with `app_kind` set to `lmux-bg` (and
   xpc_webkit` -- shell children are excluded, same reasoning as above.
 - **Launch time**: wall clock from spawning the process to either its
   hook socket appearing or its first child process appearing, whichever
-  comes first. Only measured for lmux (which this script launches);
+  comes first. Only measured for Bratty (which this script launches);
   marked `"manual"` for everything else, since this script never launches
-  anything but lmux.
+  anything but Bratty.
 
 ## Known limitations
 
 - `xpc_webkit` needs `sudo` to be non-empty (see above). It's expected to
-  always be empty for lmux.
+  always be empty for Bratty.
 - CPU/memory are sampled from a snapshot of process groups taken right
   after the workload is set up; if the workload changes shape mid-run
   (new panes opened, etc.) the snapshot won't follow it.

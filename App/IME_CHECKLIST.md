@@ -12,7 +12,7 @@ see the candidate/caret UI, or use a real Claude Code session.
 #11 Esc (bytes, not vim itself), #12 Left exactly once, #13 `.`, #14 mid-word switch (switched
 programmatically, not with the switch key), #15 2-cell width and baseline, #18 Nord / Nord Light.
 
-**Shortcuts** (`lmux-imetest/Shortcuts.swift`): every menu key, Ghostty binding, Control key and
+**Shortcuts** (`bratty-imetest/Shortcuts.swift`): every menu key, Ghostty binding, Control key and
 ⇧ / ⌥ letter, in legacy mode and kitty 1 / 5 / 31, idle and right after composing 가: the action
 happens and no jamo or stray text reaches the pty. Headless with the simulated IME on every run;
 `imetest.sh --visible --probe` (about 3 minutes, shows a window and switches the input source) runs
@@ -23,7 +23,7 @@ line break), #11 inside `vim`, #14 with the physical Caps Lock / Ctrl+Space key,
 #17 dictation / emoji picker, and the caret / candidate UI by eye.
 
 Setup: System Settings > Keyboard > Input Sources: **2-Set Korean (두벌식)**.
-Launch `App/build/lmux.app`. Run each case at the shell prompt and again inside
+Launch `App/build/Bratty.app`. Run each case at the shell prompt and again inside
 `claude` (Claude Code input box). Pass = exactly what is written, no stray jamo,
 no doubled or missing syllables.
 
@@ -50,6 +50,6 @@ no doubled or missing syllables.
 
 Known-risk item: **#12**. Upstream Ghostty deliberately does *not* replay a plain
 Left arrow after a Korean commit ("AppKit already leaves the caret in place").
-lmux replays any key the IME passes on (doCommand), which is what the real
+Bratty replays any key the IME passes on (doCommand), which is what the real
 2-Set IME did in the recorded traces on macOS 26. If the cursor moves two cells,
 report it.
