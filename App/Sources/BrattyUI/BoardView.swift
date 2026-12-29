@@ -337,11 +337,11 @@ private struct BoardRow: View {
         model.sessions = { [weak controller, weak model] in
             guard let controller, let folder = model?.folder else { return [] }
             return controller.model.workspaces.flatMap(\.panes).compactMap { pane in
-                guard let path = pane.transcriptPath, let cwd = pane.cwd, cwd == folder || cwd.hasPrefix(folder + "/")
+                guard let path = controller.sessionFile(of: pane), let cwd = pane.cwd, cwd == folder || cwd.hasPrefix(folder + "/")
                 else { return nil }
                 let title = pane.title.isEmpty ? String((pane.claudeSessionID ?? pane.id).prefix(8)) : pane.title
-                return BoardSession(id: pane.id, name: "\(pane.agentKind.rawValue.capitalized): \(title)",
-                                    transcript: path, agent: pane.agentKind.rawValue)
+                let agent = controller.agent(in: pane)?.rawValue ?? pane.agentKind.rawValue
+                return BoardSession(id: pane.id, name: "\(AgentIdentity.name(agent)): \(title)", transcript: path, agent: agent)
             }
         }
         model.handOver = { [weak controller, weak model] item, agent in

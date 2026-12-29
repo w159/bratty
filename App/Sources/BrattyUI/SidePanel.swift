@@ -10,7 +10,8 @@ struct SidePanelState: Codable, Equatable {
     static let defaultWidth = 320.0, minWidth = 260.0
     var shown = false
     var width = defaultWidth
-    var tabs: [SidePanelKind] = [.files, .changes, .steps, .session, .terminals, .board]
+    /// The other tabs are opened with "+".
+    var tabs: [SidePanelKind] = [.files]
     var active: SidePanelKind? = .files
 
     mutating func open(_ kind: SidePanelKind) {
@@ -31,9 +32,17 @@ struct SidePanelState: Codable, Equatable {
         tabs.insert(kind, at: max(0, min(index, tabs.count)))
     }
 
-    static func key(_ workspaceID: String) -> String { "sidePanel.\(workspaceID)" }
+    static func key(_ workspaceID: String) -> String { "sidePanel2.\(workspaceID)" }
     static func load(_ defaults: UserDefaults, workspaceID: String) -> SidePanelState {
-        defaults.data(forKey: key(workspaceID)).flatMap { try? JSONDecoder().decode(Self.self, from: $0) } ?? Self()
+        func read(_ key: String) -> Self? { defaults.data(forKey: key).flatMap { try? JSONDecoder().decode(Self.self, from: $0) } }
+        if let saved = read(key(workspaceID)) { return saved }
+        // 1.1.0 opened every tab by itself: that untouched list is not the user's choice.
+        guard var old = read("sidePanel.\(workspaceID)") else { return Self() }
+        if old.tabs == [.files, .changes, .steps, .session, .terminals, .board] {
+            old.tabs = [.files]
+            old.active = .files
+        }
+        return old
     }
     func save(_ defaults: UserDefaults, workspaceID: String) {
         defaults.set(try? JSONEncoder().encode(self), forKey: Self.key(workspaceID))
@@ -448,6 +457,7 @@ extension BrattyController {
         var state = SidePanelState.load(defaults, workspaceID: ws.id)
         if let panel = sidePanel, panel.context?.workspaceID == ws.id { state = panel.state }
         state.shown = !sidePanelShown
+        sidebarToggledByHand(shown: state.shown)
         state.save(defaults, workspaceID: ws.id)
         // Reload from what was just saved.
         sidePanel?.stop()
@@ -460,12 +470,12 @@ extension BrattyController {
         let current = sidePanel?.context?.workspaceID == ws.id ? sidePanel?.state : nil
         guard (current ?? .load(defaults, workspaceID: ws.id)).shown else {
             if let panel = sidePanel, !panel.isHidden {
-                let hadFocus = (window.firstResponder as? NSView)?.isDescendant(of: panel) ?? false
+                let hadFocus = (stageWindow.firstResponder as? NSView)?.isDescendant(of: panel) ?? false
                 panel.stop()
                 panel.isHidden = true
                 sidePanelMenuItem?.state = .off
                 sidePanelButton?.state = .off
-                root.needsLayout = true
+                layoutStage()
                 if hadFocus { focusCurrent() }
             }
             return
@@ -478,18 +488,18 @@ extension BrattyController {
         }
         let panel = sidePanel ?? SidePanel(controller: self)
         sidePanel = panel
-        if panel.superview == nil { root.addSubview(panel) }
+        if panel.superview !== stageRoot { stageRoot.addSubview(panel) }
         if panel.isHidden { panel.isHidden = false }
         sidePanelMenuItem?.state = .on
         sidePanelButton?.state = .on
-        root.needsLayout = true
+        layoutStage()
         let pane = ws.focusedPane
         // A content tab (editor, browser) keeps the sidebar on the pane it came from.
         if pane?.content != nil, panel.context?.workspaceID == ws.id { return }
         panel.follow(SidePanelContext(
             workspaceID: ws.id, paneID: pane?.id, directory: pane?.cwd,
             ssh: pane.flatMap { $0.content == nil ? SSHSession.destination(foregroundPID: $0.surface.foregroundPID) : nil },
-            agentSessionID: pane?.claudeSessionID, agentKind: pane?.agentKind ?? .claude,
-            transcriptPath: pane?.transcriptPath))
+            agentSessionID: pane?.claudeSessionID, agent: pane.flatMap(agent(in:)) ?? .claude,
+            transcriptPath: pane.flatMap(sessionFile(of:))))
     }
 }

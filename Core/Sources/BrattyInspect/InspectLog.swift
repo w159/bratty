@@ -333,7 +333,8 @@ struct InspectLog {
     private mutating func todoList(_ list: [[String: Any]]) {
         todos = list.enumerated().map { i, t in
             InspectTodo(id: "\(i + 1)", text: Self.oneLine(t["content"] as? String ?? t["step"] as? String ?? ""),
-                        status: t["status"] as? String ?? "pending")
+                        status: t["status"] as? String ?? "pending",
+                        phase: (t["phase"] as? String).flatMap { $0.isEmpty ? nil : $0 })
         }
     }
 
@@ -368,7 +369,9 @@ struct InspectLog {
         if output.hasPrefix("{"), output.contains("\"phases\""),
            let o = (try? JSONSerialization.jsonObject(with: Data(output.utf8))) as? [String: Any],
            let phases = o["phases"] as? [[String: Any]] {
-            todoList(phases.flatMap { $0["tasks"] as? [[String: Any]] ?? [] })
+            todoList(phases.flatMap { phase in
+                (phase["tasks"] as? [[String: Any]] ?? []).map { $0.merging(["phase": phase["name"] as? String ?? ""]) { own, _ in own } }
+            })
         }
     }
 

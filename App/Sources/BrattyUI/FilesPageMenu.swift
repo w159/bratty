@@ -11,18 +11,20 @@ private typealias T = BrattyTokens
 /// What to do with uploads whose names are already taken, asked once per batch.
 enum RemoteClashChoice { case replace, keepBoth, skip }
 
-/// One upload or download in the page's footer.
+enum RemoteTransferKind { case upload, download, delete }
+
+/// One upload, download or delete in the page's footer.
 @MainActor
 final class RemoteTransfer {
     static let rowHeight: CGFloat = 34
     let name: String
-    let isUpload: Bool
+    let kind: RemoteTransferKind
     var task: Task<Void, Never>?
     var failure: String?
     var done = false
-    init(name: String, isUpload: Bool) {
+    init(name: String, kind: RemoteTransferKind) {
         self.name = name
-        self.isUpload = isUpload
+        self.kind = kind
     }
 }
 
@@ -149,12 +151,14 @@ extension FilesPage {
         let context = RemoteMenuContext(nodes: nodes, folder: folder,
                                         directory: folder?.path ?? single?.directory ?? directory)
         let files = !nodes.isEmpty && !nodes.contains { $0.entry.isDirectory }
+        // On this Mac a folder could be copied into itself (Downloads, or one above it).
+        let downloadable = isLocal ? files : !nodes.isEmpty
         let insertable = !nodes.isEmpty && !nodes.contains { Self.hasControlCharacters($0.path) }
         let edit: [(String, Selector, Bool)?] = files && single != nil ? [("Edit", #selector(menuEdit(_:)), connected)] : []
         var items: [(String, Selector, Bool)?] = edit
         items += [
-            (isLocal ? "Copy to Downloads" : "Download to Downloads", #selector(menuDownload(_:)), files),
-            (isLocal ? "Copy To..." : "Download To...", #selector(menuDownloadTo(_:)), files),
+            (isLocal ? "Copy to Downloads" : "Download to Downloads", #selector(menuDownload(_:)), downloadable),
+            (isLocal ? "Copy To..." : "Download To...", #selector(menuDownloadTo(_:)), downloadable),
             ("Upload Files...", #selector(menuUpload(_:)), connected && nodes.count <= 1),
             nil,
             ("New File", #selector(menuNewFile(_:)), connected && nodes.count <= 1),
@@ -279,23 +283,17 @@ extension FilesPage {
 
     func delete(_ nodes: [FileNode]) {
         guard !nodes.isEmpty, let fs = fileSystem else { return }
+        guard let local = fs as? LocalFS else { return deleteRemote(nodes, fs) }
         let login = key
         confirmDelete(nodes.map(\.entry.name)) { [weak self] confirmed in
             guard confirmed, let self else { return }
             self.notices = [:]
-            // Deepest first: a folder selected with its contents is empty by its turn.
+            // Deepest first: what is selected inside a folder is gone before the folder is.
             let ordered = nodes.sorted { $0.path.count > $1.path.count }.map { ($0.entry, $0.directory) }
             Task { [weak self] in
                 var failures: [(String, String)] = []
                 for (entry, folder) in ordered {
-                    do {
-                        // This Mac has a Trash; a server does not.
-                        if let local = fs as? LocalFS {
-                            try await local.trash(entry, in: folder)
-                        } else {
-                            try await fs.remove(entry, in: folder)
-                        }
-                    } catch {
+                    do { try await local.trash(entry, in: folder) } catch {
                         failures.append((folder, "\(entry.name): \(FilesPage.text(error))"))
                     }
                 }
@@ -304,6 +302,80 @@ extension FilesPage {
                 self.reload()
             }
         }
+    }
+
+    /// One selected item of a server: where a failure is shown, and what removing it takes.
+    private typealias Removal = (name: String, folder: String, steps: [RemovalStep])
+
+    /// A server has no Trash: folders are read to the end first, so the question says how much goes, a folder
+    /// that cannot be read is left alone, and only what was counted is removed.
+    private func deleteRemote(_ nodes: [FileNode], _ fs: any RemoteFileSystem) {
+        let login = key
+        notices = [:]
+        // What is selected inside a selected folder goes with it.
+        let targets = nodes.filter { n in !nodes.contains { $0.entry.isDirectory && n.path.hasPrefix($0.path + "/") } }
+            .map { ($0.entry, $0.directory) }
+        guard targets.contains(where: { $0.0.isDirectory }) else {
+            return confirmRemoval(targets.map { ($0.0.name, $0.1, [RemovalStep(directory: $0.1, entries: [$0.0])]) }, fs)
+        }
+        var removals: [Removal] = []
+        var failure: (folder: String, text: String)?
+        startTransfer(name: "Counting items to delete", kind: .delete, login: nil) {
+            for (entry, folder) in targets {
+                do { removals.append((entry.name, folder, try await fs.removalSteps(entry, in: folder))) } catch {
+                    if !Self.isCancel(error) { failure = (folder, "\(entry.name): \(FilesPage.text(error))") }
+                    throw CancellationError()  // the message goes into the list, not the footer
+                }
+            }
+        } finished: { [weak self] error in
+            guard let self, self.key == login else { return }
+            if let failure {
+                self.notices[failure.folder, default: []].append(failure.text)
+                self.reload()
+            } else if error == nil {
+                self.confirmRemoval(removals, fs)
+            }
+        }
+    }
+
+    private func confirmRemoval(_ removals: [Removal], _ fs: any RemoteFileSystem) {
+        let login = key
+        let labels = removals.map { removal in
+            guard removal.steps.last?.entries.first?.isDirectory == true else { return removal.name }
+            let inside = removal.steps.reduce(-1) { $0 + $1.entries.count }
+            return "\(removal.name) (\(inside) item\(inside == 1 ? "" : "s") inside)"
+        }
+        confirmDelete(labels) { [weak self] confirmed in
+            guard confirmed, let self else { return }
+            self.notices = [:]
+            var failures: [(String, String)] = []
+            let name = removals.count == 1 ? removals[0].name : "\(removals.count) items"
+            self.startTransfer(name: "Deleting \(name)", kind: .delete, login: login) {
+                for removal in removals {
+                    var begun = false
+                    do {
+                        for step in removal.steps {
+                            try Task.checkCancellation()
+                            // One step may remove some of its files and then fail.
+                            defer { begun = true }
+                            try await fs.remove(step)
+                        }
+                    } catch {
+                        let partly = begun && removal.steps.count > 1 ? " The folder may be partly deleted." : ""
+                        failures.append((removal.folder, "\(removal.name): \(Self.isCancel(error) ? "Cancelled." : FilesPage.text(error))\(partly)"))
+                        if Self.isCancel(error) { throw error }
+                    }
+                }
+            } finished: { [weak self] error in
+                guard let self, self.key == login else { return }
+                for (folder, message) in failures { self.notices[folder, default: []].append(message) }
+                if error != nil { self.reload() }  // a cancelled transfer does not list again
+            }
+        }
+    }
+
+    nonisolated private static func isCancel(_ error: Error) -> Bool {
+        error is CancellationError || error as? RemoteFSError == .cancelled
     }
 
     // MARK: - Paths
@@ -333,7 +405,7 @@ extension FilesPage {
 
     func download(_ nodes: [FileNode], to folder: URL, reveal show: Bool) {
         guard let fs = fileSystem else { return }
-        for node in nodes where node.kind == .entry && !node.entry.isDirectory {
+        for node in nodes where node.kind == .entry && !(isLocal && node.entry.isDirectory) {
             // The server chose this name: it must not lead out of `folder`.
             guard Self.isValidName(node.entry.name) else {
                 notices[node.directory, default: []].append("\"\(node.entry.name)\" cannot be a local file name.")
@@ -344,21 +416,23 @@ extension FilesPage {
                 let path = folder.appendingPathComponent($0).path
                 return reservedDownloads.contains(path) || FileManager.default.fileExists(atPath: path)
             }
-            startDownload(fs, node.path, to: folder.appendingPathComponent(name), replacing: false) { [weak self] destination, _ in
+            // A link may lead to a folder: only the server knows.
+            startDownload(fs, node.path, to: folder.appendingPathComponent(name), replacing: false,
+                          folder: node.entry.isDirectory || node.entry.isSymlink) { [weak self] destination, _ in
                 if show, let destination { self?.reveal(destination) }
             }
         }
     }
 
     /// Download into a hidden partial file, so a cancelled or failed transfer leaves nothing behind.
-    func startDownload(_ fs: any RemoteFileSystem, _ remote: String, to destination: URL, replacing: Bool,
+    func startDownload(_ fs: any RemoteFileSystem, _ remote: String, to destination: URL, replacing: Bool, folder isFolder: Bool = false,
                        finished: @escaping (URL?, Error?) -> Void) {
         reservedDownloads.insert(destination.path)
         let part = destination.deletingLastPathComponent().appendingPathComponent(".bratty-part-\(UUID().uuidString)")
         var result = destination
-        startTransfer(name: destination.lastPathComponent, isUpload: false, login: nil) {
+        startTransfer(name: destination.lastPathComponent, kind: .download, login: nil) {
             defer { try? FileManager.default.removeItem(at: part) }
-            try await fs.download(remote, to: part)
+            if isFolder { try await fs.downloadFolder(remote, to: part) } else { try await fs.download(remote, to: part) }
             try Task.checkCancellation()
             if replacing {
                 try? FileManager.default.removeItem(at: destination)
@@ -386,7 +460,7 @@ extension FilesPage {
             var isDirectory: ObjCBool = false
             if FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory), isDirectory.boolValue {
                 if let local = fs as? LocalFS {
-                    startTransfer(name: url.lastPathComponent, isUpload: true, login: login) {
+                    startTransfer(name: url.lastPathComponent, kind: .upload, login: login) {
                         try await local.copyIn(url, to: folder)
                     } finished: { _ in }
                 } else {
@@ -449,17 +523,17 @@ extension FilesPage {
 
     private func startUpload(_ fs: any RemoteFileSystem, _ file: URL, as name: String, replacing: Bool,
                              into folder: String, login: AnyHashable?) {
-        startTransfer(name: name, isUpload: true, login: login) {
+        startTransfer(name: name, kind: .upload, login: login) {
             try await fs.store(file, in: folder, as: name, replacing: replacing)
         } finished: { _ in }
     }
 
     /// Run `work` (three at a time: sshd limits the sessions of a shared connection) with a footer
     /// row. `login`: list again afterwards if the panel still shows it.
-    private func startTransfer(name: String, isUpload: Bool, login: AnyHashable?,
+    private func startTransfer(name: String, kind: RemoteTransferKind, login: AnyHashable?,
                                work: @escaping @MainActor () async throws -> Void,
                                finished: @escaping @MainActor (Error?) -> Void) {
-        let transfer = RemoteTransfer(name: name, isUpload: isUpload)
+        let transfer = RemoteTransfer(name: name, kind: kind)
         transfers.append(transfer)
         updateFooter()
         transfer.task = Task { [weak self] in
@@ -511,8 +585,12 @@ extension FilesPage {
             let row = TransferRow()
             row.identifier = NSUserInterfaceItemIdentifier("\(i)")
             let arrow = NSImageView()
-            arrow.image = NSImage(systemSymbolName: transfer.isUpload ? "arrow.up" : "arrow.down",
-                                  accessibilityDescription: transfer.isUpload ? "Upload" : "Download")
+            let (symbol, verb): (String, String) = switch transfer.kind {
+            case .upload: ("arrow.up", "Upload")
+            case .download: ("arrow.down", "Download")
+            case .delete: ("trash", "Delete")
+            }
+            arrow.image = NSImage(systemSymbolName: symbol, accessibilityDescription: verb)
             let label = NSTextField(labelWithString: transfer.failure.map { "\(transfer.name): \($0)" } ?? transfer.name)
             label.font = .systemFont(ofSize: 11)
             label.lineBreakMode = .byTruncatingTail
@@ -659,9 +737,9 @@ extension FilesPage {
             let alert = NSAlert()
             let local = self?.isLocal == true
             let verb = local ? "Move to Trash" : "Delete"
-            alert.messageText = names.count == 1 ? "\(verb): \"\(names[0])\"?" : "\(verb) \(names.count) items?"
+            alert.messageText = names.count == 1 ? "\(verb): \(names[0])?" : "\(verb) \(names.count) items?"
             if names.count > 1 { alert.accessoryView = Self.nameList(names) }
-            alert.informativeText = local ? "You can put it back from the Trash." : "This removes it from the server. You can't undo this."
+            alert.informativeText = local ? "You can put it back from the Trash." : "This removes it from the server, and a folder with everything in it. You can't undo this. Cancelling later keeps only what is not deleted yet."
             alert.addButton(withTitle: verb).hasDestructiveAction = true
             alert.addButton(withTitle: "Cancel")
             alert.beginSheetModal(for: window) { done($0 == .alertFirstButtonReturn) }
@@ -698,17 +776,19 @@ extension BrattyController {
 
     /// View > Files (Opt-Cmd-F): opens the sidebar on Files, or hides it when Files is in front.
     public func toggleFiles() {
-        guard let pane = model.selected?.focusedPane else { return }
-        if filesShown {
-            // Hidden by hand during ssh: stays so until that session ends.
+        guard model.selected?.focusedPane != nil else { return }
+        let show = !filesShown
+        sidebarToggledByHand(shown: show)
+        setSidebar(files: show)
+    }
+
+    /// Hidden by hand: it does not open by itself for any ssh session of the workspace until that session ends.
+    func sidebarToggledByHand(shown: Bool) {
+        guard let ws = model.selected else { return }
+        autoOpenedFiles.remove(ws.id)
+        for pane in ws.terminalPanes {
             let target = filesTarget(pane)
-            if !target.isLocal { remoteFilesDismissed[pane.id] = target.key }
-            autoOpenedFiles.remove(model.selected?.id ?? "")
-            setSidebar(files: false)
-        } else {
-            remoteFilesDismissed[pane.id] = nil
-            autoOpenedFiles.remove(model.selected?.id ?? "")
-            setSidebar(files: true)
+            remoteFilesDismissed[pane.id] = shown || target.isLocal ? nil : target.key
         }
     }
 
@@ -720,12 +800,12 @@ extension BrattyController {
         if shown { state.open(.files) }
         state.save(defaults, workspaceID: ws.id)
         // Reload from what was just saved.
-        let hadFocus = (window.firstResponder as? NSView).map { v in sidePanel.map { v.isDescendant(of: $0) } ?? false } ?? false
+        let hadFocus = (stageWindow.firstResponder as? NSView).map { v in sidePanel.map { v.isDescendant(of: $0) } ?? false } ?? false
         sidePanel?.stop()
         syncSidePanel()
         if !shown, hadFocus { focusCurrent() }
         remoteFilesMenuItem?.state = filesShown ? .on : .off
-        root.layoutSubtreeIfNeeded()
+        stageRoot.layoutSubtreeIfNeeded()
     }
 
     /// Follow the focused pane: the sidebar, the Files page, and opening by itself for ssh.
@@ -810,6 +890,6 @@ extension BrattyController {
         log("insert remote path \(text)")
         selectTab(pane)
         pane.surface.sendText(text)
-        window.makeFirstResponder(pane.focusTarget)
+        stageWindow.makeFirstResponder(pane.focusTarget)
     }
 }

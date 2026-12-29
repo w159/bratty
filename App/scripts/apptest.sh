@@ -95,6 +95,7 @@ export BRATTY_HEADLESS=1 BRATTY_STATE_DIR="$T/state" BRATTY_BIN_DIR="$T/bin" BRA
 export BRATTY_FONTS_DIR="$APP_DIR/Resources/Fonts" BRATTY_SCRIPTS_DIR="$APP_DIR/scripts"
 export CLAUDE_CONFIG_DIR="$T/claude"   # never the real ~/.claude
 export CODEX_HOME="$T/codex" BRATTY_CODEX_HOME="$T/codex"   # never the real ~/.codex
+export BRATTY_PI_SESSIONS="$T/pi" BRATTY_OMP_SESSIONS="$T/omp"   # never the real ~/.pi and ~/.omp
 export BRATTY_CONFIG_FILE="$T/bratty-config"   # never the real ~/.config/bratty/config
 export BRATTY_IGNORE_GHOSTTY_CONFIG=1          # never the user's Ghostty config: its theme / keys would decide the results
 export BRATTY_CMUX_HOME="$T/no-cmux"         # cmux import reads only fixtures, never the real cmux
@@ -116,7 +117,7 @@ fi
 # Settings, Dashboard and Agent Setup: each runs alone, with its own state, config and HOME, and a time limit.
 # (--agent-manager and --agent-sync are their older names.)
 case "${1:-}" in
-  --settings|--settings-shots|--dashboard|--dashboard-shots|--agent-setup|--agent-setup-shots|--agent-manager|--agent-sync|--side-panel|--side-panel-shots|--inspector|--inspector-shots|--gallery-shots|--content-shots|--theme|--theme-shots|--files-page|--files-page-shots|--remote-files-shots|--ssh-files|--ssh-files-ui|--ssh-editor|--ssh-follow|--esc-idle|--status-extras)
+  --settings|--settings-shots|--dashboard|--dashboard-shots|--agent-setup|--agent-setup-shots|--agent-setup-parity|--agent-manager|--agent-sync|--side-panel|--side-panel-shots|--inspector|--inspector-shots|--gallery-shots|--content-shots|--theme|--theme-shots|--files-page|--files-page-shots|--remote-files-shots|--ssh-files|--ssh-files-ui|--ssh-editor|--ssh-follow|--esc-idle|--status-extras)
     M="$T/mode"; LIMIT=180; rc=0
     mkdir -p "$M/state" "$M/home" "$M/claude" "$M/codex"
     # perl's alarm survives exec: macOS has no timeout(1). SIGALRM is exit 142.

@@ -40,7 +40,11 @@ The app (`App/`) adds these layers:
 - **BrattyUI**: the window, the sidebar, splits, the hover actions over a turn, cards and
   toasts, History, the bell's notification list, the Dashboard, the right sidebar (each page implements
   `SidePanelPage` and registers in `SidePanelPages`), Settings and the cmux import. The sidebar,
-  the bell list and Settings are SwiftUI; the terminal path never touches it.
+  the bell list and Settings are SwiftUI; the terminal path never touches it. The selected
+  workspace's terminals are one view tree, `root.content`; `DashboardStage` takes it into the
+  Dashboard while its Terminals page is open and the Dashboard is the key window
+  (`stageWindow` is the window it is in). `AgentSessions` finds the session file of an agent
+  that reports none.
 
 ## Listening, not wrapping
 

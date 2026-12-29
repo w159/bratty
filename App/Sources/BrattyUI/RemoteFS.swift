@@ -21,6 +21,30 @@ extension RemoteFileSystem {
         }
     }
 
+    /// What removing `entry` takes, in order: for a folder everything in it first, `entry` itself last. A link is
+    /// removed as the link, never followed. Nothing is changed.
+    func removalSteps(_ entry: RemoteEntry, in directory: String) async throws -> [RemovalStep] {
+        var steps: [RemovalStep] = []
+        if entry.isDirectory {
+            try Task.checkCancellation()
+            try SFTPFileSystem.validate(name: entry.name)
+            let path = FilesPage.join(directory, entry.name)
+            let inside = try await list(path)
+            for folder in inside where folder.isDirectory { steps += try await removalSteps(folder, in: path) }
+            let files = inside.filter { !$0.isDirectory }
+            if !files.isEmpty { steps.append(RemovalStep(directory: path, entries: files)) }
+        }
+        return steps + [RemovalStep(directory: directory, entries: [entry])]
+    }
+
+    func remove(_ step: RemovalStep) async throws {
+        if let folder = step.entries.first, folder.isDirectory {
+            try await remove(folder, in: step.directory)
+        } else {
+            try await removeFiles(step.entries, in: step.directory)
+        }
+    }
+
     /// Upload `localURL` as `name`: to a temporary file first, moved into place only when complete, so a failed or
     /// cancelled transfer leaves what was there. `replacing`: `name` is a regular file the user chose to replace.
     public func store(_ localURL: URL, in directory: String, as name: String, replacing: Bool) async throws {
@@ -51,6 +75,12 @@ extension RemoteFileSystem {
             throw error
         }
     }
+}
+
+/// Files and links of one directory, or one folder that is empty by its turn.
+struct RemovalStep: Sendable {
+    let directory: String
+    let entries: [RemoteEntry]
 }
 
 extension RemoteEntry {

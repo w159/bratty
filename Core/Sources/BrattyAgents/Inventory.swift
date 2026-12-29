@@ -113,6 +113,12 @@ private struct Scan {
         for name in (json(manifest)?["dependencies"] as? [String: Any] ?? [:]).keys where states[name] == nil {
             add(.plugin, name, manifest, enabled: true)
         }
+        // Plugins from a marketplace are listed apart from the npm ones.
+        let installed = plugins + "/installed_plugins.json"
+        for (name, v) in json(installed)?["plugins"] as? [String: Any] ?? [:] where states[name] == nil {
+            let entries = v as? [[String: Any]] ?? (v as? [String: Any]).map { [$0] } ?? []
+            add(.plugin, name, installed, enabled: !entries.contains { $0["enabled"] as? Bool == false })
+        }
         extensions(dir + "/extensions")
         definitions(dir + "/agents", ext: "md")
         skills(dir + "/skills")

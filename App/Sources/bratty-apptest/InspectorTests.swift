@@ -270,7 +270,7 @@ private func checkLivePane(_ r: Report) async {
             "\(lines.count) rows")
 
     let context = SidePanelContext(workspaceID: c.model.selected!.id, paneID: pane.id, directory: nil,
-                                   agentKind: .claude, transcriptPath: file.path)
+                                   agent: .claude, transcriptPath: file.path)
     let steps = InspectorPage(controller: c, kind: .steps)
     steps.follow(context)
     steps.setShown(true)

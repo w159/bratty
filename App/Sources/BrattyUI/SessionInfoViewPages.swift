@@ -70,7 +70,7 @@ import SwiftUI
         }
         guard !reading else { return }
         reading = true
-        let agent = InspectAgent(rawValue: context?.agentKind.rawValue ?? "") ?? .claude
+        let agent = context?.agent ?? .claude
         if source?.path != path { source = (path, SessionInspector(file: URL(fileURLWithPath: path), agent: agent)) }
         guard let reader = source?.reader else { return }
         Task { [weak self] in

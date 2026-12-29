@@ -257,6 +257,9 @@ enum InspectDecode {
             f.location = o["cwd"] as? String
             f.title = o["title"] as? String ?? f.title
         case "title": f.title = o["title"] as? String ?? f.title
+        case "session_info":
+            // pi's rename; an empty name takes it back.
+            f.title = (o["name"] as? String).flatMap { $0.isEmpty ? nil : $0 }
         case "model_change":
             if let id = o["modelId"] as? String { f.model = id; f.provider = o["provider"] as? String }
             if let s = o["model"] as? String {
@@ -270,7 +273,7 @@ enum InspectDecode {
         case "custom_message":
             l.role = o["customType"] as? String
             l.events.append(.part(.context, id: "\(l.role ?? "custom") \(o["id"] as? String ?? "")", text: text(o["content"])))
-        case "model_usage":
+        case "model_usage", "usage":
             l.events.append(usage(o, call: "usage \(o["id"] as? String ?? "")"))
         case "message":
             let m = dict(o["message"])
@@ -310,7 +313,7 @@ enum InspectDecode {
                 if let stop = m["stopReason"] as? String, stop != "toolUse" { l.events.append(.stopped) }
             case "toolResult":
                 let details = dict(m["details"])
-                let nested = list(details["calls"]).map {
+                let nested = list(details["calls"] ?? dict(m["nestedCalls"])["calls"]).map {
                     ($0["name"] as? String ?? $0["tool"] as? String ?? "call", (double($0["durationMs"]) ?? double($0["ms"])).map { $0 / 1000 })
                 }
                 var out = text(m["content"])
@@ -329,7 +332,7 @@ enum InspectDecode {
         let u = dict(m["usage"])
         return .usage(call: call, model: m["model"] as? String, InspectTokens(
             input: int(u["input"]), output: int(u["output"]), cacheRead: int(u["cacheRead"]), cacheWrite: int(u["cacheWrite"]),
-            cacheWrite1h: int(dict(u["cttl"])["ephemeral1h"])),
+            cacheWrite1h: int(u["cacheWrite1h"] ?? dict(u["cttl"])["ephemeral1h"])),
             cost: double(dict(u["cost"])["total"]), seconds: double(m["durationMs"] ?? m["duration"]).map { $0 / 1000 })
     }
 }

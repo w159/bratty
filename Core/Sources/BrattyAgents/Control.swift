@@ -229,6 +229,7 @@ private struct Batch {
 extension ManagePlanner {
     public static func can(_ change: AgentChange, _ item: AgentItem) -> Bool {
         if item.kind == .settings { return false }
+        if change == .remove, item.kind == .plugin, item.name.hasSuffix("@builtin") { return false }
         // codex's [hooks] tables in config.toml are not handlers Bratty can cut out.
         if item.kind == .hook, item.hook == nil, item.shelf == nil, !item.path.hasSuffix(".ts") { return false }
         switch change {
@@ -255,10 +256,14 @@ extension ManagePlanner {
         var restores: [(AgentID, String, ShelfRecord)] = []
         // One folder can serve several agents (~/.agents/skills): it moves once.
         var entries = Set<String>()
+        let owner = items.contains { $0.libraryID != nil } ? AgentLibrary.locate(roots: roots) : nil
+        let owned = owner.flatMap { try? Contents($0.root) }
 
         for item in items where can(change, item) {
             let agent = item.agent
-            if let id = item.libraryID {
+            // An entry the library did not place (another folder, another name) is a link like any other.
+            if let id = item.libraryID, let owner, let owned, item.shelf == nil,
+               owner.controls(id, agent, entry: item.kind == .skill ? (item.path as NSString).deletingLastPathComponent : item.path, roots, owned) {
                 library[agent, default: []].append(id)
                 continue
             }
@@ -502,6 +507,11 @@ extension ManagePlanner {
         if change == .remove {
             if agent == .pi, AgentRunner.find("pi", environment) == nil { throw Unreadable("pi is not installed") }
             commands.append((agent, try AgentCommand.argv(.uninstallPlugin(name: item.name), agent: agent)))
+            return
+        }
+        // omp keeps the state of a marketplace plugin itself.
+        if agent == .omp, item.path.hasSuffix("/installed_plugins.json") {
+            commands.append((agent, try AgentCommand.argv(.setPlugin(name: item.name, enabled: change == .enable), agent: agent)))
             return
         }
         let on = JSONSplice.Value.raw("\(change == .enable)")

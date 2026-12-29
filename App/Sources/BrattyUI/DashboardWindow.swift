@@ -28,7 +28,9 @@ extension BrattyController {
         dashboardModel = m
         let host = NSHostingController(rootView: DashboardRootView(model: m))
         host.sizingOptions = []
-        let w = NSWindow(contentViewController: host)
+        let w = BrattyWindow(contentViewController: host)
+        w.controller = self
+        watchDashboard(w)
         w.styleMask = [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]
         // One surface, as the main window: the traffic lights sit over the navigation.
         w.titlebarAppearsTransparent = true
@@ -83,12 +85,20 @@ struct DashboardRootView: View {
                 guard model.controller?.dashboardWindow?.occlusionState.contains(.visible) == true else { continue }
                 tick += 1
                 if model.state.autoFetch, tick % 15 == 0 { model.autoFetchRound() }
+                await model.refreshActivity()
                 await model.scan()
+            }
+        }
+        .task {
+            while !Task.isCancelled {
+                await model.refreshAgents()
+                repeat { try? await Task.sleep(for: .seconds(4)) }
+                    while !Task.isCancelled && model.controller?.dashboardWindow?.occlusionState.contains(.visible) != true
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { n in
             guard n.object as? NSWindow === model.controller?.dashboardWindow else { return }
-            Task { await model.scan(); await model.loadUsage() }
+            Task { await model.refreshActivity(); await model.scan() }
         }
     }
 
@@ -105,13 +115,14 @@ struct DashboardRootView: View {
 
     private var navigation: some View {
         VStack(alignment: .leading, spacing: T.Spacing.xxs) {
-            ForEach(Array(DashboardPage.allCases.enumerated()), id: \.element) { i, page in
+            ForEach(Array(DashboardPage.listed.enumerated()), id: \.element) { i, page in
                 NavigationRow(page: page, selected: model.page == page, count: count(page)) {
                     withAnimation(DashMotion.quick) { model.page = page }
                 }
                 .keyboardShortcut(KeyEquivalent(Character("\(i + 1)")), modifiers: .command)
             }
-            Spacer()
+            openWorkspaces
+            Spacer(minLength: 0)
             HStack(spacing: T.Spacing.s) {
                 if model.scanning {
                     ProgressView().controlSize(.mini).accessibilityHidden(true)
@@ -130,13 +141,38 @@ struct DashboardRootView: View {
         .background(T.Colors.sidebarBackground.color)
     }
 
+    /// The workspaces of the main window, worked in here.
+    @ViewBuilder private var openWorkspaces: some View {
+        if let c = model.controller {
+            HStack {
+                SectionTitle(text: "Open")
+                Spacer()
+                Button { model.show(c.newWorkspace()) } label: {
+                    Image(systemName: "plus").font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(T.Colors.textTertiary.color).frame(width: 20, height: 20).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain).help("New terminal").accessibilityLabel("New terminal")
+            }
+            .padding(.leading, T.Spacing.m).padding(.top, T.Spacing.xl)
+            ScrollView {
+                VStack(spacing: T.Spacing.xxs) {
+                    ForEach(c.model.workspaces) { ws in
+                        OpenWorkspaceRow(workspace: ws, selected: model.page == .terminals && c.model.selectedID == ws.id,
+                                         pick: { c.select(ws); model.show(ws) }, close: { c.requestCloseWorkspaces([ws]) })
+                    }
+                }
+            }
+            .scrollIndicators(.never)
+        }
+    }
+
     /// Only what asks for something: agents waiting, repos to look at, open tasks.
     private func count(_ page: DashboardPage) -> (n: Int, loud: Bool)? {
         let n = switch page {
         case .overview: model.live.count { $0.needsYou || $0.failed }
         case .projects: model.attention.count
-        case .tasks: model.state.tasks.count { $0.state != .done }
-        case .activity, .agents: 0
+        case .tasks: model.activeTaskCount
+        case .activity, .agents, .terminals: 0
         }
         return n > 0 ? (n, page == .overview) : nil
     }
@@ -148,6 +184,7 @@ struct DashboardRootView: View {
         case .activity: DashboardActivity(model: model)
         case .tasks: DashboardTasks(model: model)
         case .agents: AgentSetupView(model: agentSetup)
+        case .terminals: DashboardTerminals(model: model)
         }
     }
 }

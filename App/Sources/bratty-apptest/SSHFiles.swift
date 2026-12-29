@@ -40,7 +40,11 @@ while IFS= read -r line; do
     cd) [ -d "$root$2" ] || die "stat remote: No such file or directory"; cwd=$2 ;;
     ls) cd "$root$cwd" || die "Can't ls"
         /bin/ls -lan | /usr/bin/grep -v '^total' ;;
-    get) [ -f "$root$2" ] || die "File \"$2\" not found."; /bin/cp "$root$2" "$3" || die "get failed" ;;
+    get) if [ "$2" = -r ]; then
+           [ -e "$root$3" ] || die "File \"$3\" not found."
+           /bin/cp -RH "$root$3" "$4" || die "get failed"; continue
+         fi
+         [ -f "$root$2" ] || die "File \"$2\" not found."; /bin/cp "$root$2" "$3" || die "get failed" ;;
     put) case $mode in
            # A transfer that stops part way: some bytes are written, then it fails or hangs.
            putfail) printf part > "$root$3"; die "Connection reset" ;;
@@ -196,6 +200,48 @@ func runSSHFiles() async -> Int32 {
     } else {
         check("remove: the directory and file are listed", false, "\(listed)")
     }
+
+    let tree = home.appendingPathComponent("tree"), outside = home.appendingPathComponent("outside")
+    try? fm.createDirectory(at: tree.appendingPathComponent("a b/empty"), withIntermediateDirectories: true)
+    try? fm.createDirectory(at: outside, withIntermediateDirectories: true)
+    for path in ["tree/one", "tree/two", "tree/a b/.hidden", "outside/keep"] {
+        try? path.write(to: home.appendingPathComponent(path), atomically: true, encoding: .utf8)
+    }
+    try? fm.createSymbolicLink(at: tree.appendingPathComponent("link"), withDestinationURL: outside)
+    let copy = local.appendingPathComponent("copy")
+    failure = await error { try await fs.downloadFolder("/home/me/tree", to: copy) }
+    check("a folder downloads with its subfolders and hidden files", failure == nil
+          && read(copy.appendingPathComponent("a b/.hidden")) == "tree/a b/.hidden" && read(copy.appendingPathComponent("one")) == "tree/one"
+          && fm.fileExists(atPath: copy.appendingPathComponent("a b/empty").path), "\(failure as Any)")
+    if let entry = (try? await fs.list("/home/me"))?.first(where: { $0.name == "tree" }) {
+        failure = await error { for step in try await fs.removalSteps(entry, in: "/home/me") { try await fs.remove(step) } }
+    }
+    check("a folder is removed with everything in it; what a link points to stays", failure == nil
+          && !fm.fileExists(atPath: tree.path) && read(outside.appendingPathComponent("keep")) == "outside/keep", "\(failure as Any)")
+
+    // The same against OpenSSH's own sftp and sftp-server, on a temp folder: no ssh, no host.
+    let real = SFTPFileSystem(destination: SSHDestination(destination: "me@host", options: []), controlDirectory: nil,
+                              environment: ["BRATTY_SFTP_BIN": script("real-sftp", "#!/bin/sh\nexec /usr/bin/sftp -b - -D /usr/libexec/sftp-server\n")])
+    try? fm.createDirectory(at: tree.appendingPathComponent("a b/empty"), withIntermediateDirectories: true)
+    for name in ["*.txt", "q\"x", "a b/.hidden"] {
+        try? name.write(to: tree.appendingPathComponent(name), atomically: true, encoding: .utf8)
+    }
+    try? fm.createSymbolicLink(at: tree.appendingPathComponent("link"), withDestinationURL: outside)
+    let realCopy = local.appendingPathComponent("real-copy"), linkCopy = local.appendingPathComponent("link-copy")
+    failure = await error {
+        try await real.downloadFolder(tree.path, to: realCopy)
+        try await real.downloadFolder(tree.path + "/link", to: linkCopy)
+    }
+    check("real sftp: a folder, and a link to one, download", failure == nil && read(realCopy.appendingPathComponent("a b/.hidden")) == "a b/.hidden"
+          && read(realCopy.appendingPathComponent("*.txt")) == "*.txt" && read(linkCopy.appendingPathComponent("keep")) == "outside/keep",
+          "\(failure as Any)")
+    failure = .failed("tree is not listed")
+    if let entry = (try? await real.list(home.path))?.first(where: { $0.name == "tree" }) {
+        failure = await error { for step in try await real.removalSteps(entry, in: home.path) { try await real.remove(step) } }
+    }
+    check("real sftp: a folder is removed with everything in it; what a link points to stays", failure == nil
+          && !fm.fileExists(atPath: tree.path) && read(outside.appendingPathComponent("keep")) == "outside/keep", "\(failure as Any)")
+    try? fm.removeItem(at: outside)
 
     // MARK: nothing destroys an existing file
 

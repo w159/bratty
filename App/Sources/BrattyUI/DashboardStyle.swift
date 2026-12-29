@@ -349,3 +349,17 @@ struct BulkBar<Actions: View>: View {
         .transition(.move(edge: .bottom).combined(with: .opacity))
     }
 }
+
+/// An open agent's state as a pill.
+struct LiveStatePill: View {
+    let state: LiveRow.State
+    var body: some View {
+        switch state {
+        case .needsYou: StatusPill(text: "Waiting for you", symbol: "questionmark", tone: .info)
+        case .failed: StatusPill(text: "Failed", symbol: "xmark", tone: .bad)
+        case .working: StatusPill(text: "Working", tone: .good)
+        case .done: StatusPill(text: "Finished")
+        case .idle: StatusPill(text: "Idle")
+        }
+    }
+}

@@ -206,6 +206,8 @@ final class Delegate: NSObject, NSApplicationDelegate {
                 code = await runDashboard()
             } else if let i = args.firstIndex(of: "--agent-setup-shots"), i + 1 < args.count {
                 code = await runAgentSetupShots(URL(fileURLWithPath: args[i + 1]))
+            } else if let i = args.firstIndex(of: "--agent-setup-parity"), i + 1 < args.count {
+                code = await runAgentSetupParity(args[i + 1])
             } else if args.contains("--agent-setup") {
                 code = await runAgentSetup()
             } else if let i = args.firstIndex(of: "--inspector-shots"), i + 1 < args.count {
@@ -273,7 +275,7 @@ final class Delegate: NSObject, NSApplicationDelegate {
 
 /// Every dispatched mode, for the unknown-flag message. Keep in step with the chain above.
 let modeNames = """
-    --agent-manager --agent-setup --agent-setup-shots --agent-sync --dashboard --dashboard-shots --agents --attention --bell --bell-shots --big --browser --browser-shots --browser-ssh --cmux-real --codex --codex-real --content-shots \
+    --agent-manager --agent-setup --agent-setup-parity --agent-setup-shots --agent-sync --dashboard --dashboard-shots --agents --attention --bell --bell-shots --big --browser --browser-shots --browser-ssh --cmux-real --codex --codex-real --content-shots \
     --codex-real-restore --codex-restore --command-finished --compat --context-fill --contrast --contrast-cost --contrast-matrix --e2e --e2e-bench \
     --e2e-hover --e2e-running --editor-shots --esc-idle --feedback-shots --files-page --files-page-shots --gallery-shots --gpu-idle --hero --icon-build --icon-shots --images --inspector --inspector-shots \
     --latency --new-workspace-dir --new-workspace-dir-restore --newuser --pane-tabs --pane-tabs-restore --parity \

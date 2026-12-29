@@ -407,10 +407,19 @@ public final class SFTPFileSystem: RemoteFileSystem {
 
     /// Downloads beside `localURL` and renames into place, so a failed or cancelled transfer leaves no half file.
     public func download(_ remotePath: String, to localURL: URL) async throws {
+        try await get("get", remotePath, to: localURL)
+    }
+
+    /// sftp skips links inside the folder.
+    public func downloadFolder(_ remotePath: String, to localURL: URL) async throws {
+        try await get("get -r", remotePath, to: localURL)
+    }
+
+    private func get(_ command: String, _ remotePath: String, to localURL: URL) async throws {
         let remote = try Self.quote(remotePath)
         let part = localURL.deletingLastPathComponent().appendingPathComponent(".bratty-part-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: part) }
-        _ = try await batch(["get \(remote) \(Self.quote(part.path))"])
+        _ = try await batch(["\(command) \(remote) \(Self.quote(part.path))"])
         guard Darwin.rename(part.path, localURL.path) == 0 else {
             throw RemoteFSError.failed("Could not save \(localURL.lastPathComponent): \(String(cString: strerror(errno)))")
         }
@@ -446,6 +455,13 @@ public final class SFTPFileSystem: RemoteFileSystem {
         try Self.validate(name: entry.name)
         let path = try Self.quote(Self.join(directory, entry.name))
         _ = try await batch([(entry.isDirectory ? "rmdir " : "rm ") + path])
+    }
+
+    /// One sftp run for all of them.
+    public func removeFiles(_ entries: [RemoteEntry], in directory: String) async throws {
+        for entry in entries { try Self.validate(name: entry.name) }
+        guard !entries.isEmpty else { return }
+        _ = try await batch(try entries.map { "rm " + (try Self.quote(Self.join(directory, $0.name))) })
     }
 
     // MARK: - sftp

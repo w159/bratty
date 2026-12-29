@@ -1,6 +1,7 @@
 import AppKit
 import BrattyProjects
 import SwiftUI
+@testable import BrattyInspect
 @testable import BrattySessions
 @testable import BrattyUI
 
@@ -86,7 +87,18 @@ func runDashboard() async -> Int32 {
     r.check("commit one of two", model.changes.map(\.path) == ["b.txt"] && model.commits.first?.subject == "only a",
             "\(model.changes) \(model.detailError ?? "")")
 
+    // Rules and depth: what they leave out goes at once and stays away.
+    r.check("a bad expression is refused", model.setRule("/(/") != nil && model.state.exclude.isEmpty)
+    r.check("a rule takes repos off at once", model.setRule("alph*") == nil && model.repos[alpha] == nil)
+    await model.scan()
+    r.check("and after a rescan", model.shown.map(\.name) == ["beta", "gamma"], "\(model.shown.map(\.name))")
+    let counted = await model.countExcluded()
+    r.check("the rule says how many", counted == ["alph*": 1], "\(counted)")
+    model.removeRule("alph*")
+    await model.scan()
+    r.check("back without the rule", model.repos.count == 3)
     model.setHidden([beta], true)
+    r.check("removed from the list at once, files stay", model.repos[beta] == nil && fm.fileExists(atPath: beta + "/a.txt"))
     model.setPinned([gamma], true)
     await model.scan()
     r.check("hidden stays hidden", model.shown.map(\.name) == ["gamma", "alpha"], "\(model.shown.map(\.name))")
@@ -177,11 +189,80 @@ func runDashboard() async -> Int32 {
 
     let file = c.paths.stateDir.appendingPathComponent("projects.json")
     put(file.path, "{ nope")
+    await runDashboardAgents(r, c, model, folder: gamma)
+
     let broken = DashboardModel(controller: c)
     r.check("corrupt state says so", broken.stateError != nil && broken.state.roots.isEmpty)
 
     print("dashboard: \(r.passed) passed, \(r.failed) failed")
     return r.failed == 0 ? 0 : 1
+}
+
+/// Working inside the Dashboard, and what it says about agents in and outside Bratty.
+@MainActor
+private func runDashboardAgents(_ r: Report, _ c: BrattyController, _ model: DashboardModel, folder: String) async {
+    func settle() async {
+        c.dashboardWindow?.contentView?.layoutSubtreeIfNeeded()
+        await sleepMs(80)
+    }
+    r.section = "dashboard terminals"
+    model.page = .projects
+    await settle()
+    let before = c.model.workspaces.count
+    let ws = model.open(folder, agent: nil)
+    await settle()
+    let surface = ws?.panes.first?.surface
+    r.check("opening a project stays in the Dashboard", model.page == .terminals && c.model.workspaces.count == before + 1
+            && c.stageWindow === c.dashboardWindow && surface?.window === c.dashboardWindow)
+    r.check("the main window keeps the workspace", c.model.selected === ws && c.model.workspaces.contains { $0 === ws })
+    r.check("the terminal has the keyboard there", c.dashboardWindow?.firstResponder === surface)
+    r.check("it fills the page", (surface?.frame.width ?? 0) > 500 && (surface?.frame.height ?? 0) > 400, "\(surface?.frame ?? .zero)")
+    if let first = c.model.workspaces.first(where: { $0 !== ws }) {
+        c.select(first)
+        model.show(first)
+        await settle()
+        r.check("another workspace, same window", first.panes.first?.surface.window === c.dashboardWindow && surface?.window == nil)
+    }
+    if let ws { c.select(ws) }
+    c.toggleSidePanel()
+    await settle()
+    r.check("the right sidebar opens beside it", c.sidePanel?.window === c.dashboardWindow && (surface?.frame.width ?? 0) < (c.dashboardStage?.frame.width ?? 0) - 200)
+    c.toggleSidePanel()
+    model.page = .overview
+    await settle()
+    r.check("leaving the page gives the terminal back", surface?.window === c.window && c.root.content.superview === c.root)
+    model.page = .terminals
+    await settle()
+    c.windowDidBecomeKey(Notification(name: NSWindow.didBecomeKeyNotification))
+    r.check("the main window takes it when used", surface?.window === c.window && c.window.firstResponder === surface)
+    model.page = .overview
+    await settle()
+
+    r.section = "dashboard agents"
+    guard let root = c.paths.piRoots[.omp] else { return r.check("BRATTY_OMP_SESSIONS is set", false) }
+    let id = "01a2c159-ba09-74cc-9173-4995a55e8f08", now = ISO8601DateFormatter().string(from: Date())
+    let dir = root.appendingPathComponent("-gamma")
+    try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    let file = dir.appendingPathComponent("2026-12-29T10-30-12-745Z_\(id).jsonl")
+    let tasks = #"[{"content":"look","status":"completed"},{"content":"fix it","status":"in_progress"},{"content":"test","status":"pending"}]"#
+    try? ([#"{"type":"session","id":"\#(id)","timestamp":"\#(now)","cwd":"\#(folder)","title":"Fix gamma"}"#,
+           #"{"type":"message","id":"a","timestamp":"\#(now)","message":{"role":"user","attribution":"user","content":[{"type":"text","text":"go"}]}}"#,
+           #"{"type":"message","id":"b","timestamp":"\#(now)","message":{"role":"assistant","model":"m","content":[{"type":"toolCall","id":"t","name":"todo","arguments":{}}],"stopReason":"toolUse","usage":{"input":10,"output":5,"cacheRead":40,"cacheWrite":1}}}"#,
+           #"{"type":"message","id":"c","timestamp":"\#(now)","message":{"role":"toolResult","toolCallId":"t","toolName":"todo","content":[],"details":{"phases":[{"name":"Work","tasks":\#(tasks)}]}}}"#,
+    ].joined(separator: "\n") + "\n").write(to: file, atomically: true, encoding: .utf8)
+    await c.history.refresh()
+    await model.refreshAgents()
+    let row = model.live.first { $0.agent == "omp" }
+    r.check("an omp outside Bratty is there, working", row?.paneID == nil && row?.state == .working && row?.project == "gamma", "\(String(describing: row))")
+    r.check("with its title and to-dos", row?.title == "Fix gamma" && row?.todos.map(\.text) == ["look", "fix it", "test"] && row?.todos.first?.phase == "Work")
+    r.check("open tasks are counted", model.activeTaskCount == 2, "\(model.activeTaskCount)")
+    r.check("its session is in the list", model.sessions.contains { $0.id == id && $0.agent == .omp && $0.turnCount == 1 })
+    await model.loadUsage()
+    let used = model.usage?.days.filter { $0.agent == "omp" } ?? []
+    r.check("its tokens count", used.reduce(0) { $0 + $1.tokens } == 16 && used.reduce(0) { $0 + $1.turns } == 1, "\(used)")
+    try? FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSinceNow: -3600)], ofItemAtPath: file.path)
+    await model.refreshAgents()
+    r.check("silent for long: no longer active", !model.live.contains { $0.agent == "omp" })
 }
 
 @MainActor
@@ -236,9 +317,15 @@ func runDashboardShots(_ dir: URL) async -> Int32 {
     }
     fill()
     m.sampleLive = [
-        LiveRow(id: "1", agent: "claude", project: "lantern", doing: "Allow running the database migration?", since: ago(0.1), context: 84_000, needsYou: true, failed: false),
-        LiveRow(id: "2", agent: "codex", project: "moss-ui", doing: "Editing Button.swift", since: ago(0.3), context: 41_000, needsYou: false, failed: false),
-        LiveRow(id: "3", agent: "claude", project: "beacon", doing: "Running tests", since: ago(1.2), context: 162_000, needsYou: false, failed: false),
+        LiveRow(id: "1", paneID: "1", agent: "claude", project: "lantern", title: "Fix the sync retry loop", doing: "Allow running the database migration?", since: ago(0.1), context: 84_000, state: .needsYou,
+                todos: [.init(id: "1", text: "Find why a failed sync is not retried", status: "completed"), .init(id: "2", text: "Run the database migration", status: "in_progress"),
+                        .init(id: "3", text: "Add a test for the retry", status: "pending")]),
+        LiveRow(id: "2", paneID: "2", agent: "codex", project: "moss-ui", doing: "Editing Button.swift", since: ago(0.3), context: 41_000, state: .working),
+        LiveRow(id: "3", agent: "omp", project: "beacon", title: "Release checklist", doing: "Running tests", since: ago(1.2), context: 162_000, state: .working,
+                todos: [.init(id: "1", text: "Read the changelog", status: "completed", phase: "Research"), .init(id: "2", text: "Bump the version", status: "in_progress", phase: "Implement"),
+                        .init(id: "3", text: "Run every test", status: "pending", phase: "Verify")],
+                side: [.init(id: "s", kind: .subagent, title: "Reviewer", since: ago(0.1))]),
+        LiveRow(id: "4", paneID: "4", agent: "pi", project: "quill", doing: "Finished", since: ago(3), state: .done),
     ]
     let titles = ["Fix the sync retry loop", "Add dark mode to settings", "Write release notes", "Profile slow launch",
                   "Move build to Swift 6", "Review the importer"]
@@ -253,7 +340,7 @@ func runDashboardShots(_ dir: URL) async -> Int32 {
     let day = DateFormatter()
     day.dateFormat = "yyyy-MM-dd"
     m.usage = UsageReport(days: (0..<14).flatMap { back -> [UsageDay] in
-        ["claude", "codex"].map { agent in
+        ["claude", "codex", "omp"].map { agent in
             UsageDay(day: day.string(from: ago(Double(back) * 24)), agent: agent, cwd: repos[back % 8].path,
                      model: agent == "claude" ? (back % 3 == 0 ? "claude-haiku-5" : "claude-opus-5") : "gpt-6-codex",
                      output: (agent == "claude" ? 90_000 : 30_000) + (back * 37 % 11) * 14_000, turns: 20 + back * 3 % 17,

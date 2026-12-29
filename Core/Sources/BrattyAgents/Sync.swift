@@ -125,6 +125,13 @@ public struct SyncPlan: Sendable, Equatable {
         steps = out
     }
 
+    /// Several plans as one.
+    public static func joined(_ plans: [SyncPlan]) -> SyncPlan {
+        var out = plans.first ?? SyncPlan()
+        plans.dropFirst().forEach { out.merge($0) }
+        return out
+    }
+
     mutating func gap(_ target: AgentID?, _ text: String) {
         let line = (target.map { $0.rawValue + ": " } ?? "") + text
         if !gaps.contains(line) { gaps.append(line) }
@@ -533,6 +540,13 @@ public enum SyncPlanner {
         a == .omp ? [.omp, .claude, .codex].flatMap { sourceSkillDirs($0, r) } : sourceSkillDirs(a, r)
     }
 
+    /// The other agent's folder the agent loads this skill from; nil when it has its own copy, or none.
+    public static func borrowed(_ name: String, by agent: AgentID, roots: AgentRoots) -> String? {
+        let own = sourceSkillDirs(agent, roots)
+        let has = { (dir: String) in exists(dir + "/" + name + "/SKILL.md") }
+        return own.contains(where: has) ? nil : readSkillDirs(agent, roots).first { !own.contains($0) && has($0) }
+    }
+
     static func targetSkillDir(_ a: AgentID, _ r: AgentRoots) -> String {
         a == .codex ? r.home + "/.agents/skills" : sourceSkillDirs(a, r)[0]
     }
@@ -549,7 +563,8 @@ public enum SyncPlanner {
         }
         do { try SkillFolder.check(from) }
         catch { return plan.gap(nil, "Skill \(name) is not copied: \(reason(error))") }
-        let found = reads.map { $0 + "/" + name }.filter(exists)
+        // A dangling link of that name is not a skill: it makes room below.
+        let found = reads.map { $0 + "/" + name }.filter { exists($0 + "/SKILL.md") }
         let own = sourceSkillDirs(target, roots).map { $0 + "/" + name }.filter(exists)
         if let other = found.first {
             if found.allSatisfy({ SkillFolder.same(from, $0) }) { return plan.gap(target, "already has skill \(name).") }

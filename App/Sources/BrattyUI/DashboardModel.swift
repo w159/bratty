@@ -1,4 +1,5 @@
 import AppKit
+import BrattyInspect
 import BrattyPrivateFile
 import BrattyProjects
 import BrattySessions
@@ -6,6 +7,10 @@ import Observation
 
 public enum DashboardPage: String, CaseIterable {
     case overview, projects, activity, tasks, agents
+    /// The workspace picked under "Open" in the navigation.
+    case terminals
+
+    static let listed: [DashboardPage] = [.overview, .projects, .activity, .tasks, .agents]
 
     var title: String { self == .agents ? "Agent Setup" : rawValue.capitalized }
     var symbol: String {
@@ -15,32 +20,43 @@ public enum DashboardPage: String, CaseIterable {
         case .activity: "clock"
         case .tasks: "checklist"
         case .agents: "slider.horizontal.3"
+        case .terminals: "terminal"
         }
     }
 }
 
 enum RepoFilter: String, CaseIterable {
     case all = "All", attention = "Needs attention", changed = "Changed", behind = "Behind"
-    case unpushed = "Unpushed", active = "Active", pinned = "Pinned", hidden = "Hidden"
+    case unpushed = "Unpushed", active = "Active", pinned = "Pinned"
 }
 
 enum RepoSort: String, CaseIterable { case name = "Name", commit = "Last commit", changes = "Changes" }
 
 enum BulkAction: String { case fetch = "Fetch", pull = "Pull", push = "Push" }
 
-/// One agent running in a pane, as the Overview lists it.
+/// One open agent: in a pane, or outside Bratty and writing its session file right now.
 struct LiveRow: Identifiable {
+    enum State { case needsYou, failed, working, done, idle }
+
     var id: String
+    /// nil: it runs outside Bratty.
+    var paneID: String?
     var agent: String
     var project: String
+    var title = ""
     var doing: String
     var since: Date?
     /// Tokens in the agent's context window.
     var context: Int?
     /// Where the agent works.
     var path: String?
-    var needsYou: Bool
-    var failed: Bool
+    var state: State
+    var todos: [InspectTodo] = []
+    /// Its running subagents and background shells.
+    var side: [InspectLive] = []
+
+    var needsYou: Bool { state == .needsYou }
+    var failed: Bool { state == .failed }
 }
 
 /// Repo names, commit text, diffs and transcripts are untrusted: shown as plain text, control characters gone.
@@ -136,21 +152,25 @@ final class DashboardModel {
     func scan() async {
         guard !scanning else { return }
         scanning = true
-        // One more pass only when the folders changed while this one ran, so it cannot run forever.
-        var scanned: [String]
+        // One more pass only when the folders or rules changed while this one ran, so it cannot run forever.
+        var scanned: ProjectState
         repeat {
-            scanned = state.roots
+            scanned = state
             await scanOnce(scanned)
-        } while scanned != state.roots
+        } while scanned.roots != state.roots || scanned.exclude != state.exclude
+            || scanned.maxDepth != state.maxDepth || scanned.hidden != state.hidden
         scanning = false
         lastScan = Date()
     }
 
-    private func scanOnce(_ roots: [String]) async {
+    private func scanOnce(_ state: ProjectState) async {
         let found = await Task.detached {
-            var seen = Set<String>()
-            return roots.flatMap { root in RepoScanner.find(in: root).map { (path: $0, root: root) } }
-                .filter { seen.insert($0.path).inserted }
+            // A repo off the list is not read again either.
+            var seen = state.hidden
+            let rules = FolderRules(state.exclude)
+            return state.roots.flatMap { root in
+                RepoScanner.find(in: root, maxDepth: state.maxDepth, rules: rules).map { (path: $0, root: root) }
+            }.filter { seen.insert($0.path).inserted }
         }.value
         let paths = Set(found.map(\.path))
         repos = repos.filter { paths.contains($0.key) }
@@ -231,11 +251,9 @@ final class DashboardModel {
     }
 
     func matches(_ r: RepoStatus, _ filter: RepoFilter) -> Bool {
-        let hidden = state.hidden.contains(r.path)
-        if filter == .hidden { return hidden }
-        if hidden { return false }
+        if state.hidden.contains(r.path) { return false }
         switch filter {
-        case .all, .hidden: return true
+        case .all: return true
         case .attention: return needsAttention(r) != nil
         case .changed: return r.changeCount > 0
         case .behind: return r.behind > 0
@@ -262,9 +280,58 @@ final class DashboardModel {
 
     func toggle(_ path: String) { if checked.remove(path) == nil { checked.insert(path) } }
 
+    /// Off the list, or back on it with the next scan. Nothing on disk changes.
     func setHidden(_ paths: [String], _ hide: Bool) {
         change { if hide { $0.hidden.formUnion(paths) } else { $0.hidden.subtract(paths) } }
+        guard hide else { return }
+        drop(paths)
+    }
+
+    private func drop(_ paths: [String]) {
         checked.subtract(paths)
+        if let focused, paths.contains(focused) { self.focused = nil }
+        for path in paths { repos[path] = nil; failures[path] = nil }
+    }
+
+    func setDepth(_ depth: Int) { change { $0.maxDepth = depth } }
+
+    /// Adds a rule, or puts it in the place of `old`. What it leaves out goes at once.
+    /// Returns what is wrong with it, if anything.
+    @discardableResult
+    func setRule(_ rule: String, replacing old: String? = nil) -> String? {
+        let rule = rule.trimmingCharacters(in: .whitespaces)
+        if let problem = FolderRules.problem(rule) { return problem }
+        change { s in
+            if let old, let i = s.exclude.firstIndex(of: old) { s.exclude[i] = rule } else if !s.exclude.contains(rule) { s.exclude.append(rule) }
+        }
+        let rules = FolderRules([rule])
+        drop(repos.keys.filter { path in excluded(path, by: rules) })
+        return nil
+    }
+
+    func removeRule(_ rule: String) { change { $0.exclude.removeAll { $0 == rule } } }
+
+    /// The repo or a folder above it is left out.
+    private func excluded(_ path: String, by rules: FolderRules) -> Bool {
+        state.roots.contains { root in
+            guard path.hasPrefix(root + "/") else { return false }
+            var folder = path
+            while folder.count > root.count {
+                if rules.excludes(folder, below: root) { return true }
+                folder = (folder as NSString).deletingLastPathComponent
+            }
+            return false
+        }
+    }
+
+    /// How many repositories each rule leaves out now, looking as deep as the scan does.
+    func countExcluded() async -> [String: Int] {
+        let state = state
+        let all = await Task.detached { state.roots.flatMap { RepoScanner.find(in: $0, maxDepth: state.maxDepth) } }.value
+        return Dictionary(uniqueKeysWithValues: Set(state.exclude).map { rule in
+            let rules = FolderRules([rule])
+            return (rule, all.count { excluded($0, by: rules) })
+        })
     }
 
     func setPinned(_ paths: [String], _ pin: Bool) {
@@ -376,16 +443,7 @@ final class DashboardModel {
 
     var live: [LiveRow] {
         if let sampleLive { return sampleLive }
-        return panes.compactMap { p in
-            let d = p.display
-            if d == .idle { return nil }
-            var needs = false, failed = false
-            if case .needsInput = d { needs = true }
-            if case .failed = d { failed = true }
-            return LiveRow(id: p.id, agent: "\(p.agentKind)", project: (p.cwd.map { ($0 as NSString).lastPathComponent }) ?? "",
-                           doing: plainText(d.detail ?? d.label), since: p.lastSentAt,
-                           context: p.contextTokens, path: p.cwd, needsYou: needs, failed: failed)
-        }
+        return liveRows()
     }
 
     var sessions: [SessionRecord] {
@@ -394,23 +452,35 @@ final class DashboardModel {
 
     var openSessions: Set<String> { controller?.openClaudeSessions() ?? [] }
 
+    /// What the open agents' session files say, by path (DashboardAgents.swift).
+    var watched: [String: WatchedSession] = [:]
+    @ObservationIgnored var readers: [String: SessionInspector] = [:]
+    @ObservationIgnored var watching = false
+    @ObservationIgnored private var readingUsage = false
+
+    /// The (selected) workspace, in the Dashboard itself: working here never changes the window.
+    func show(_ ws: Workspace) { page = .terminals }
+
     func goTo(pane id: String) {
         guard let c = controller, let p = panes.first(where: { $0.id == id }) else { return }
         c.focus(p)
-        if !c.headless { c.window.makeKeyAndOrderFront(nil) }
+        page = .terminals
     }
 
     func resume(_ id: String) {
         guard let c = controller else { return }
-        if let p = panes.first(where: { $0.claudeSessionID == id }) { return goTo(pane: p.id) }
-        c.history.resume(id) { [weak c] ws in if ws != nil, c?.headless == false { c?.window.makeKeyAndOrderFront(nil) } }
+        if let p = c.pane(session: id) { return goTo(pane: p.id) }
+        c.history.resume(id) { [weak self] ws in if let ws { self?.show(ws) } }
     }
 
     func loadUsage() async {
-        guard let paths = controller?.paths, sampleSessions == nil else { return }
+        guard let paths = controller?.paths, sampleSessions == nil, !readingUsage else { return }
+        readingUsage = true
+        defer { readingUsage = false }
+        let pi = Dictionary(uniqueKeysWithValues: paths.piRoots.map { ($0.key.rawValue, $0.value) })
         let claude = paths.claudeProjects, codex = paths.codexHome, cache = cacheFile
         usage = await Task.detached(priority: .utility) {
-            UsageReader.scan(claudeProjects: claude, codexHome: codex, cache: cache)
+            UsageReader.scan(claudeProjects: claude, codexHome: codex, piRoots: pi, cache: cache)
         }.value
     }
 
@@ -419,7 +489,7 @@ final class DashboardModel {
     func open(_ path: String, agent: String?) -> Workspace? {
         guard let c = controller else { return nil }
         let ws = c.newWorkspace(cwd: path, command: agent.map { AgentTools.command(for: $0) })
-        if !c.headless { c.window.makeKeyAndOrderFront(nil) }
+        show(ws)
         return ws
     }
 
@@ -487,7 +557,7 @@ final class DashboardModel {
         }
         let ws = c.newWorkspace(cwd: repo, command: command)
         update(id) { $0.state = .doing; $0.finishedAt = nil; $0.session = ws.panes.first?.id }
-        if !c.headless { c.window.makeKeyAndOrderFront(nil) }
+        show(ws)
         return true
     }
 }

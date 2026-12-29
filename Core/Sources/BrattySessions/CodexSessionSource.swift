@@ -75,16 +75,16 @@ extension SessionIndex {
         return c
     }
 
-    static func parseCodexFile(_ url: URL) throws -> Parsed {
+    static func parseRolloutFile(_ url: URL, _ agent: SessionAgent) throws -> Parsed {
         try autoreleasepool {
-            let p = try CodexRollout.parse(url)
+            let p = agent == .codex ? try CodexRollout.parse(url) : try PiSession.parse(url)
             return Parsed(chunk: chunk(p, base: 0), indexedBytes: p.bytes, fingerprint: try fingerprint(url, endingAt: p.bytes))
         }
     }
 
     /// Complete lines from byte `offset` on (the append fast path); offsets in the chunk are relative to it.
-    static func parseCodex(_ data: Data, at offset: Int) -> Chunk {
-        chunk(CodexRollout.parse(data, at: offset), base: offset)
+    static func parseRollout(_ data: Data, at offset: Int, _ agent: SessionAgent) -> Chunk {
+        chunk(agent == .codex ? CodexRollout.parse(data, at: offset) : PiSession.parse(data, at: offset), base: offset)
     }
 
     /// Titles Codex keeps outside the rollout (`session_index.jsonl`): applied where the

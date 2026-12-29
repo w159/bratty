@@ -96,6 +96,8 @@ public struct InspectSummary: Sendable, Equatable {
     public var conversations: [InspectConversation]
     public var overview: InspectOverview
     public var tasks: InspectTasks
+    /// The main conversation's latest step, one masked line.
+    public var latestStep: String?
 }
 
 public struct InspectSpan: Sendable, Equatable, Identifiable {
@@ -216,6 +218,10 @@ public struct InspectTodo: Sendable, Equatable, Identifiable {
     public var text: String
     /// "pending", "in_progress", "completed" or the agent's own word.
     public var status: String
+    /// The heading the agent put it under (omp's phases).
+    public var phase: String?
+
+    public var isDone: Bool { ["completed", "done", "abandoned", "dropped", "cancelled"].contains(status) }
 }
 
 public struct InspectLive: Sendable, Equatable, Identifiable {

@@ -27,6 +27,8 @@ public struct HookEntry: Sendable, Identifiable, Hashable {
     let timeout: String?
     let otherFields: [String]
     public var id: String { "\(event)|\(group)|\(handler)" }
+    /// Equal for the same hook in any agent. Two commands that are only masked alike stay apart.
+    public var identity: String { [event, matcher ?? "", Shelf.hash(raw)].joined(separator: "\u{0}") }
 }
 
 public enum ManagePlanner {
@@ -569,7 +571,7 @@ public enum ManagePlanner {
 
     /// `replacing`: the target's copy of this name, moved to the Trash before the new one is written.
     private static func create(_ d: Definition, file: String, _ agent: AgentID, _ roots: AgentRoots,
-                               replacing: String? = nil, _ plan: inout SyncPlan) {
+                               replacing: String? = nil, asking: Bool = false, _ plan: inout SyncPlan) {
         guard file.wholeMatch(of: /[A-Za-z0-9_][A-Za-z0-9_.\-]*/) != nil else {
             return plan.gap(agent, "an agent's name may hold letters, digits and _ . - only.")
         }
@@ -578,7 +580,8 @@ public enum ManagePlanner {
         }
         let path = agentDir(agent, roots) + "/" + file + (agent == .codex ? ".toml" : ".md")
         let text = render(d, agent)
-        let secret = AgentSecrets.mask(text) != text
+        // Only what a preview shows needs the slow search for secrets.
+        let secret = !asking && AgentSecrets.mask(text) != text
         if let replacing {
             if replacing != path, exists(path) { return plan.gap(agent, "has another file at \(path); it is not overwritten.") }
             plan.add(agent, .trash(path: replacing))
@@ -607,18 +610,19 @@ public enum ManagePlanner {
         return plan
     }
 
+    /// `held`: what the target has, read already, to ask whether it can be copied; the plan is not for showing.
     public static func copyAgent(_ path: String, from: AgentID, to: AgentID, roots: AgentRoots,
-                                 replace: Bool = false) -> SyncPlan {
+                                 replace: Bool = false, held: AgentInventory? = nil) -> SyncPlan {
         var plan = SyncPlan()
         let file = ((path as NSString).lastPathComponent as NSString).deletingPathExtension
         do {
             guard let text = try fileText(path) else { throw Unreadable("it is gone") }
             let d = try parse(text, from, fileName: file)
-            let have = AgentScanner.scan(to, roots: roots).items(.agent).first { $0.name == file }
+            let have = (held ?? AgentScanner.scan(to, roots: roots)).items(.agent).first { $0.name == file }
             var replaced: Definition?
             if let have {
                 let old = ((try? fileText(have.path)) ?? nil).flatMap { try? parse($0, to, fileName: file) }
-                if old.map({ $0.name == d.name && $0.description == d.description && $0.prompt == d.prompt }) == true {
+                if old.map({ $0.name == d.name && $0.description == d.description && $0.prompt.trimmingCharacters(in: .newlines) == d.prompt.trimmingCharacters(in: .newlines) }) == true {
                     plan.gap(to, "already has agent \(file).")
                     return plan
                 }
@@ -628,7 +632,7 @@ public enum ManagePlanner {
                 }
                 replaced = old
             }
-            create(d, file: file, to, roots, replacing: have?.path, &plan)
+            create(d, file: file, to, roots, replacing: have?.path, asking: held != nil, &plan)
             if have != nil, !plan.steps.isEmpty { losses(of: replaced, file, to, &plan) }
             if !plan.steps.isEmpty, !d.dropped.isEmpty {
                 plan.gap(to, "not carried over from \(file): \(d.dropped.joined(separator: ", ")).")
@@ -835,18 +839,19 @@ public enum ManagePlanner {
         return plan
     }
 
-    public static func copyHooks(_ entries: [HookEntry], to: AgentID, roots: AgentRoots) -> SyncPlan {
+    /// `held`: the target's hooks, when they were read already.
+    public static func copyHooks(_ entries: [HookEntry], to: AgentID, roots: AgentRoots, held: AgentInventory? = nil) -> SyncPlan {
         var plan = SyncPlan()
         if let why = noHooks(to) { plan.gap(to, why); return plan }
         if let why = entries.lazy.compactMap({ noHooks($0.agent) }).first { plan.gap(nil, why); return plan }
-        let have = hooks(to, roots: roots)
+        let have = held.map { $0.items(.hook).filter { $0.enabled != false }.compactMap(\.hook) } ?? hooks(to, roots: roots)
         var new: [NewHook] = []
         for e in entries where e.agent != to {
             let what = "\(e.event) hook \(e.command)"
             if e.isBratty { plan.gap(to, "\(what): Bratty's own hooks have their own install button.") }
             else if !e.isCommand { plan.gap(to, "\(e.event): only command hooks can be copied.") }
             else if !hookEvents(to).contains(e.event) { plan.gap(to, "\(what): \(to.rawValue) has no \(e.event) event.") }
-            else if have.contains(where: { $0.event == e.event && $0.matcher == e.matcher && $0.raw == e.raw }) {
+            else if have.contains(where: { $0.identity == e.identity }) {
                 plan.gap(to, "already has \(what).")
             } else {
                 new.append(NewHook(event: e.event, matcher: e.matcher, command: e.raw, timeout: e.timeout))

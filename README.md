@@ -55,7 +55,7 @@
 
   <img src="assets/gifs/forget.gif" alt="Taking back a prompt that went to the wrong session" width="800">
 
-- **History.** `⇧⌘H` searches past Claude Code and Codex sessions, Korean included, and resumes one in its own folder.
+- **History.** `⇧⌘H` searches past Claude Code, Codex, omp and pi sessions, Korean included, and resumes one in its own folder.
 
   <img src="assets/gifs/history.gif" alt="Searching History and resuming a past session" width="800">
 
@@ -78,11 +78,21 @@ tmux sessions started from a pane are listed under its workspace, with Watch (re
 
 ### Agent Setup and Dashboard
 
-**View > Dashboard** (`⇧⌘O`) shows the agents at work, your repositories, past sessions and tasks. Its Agent Setup page is one list of skills, agents, hooks, MCP servers, plugins and settings across claude, codex, omp and pi, with a shared library, copy and sync.
+**View > Dashboard** (`⇧⌘O`) shows the agents at work with their to-do lists, your repositories and past sessions, and your workspaces open right in it. Its Agent Setup page is one list of skills, agents, hooks, MCP servers, plugins and settings across claude, codex, omp and pi, with a shared library, copy and sync.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/screenshots/dashboard-overview-dark.png">
+  <img src="assets/screenshots/dashboard-overview-light.png" alt="The Dashboard's Overview: agents that need you, agents at work, repositories that need attention and tokens per day" width="800">
+</picture>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/screenshots/dashboard-tasks-dark.png">
+  <img src="assets/screenshots/dashboard-tasks-light.png" alt="The Dashboard's Tasks page: the to-do list of each open agent" width="800">
+</picture>
 
 ### Right sidebar
 
-`⌥⌘R` opens six pages that follow the focused pane: Files (`⌥⌘F`), Changes, Steps, Session info, Terminals and Board.
+`⌥⌘R` opens pages that follow the focused pane. It starts with Files (`⌥⌘F`); the `+` menu adds Changes, Steps, Session info, Terminals and Board.
 
 ### Settings
 

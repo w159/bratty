@@ -5,6 +5,8 @@ import BrattyTranscript
 public enum SessionAgent: String, Sendable, Equatable, CaseIterable {
     case claude
     case codex
+    case pi
+    case omp
 }
 
 /// A Claude Code (or Codex CLI) session as seen by Bratty's History sidebar.
@@ -100,6 +102,8 @@ public final class SessionIndex {
     public let archiveDirectory: URL?
     /// Codex CLI's home (`$CODEX_HOME`, `~/.codex`): its `sessions/` are indexed too. nil: Claude only.
     public let codexHome: URL?
+    /// The `sessions` folders of pi and omp; an agent without one is left out.
+    public let piRoots: [SessionAgent: URL]
     let db: SQLiteDB
 
     public static var defaultProjectsRoot: URL {
@@ -114,11 +118,12 @@ public final class SessionIndex {
     public init(databaseURL: URL = SessionIndex.defaultDatabaseURL,
                 projectsRoot: URL = SessionIndex.defaultProjectsRoot,
                 archiveDirectory: URL? = SessionIndex.defaultArchiveDirectory,
-                codexHome: URL? = nil) throws {
+                codexHome: URL? = nil, piRoots: [SessionAgent: URL] = [:]) throws {
         self.databaseURL = databaseURL
         self.projectsRoot = projectsRoot.standardizedFileURL
         self.archiveDirectory = archiveDirectory?.standardizedFileURL
         self.codexHome = codexHome?.standardizedFileURL
+        self.piRoots = piRoots.mapValues(\.standardizedFileURL)
         // Bratty's state dir: private like everything in it (0700, never the umask's 755).
         try FileManager.default.createDirectory(at: databaseURL.deletingLastPathComponent(), withIntermediateDirectories: true,
                                                 attributes: [.posixPermissions: 0o700])
@@ -267,7 +272,9 @@ public final class SessionIndex {
     @discardableResult
     public func refresh() throws -> RefreshStats {
         var stats = RefreshStats()
-        let files = scan() + scanCodex()
+        // An id twice (a copied file): the first one found, not one after the other at every refresh.
+        var ids = Set<String>()
+        let files = (scan() + scanCodex() + scanPi()).filter { ids.insert($0.id).inserted }
         stats.scanned = files.count
         var stored: [String: Stored] = [:]
         let q = try db.prepare("""
@@ -327,12 +334,20 @@ public final class SessionIndex {
         try db.transaction {
             let seen = Set(files.map(\.id))
             // Only the agents scanned this time (no Codex home: its sessions are left alone).
-            for (id, old) in stored where !old.missing && !seen.contains(id) && (old.agent == .claude || codexHome != nil) {
+            for (id, old) in stored where !old.missing && !seen.contains(id) && scans(old.agent) {
                 try db.run("UPDATE sessions SET missing=1 WHERE id=?", [id])
                 stats.newlyMissing += 1
             }
         }
         return stats
+    }
+
+    private func scans(_ agent: SessionAgent) -> Bool {
+        switch agent {
+        case .claude: true
+        case .codex: codexHome != nil
+        case .pi, .omp: piRoots[agent] != nil
+        }
     }
 
     func scan() -> [FileInfo] {
@@ -463,7 +478,7 @@ public final class SessionIndex {
     /// A first index streams the file (`Transcript.outline`): a 60MB transcript of tool output
     /// never sits in memory whole, nor as one JSON object per line.
     static func parseFile(_ url: URL, agent: SessionAgent = .claude) throws -> Parsed {
-        if agent == .codex { return try parseCodexFile(url) }
+        if agent != .claude { return try parseRolloutFile(url, agent) }
         return try autoreleasepool {
             let o = try Transcript.outline(url)
             return Parsed(chunk: parse(o.transcript, lineLengths: o.lineLengths), indexedBytes: o.bytes,
@@ -530,7 +545,7 @@ public final class SessionIndex {
             try db.run("UPDATE sessions SET file_size=?, file_mtime=? WHERE id=?", [f.size, f.mtime, f.id])
             return true
         }
-        let c = f.agent == .codex ? Self.parseCodex(data, at: start) : Self.parse(data)
+        let c = f.agent == .claude ? Self.parse(data) : Self.parseRollout(data, at: start, f.agent)
         if c.rewound { return false }
         var base = 0
         if let lastUuid = old.lastTurnUuid {
@@ -670,13 +685,19 @@ public final class SessionIndex {
     public func resumeInfo(_ id: String) throws -> ResumeInfo {
         let r = try require(id)
         let cwd = r.cwd ?? FileManager.default.homeDirectoryForCurrentUser.path
-        let args = r.agent == .codex ? ["codex", "resume", id] : ["claude", "--resume", id]
+        let args = switch r.agent {
+        case .claude: ["claude", "--resume", id]
+        case .codex: ["codex", "resume", id]
+        // By file: both look an id up in the current folder's sessions first.
+        case .pi: ["pi", "--session", r.path.path]
+        case .omp: ["omp", "--resume", r.path.path]
+        }
         var isDir: ObjCBool = false
         return ResumeInfo(
             cwd: cwd,
             arguments: args,
             shellCommand: "cd \(Self.shellQuote(cwd)) && " + args.map(Self.shellQuote).joined(separator: " "),
-            // Codex sessions are never archived (Codex doesn't clean them up): nothing to restore.
+            // Only Claude's sessions are archived (the others don't clean up): nothing to restore.
             needsRestore: r.agent == .claude && !FileManager.default.fileExists(atPath: r.path.path),
             cwdExists: FileManager.default.fileExists(atPath: cwd, isDirectory: &isDir) && isDir.boolValue)
     }
@@ -830,7 +851,11 @@ public final class SessionIndex {
         let jsonl = r.path
         // A Codex rollout is one file (no sidecar directory), under its sessions folder.
         let sidecar = r.agent == .codex ? nil : jsonl.deletingPathExtension()
-        let root = r.agent == .codex ? codexSessionsRoot : projectsRoot
+        let root = switch r.agent {
+        case .claude: projectsRoot
+        case .codex: codexSessionsRoot
+        case .pi, .omp: piRoots[r.agent]
+        }
         for u in [jsonl, sidecar].compactMap({ $0 }) where fm.fileExists(atPath: u.path) {
             guard let root, isInside(u, root) else { throw SessionIndexError.outsideRoot(u.path) }
             items.append(u)

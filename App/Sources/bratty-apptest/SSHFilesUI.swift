@@ -12,6 +12,7 @@ final class FakeRemoteFS: RemoteFileSystem, @unchecked Sendable {
     private var log: [String] = []
     private var listFailures: [String: RemoteFSError] = [:]
     private var downloadMode = ""
+    private var removalModes: [String: String] = [:]
 
     var displayName: String { "me@fake" }
     var calls: [String] { lock.withLock { log } }
@@ -21,6 +22,9 @@ final class FakeRemoteFS: RemoteFileSystem, @unchecked Sendable {
     func fail(list path: String, with error: RemoteFSError?) { lock.withLock { listFailures[path] = error } }
     /// "", "fail" or "hang".
     func setDownloads(_ mode: String) { lock.withLock { downloadMode = mode } }
+
+    /// Removing `name` then: "fail" or "hang"; nil works.
+    func setRemoval(_ name: String, _ mode: String?) { lock.withLock { removalModes[name] = mode } }
 
     static func entry(_ name: String, folder: Bool = false, size: Int64 = 5, link: Bool = false) -> RemoteEntry {
         RemoteEntry(name: name, isDirectory: folder, isSymlink: link, size: size,
@@ -92,6 +96,9 @@ final class FakeRemoteFS: RemoteFileSystem, @unchecked Sendable {
         }
     }
     func remove(_ entry: RemoteEntry, in directory: String) async throws {
+        let mode = lock.withLock { removalModes[entry.name] }
+        if mode == "fail" { throw RemoteFSError.failed("Permission denied") }
+        if mode == "hang" { try await Task.sleep(for: .seconds(30)) }
         try lock.withLock {
             log.append("remove \(entry.name) in \(directory)")
             if entry.isDirectory, !(tree[FilesPage.join(directory, entry.name)] ?? []).isEmpty {
@@ -213,7 +220,9 @@ func runSSHFilesUI() async -> Int32 {
     r.check("the context menu's items, in order", items.map(\.title) == ["Edit"] + order, "\(items.map(\.title))")
     r.check("…for a file: everything", states(items) == "11111111111", states(items))
     items = menuFor(row("docs"))
-    r.check("…for a folder: no download", states(items) == "0011111111", states(items))
+    r.check("…for a folder: everything but Edit", states(items) == "1111111111", states(items))
+    items = menuFor(row("docs"), select: ["docs", "notes.txt"])
+    r.check("…for a folder and a file: both downloads and Delete", states(items) == "1100001111", states(items))
     items = menuFor(row("notes.txt"), select: ["notes.txt", "zeta.bin"])
     r.check("…for two files: no upload, new folder or rename", states(items) == "1100001111", states(items))
     items = menuFor(-1, select: ["notes.txt"])
@@ -281,10 +290,54 @@ func runSSHFilesUI() async -> Int32 {
     choose("Delete", on: "renamed.txt")
     _ = await waitFor { node("renamed.txt") == nil }
     r.check("Delete removes and lists again", fake.changes.last == "remove renamed.txt in /home/me" && node("renamed.txt") == nil)
+    fake.set("/home/me/docs", [FakeRemoteFS.entry("deep", folder: true), FakeRemoteFS.entry("way", link: true), FakeRemoteFS.entry("readme.md")])
+    fake.set("/home/me/docs/deep", [FakeRemoteFS.entry(".hidden")])
+    fake.fail(list: "/home/me/docs/deep", with: .failed("Permission denied"))
+    changes = fake.changes.count
+    asked = []
     choose("Delete", on: "docs")
     _ = await waitFor { !errors().isEmpty }
-    r.check("a non-empty folder reports the error in place", errors().contains { $0.contains("Directory not empty") }
-            && node("docs") != nil, "\(errors())")
+    r.check("a folder that cannot be counted is not asked about", asked.isEmpty, "\(asked)")
+    r.check("a folder that cannot be read reports the error in place", errors().contains { $0.contains("docs: Permission denied") }
+            && node("docs") != nil && fake.changes.count == changes, "\(errors())")
+    fake.fail(list: "/home/me/docs/deep", with: nil)
+    fake.setRemoval("deep", "hang")
+    choose("Delete", on: "docs")
+    _ = await waitFor { fake.changes.count > changes && panel.transfers.contains { !$0.done } }
+    r.check("the delete sheet says how much is in a folder: items inside", asked == ["docs (4 items inside)"], "\(asked)")
+    let running = panel.transfers.first { !$0.done }
+    if let running { panel.cancel(running) }
+    _ = await waitFor { errors().contains { $0.contains("Cancelled") } }
+    fake.setRemoval("deep", nil)
+    await sleepMs(100)
+    r.check("Cancel stops a delete, and says that what is gone is gone", running != nil && node("docs") != nil
+            && errors().contains { $0.contains("Cancelled") } && fake.changes.dropFirst(changes) == ["remove .hidden in /home/me/docs/deep"],
+            "\(errors()) \(fake.changes.dropFirst(changes))")
+    fake.setRemoval("readme.md", "fail")
+    choose("Delete", on: "docs")
+    _ = await waitFor { errors().contains { $0.contains("Permission denied") } }
+    r.check("a delete that fails partway says the folder is partly deleted", node("docs") != nil
+            && errors().contains { $0.contains("docs: Permission denied") && $0.contains("partly deleted") }, "\(errors())")
+    fake.setRemoval("readme.md", nil)
+    fake.set("/home/me/docs", [FakeRemoteFS.entry("readme.md")])
+    panel.confirmDelete = { asked = $0; fake.add(FakeRemoteFS.entry("late.txt"), to: "/home/me/docs"); $1(true) }
+    choose("Delete", on: "docs")
+    _ = await waitFor { errors().contains { $0.contains("not empty") } }
+    r.check("a file that was not counted is not deleted", asked == ["docs (1 item inside)"] && node("docs") != nil
+            && !fake.changes.contains { $0.contains("late.txt") }, "\(asked) \(errors())")
+    panel.confirmDelete = { asked = $0; $1(true) }
+    fake.set("/home/me/docs", [FakeRemoteFS.entry("deep", folder: true), FakeRemoteFS.entry("way", link: true), FakeRemoteFS.entry("readme.md")])
+    fake.set("/home/me/docs/deep", [FakeRemoteFS.entry(".hidden")])
+    changes = fake.changes.count
+    choose("Delete", on: "docs")
+    _ = await waitFor { node("docs") == nil }
+    r.check("Delete removes a folder with everything in it, a link as the link", node("docs") == nil
+            && Array(fake.changes.dropFirst(changes)) == ["remove .hidden in /home/me/docs/deep", "remove deep in /home/me/docs",
+                "remove way in /home/me/docs", "remove readme.md in /home/me/docs", "remove docs in /home/me"], "\(fake.changes.dropFirst(changes))")
+    fake.set("/home/me/docs", [FakeRemoteFS.entry("readme.md")])
+    fake.add(FakeRemoteFS.entry("docs", folder: true), to: "/home/me")
+    panel.userRefresh()
+    _ = await waitFor { node("docs") != nil }
 
     // Uploads and name clashes.
     func file(_ name: String, _ text: String) -> URL {
@@ -375,6 +428,12 @@ func runSSHFilesUI() async -> Int32 {
     let left = (try? fm.contentsOfDirectory(atPath: downloads.path))?.sorted() ?? []
     r.check("cancelling leaves no partial file", panel.transfers.isEmpty && left == ["zeta 2.bin", "zeta.bin"], "\(left)")
     fake.setDownloads("")
+    items = menuFor(row("docs"), select: ["docs", "one.txt"])
+    if let i = items.first(where: { $0.title == "Download to Downloads" }) { NSApp.sendAction(i.action!, to: i.target, from: i) }
+    _ = await waitFor { ["docs", "one.txt"].allSatisfy { fm.fileExists(atPath: downloads.appendingPathComponent($0).path) } }
+    r.check("a folder and a file selected together both download", fake.count("download /home/me/docs") == 1
+            && fake.count("download /home/me/one.txt") == 1
+            && fm.fileExists(atPath: downloads.appendingPathComponent("docs").path), "\(fake.calls.suffix(4))")
 
     // Paths.
     choose("Copy Path", on: "a b's.txt")
@@ -446,6 +505,24 @@ func runSSHFilesUI() async -> Int32 {
     lists = fake.count("list /home/me/src")
     c.select(firstWorkspace)
     r.check("[ssh-files-ui] ...and it is back with the ssh pane", c.filesShown)
+    let twin = c.split(pane, .right, followSSH: false)
+    c.remoteFilesProvider = { p in
+        p === pane || p === twin ? RemoteFilesTarget(key: AnyHashable("fake"), makeFileSystem: { fake }) : nil
+    }
+    tick()
+    c.toggleSidePanel()
+    tick()
+    tick()
+    r.check("[ssh-files-ui] closed with the titlebar button, it stays closed", !c.sidePanelShown)
+    c.focus(pane)
+    tick()
+    r.check("[ssh-files-ui] ...also from the workspace's other ssh pane", twin != nil && c.model.selected?.focusedPane === pane
+            && !c.sidePanelShown)
+    c.remoteFilesProvider = { _ in nil }
+    tick()
+    c.remoteFilesProvider = provider
+    tick()
+    r.check("[ssh-files-ui] a new session opens it again", c.filesShown)
     c.remoteFilesProvider = { _ in nil }
     tick()
     r.check("[ssh-files-ui] the session ending closes what opened by itself", !c.sidePanelShown)

@@ -7,7 +7,7 @@ import BrattySessions
 /// index churns through is returned to the system when the child exits instead of
 /// staying in the app's malloc zones.
 ///
-///   <exe> --bratty-index refresh|archive <sessions.db> <projects root> <archive dir> [<at-risk cutoff, unix s>] [--codex <codex home>]
+///   <exe> --bratty-index refresh|archive <sessions.db> <projects root> <archive dir> [<at-risk cutoff, unix s>] [--codex <codex home>] [--pi <sessions>] [--omp <sessions>]
 public enum HistoryIndexer {
     public static let flag = "--bratty-index"
 
@@ -22,15 +22,19 @@ public enum HistoryIndexer {
         if getppid() != parent || getppid() == 1 { _exit(3) }
         defer { watch.cancel() }
         var args = args
-        var codex: URL?
-        if let i = args.firstIndex(of: "--codex"), i + 1 < args.count {
-            codex = URL(fileURLWithPath: args[i + 1], isDirectory: true)
-            args.removeSubrange(i...(i + 1))
+        func option(_ name: String) -> URL? {
+            guard let i = args.firstIndex(of: "--" + name), i + 1 < args.count else { return nil }
+            defer { args.removeSubrange(i...(i + 1)) }
+            return URL(fileURLWithPath: args[i + 1], isDirectory: true)
         }
+        let codex = option("codex")
+        var pi: [SessionAgent: URL] = [:]
+        for agent in [SessionAgent.pi, .omp] { pi[agent] = option(agent.rawValue) }
         do {
             let index = try SessionIndex(databaseURL: URL(fileURLWithPath: args[3]),
                                          projectsRoot: URL(fileURLWithPath: args[4], isDirectory: true),
-                                         archiveDirectory: URL(fileURLWithPath: args[5], isDirectory: true), codexHome: codex)
+                                         archiveDirectory: URL(fileURLWithPath: args[5], isDirectory: true),
+                                         codexHome: codex, piRoots: pi)
             switch args[2] {
             case "refresh": try index.refresh()
             case "archive": try index.archiveAll(olderThan: args.count > 6 ? Double(args[6]).map(Date.init(timeIntervalSince1970:)) : nil)
@@ -45,11 +49,14 @@ public enum HistoryIndexer {
 
     /// Run the helper and wait (call off the main thread). False if it couldn't run.
     static func run(_ exe: URL, _ mode: String, db: URL, root: URL, archive: URL, cutoff: Date? = nil, codex: URL? = nil,
-                    qos: QualityOfService) -> Bool {
+                    pi: [SessionAgent: URL] = [:], qos: QualityOfService) -> Bool {
         let p = Process()
         p.executableURL = exe
-        p.arguments = [flag, mode, db.path, root.path, archive.path] + (cutoff.map { ["\($0.timeIntervalSince1970)"] } ?? [])
-            + (codex.map { ["--codex", $0.path] } ?? [])
+        var arguments = [flag, mode, db.path, root.path, archive.path]
+        if let cutoff { arguments.append("\(cutoff.timeIntervalSince1970)") }
+        if let codex { arguments += ["--codex", codex.path] }
+        for (agent, sessions) in pi { arguments += ["--" + agent.rawValue, sessions.path] }
+        p.arguments = arguments
         p.qualityOfService = qos
         p.standardOutput = FileHandle.nullDevice
         p.standardError = FileHandle.nullDevice

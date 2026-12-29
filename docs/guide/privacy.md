@@ -22,7 +22,7 @@ Bratty, a macOS terminal for Claude Code and Codex, sends no telemetry and no cr
 | `extensions/` | the web extensions you added to browser tabs (a copy of each) and their list |
 | `edit/` | temporary copies of files opened from a remote host; removed when done, and at the next launch after a crash |
 | `codex-tokens` | identifiers of closed panes that ran Codex, so a shared Codex server started there is still recognised (the last 256) |
-| `projects.json` | the folders, pins and tasks of the Dashboard |
+| `projects.json` | the folders, rules, removed projects, pins and tasks of the Dashboard |
 | `usage-cache.json` | usage counts read from session files, so they are not read again |
 | `shelf/` | items switched off in Agent Setup, kept so they can be switched back on |
 | `library` | where your agent library folder is |
@@ -46,7 +46,7 @@ If the state folder's path is too long for a socket, the sockets and `ssh` files
 
 ## What Bratty reads
 
-- Agent session files (Claude Code, Codex, pi, omp), for History, usage, Session info, Steps and Board.
+- Agent session files (Claude Code, Codex, `~/.pi/agent/sessions`, `~/.omp/agent/sessions`), for History, usage, the Dashboard's Tasks, Session info, Steps and Board. Tasks also reads sessions of agents running outside Bratty, while they are being written.
 - Agent configuration (skills, agents, hooks, MCP servers, plugins, settings), for Agent Setup.
 - The git repositories in the folders you add, and the folder of the focused pane (on this Mac or over `ssh`) for the right sidebar.
 
@@ -63,7 +63,7 @@ If the state folder's path is too long for a socket, the sockets and `ssh` files
 - **`✎`, `×` and `⌘Z` undo**: Bratty changes no files for these. They drive Claude Code's own rewind menu, so Claude forks the conversation as it does when you rewind by hand, and the turns rewound past stay in the session file. See [Claude Code](claude-code.md#never-wraps-never-edits-a-session).
 - **History**: resuming a session Claude Code already deleted puts it back from Bratty's archive first. **Move to Trash** on a History result moves that session's file to the Trash.
 
-Bratty never changes Codex's sessions; it only reads them.
+Bratty never changes the sessions of Codex, omp and pi; it only reads them (**Move to Trash** on a History result aside).
 
 ## Removing it all
 

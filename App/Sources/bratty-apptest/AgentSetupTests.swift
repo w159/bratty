@@ -133,6 +133,11 @@ func runAgentSetup() async -> Int32 {
     await h.confirm()
     r.check("tap a missing mark copies", h.row("reviewer")?.items(.omp).isEmpty == false, m.failure ?? "")
 
+    // Every cell of every tab does what it shows (AgentSetupParity.swift), on a home with the hard cases:
+    // a folder linked whole into the library by an agent the library does not manage, a library item under
+    // another name, a dangling link, a skill omp reads from claude, plugins of three kinds.
+    await runSetupCells(r)
+
     // Bulk remove, one confirm each.
     for tab in [SetupTab.skill, .agent, .hook] {
         await h.open(tab)
@@ -470,3 +475,87 @@ func runAgentSetupShots(_ out: URL) async -> Int32 {
 // The old mode names, until main.swift lists `--agent-setup`.
 @MainActor func runAgentManager() async -> Int32 { await runAgentSetup() }
 @MainActor func runAgentSync() async -> Int32 { 0 }
+
+@MainActor
+private func runSetupCells(_ r: Report) async {
+    let h = SetupHome()
+    defer { h.delete() }
+    let m = h.model
+    let lib = ".config/bratty/library"
+    h.write(lib + "/library.json", #"{"assetsDir": "assets", "registryFile": "registry/active.json", "mcpSource": "assets/mcp/mcp.json", "targets": {"claude": {"enabled": true}, "codex": {"enabled": true}, "omp": {"enabled": true, "skillAllowlist": []}, "pi": {"enabled": false}}}"#)
+    h.write(lib + "/registry/active.json", #"{"agents": [{"id": "helper", "source": "agents/helper.md"}], "skills": [{"id": "shared", "source": "skills/shared"}], "commands": [], "hooks": []}"#)
+    h.write(lib + "/assets/mcp/mcp.json", #"{"mcpServers": {}}"#)
+    for name in ["helper", "unlisted"] { h.write(lib + "/assets/agents/\(name).md", markdown(name, "From the library.")) }
+    for name in ["shared", "spare"] { h.write(lib + "/assets/skills/\(name)/SKILL.md", markdown(name, "From the library.")) }
+    // pi: whole folders; the list says pi is not managed.
+    h.link(".pi/agent/agents", to: lib + "/assets/agents")
+    h.link(".pi/agent/skills", to: lib + "/assets/skills")
+    h.link(".claude/skills/shared", to: lib + "/assets/skills/shared")
+    // The same source under another folder and another name.
+    h.link(".agents/skills/spare", to: lib + "/assets/skills/spare")
+    h.link(".codex/skills/alias", to: lib + "/assets/skills/shared")
+    h.link(".agents/skills/gone", to: "nowhere")
+    h.write(".claude/skills/gone/SKILL.md", markdown("gone", "Only a dangling link elsewhere."))
+    h.write(".claude/skills/own/SKILL.md", markdown("own", "Claude's own."))
+    h.write(".claude/agents/writer.md", markdown("writer", "Writes."))
+    h.write(".claude.json", #"{"mcpServers": {"docs": {"command": "docs"}, "private": {"url": "https://a.example/?key=1"}}}"#)
+    h.write(".omp/agent/mcp.json", #"{"mcpServers": {"web": {"type": "sse", "url": "https://b.example/sse"}}}"#)
+    h.write(".claude/settings.json", #"{"hooks": {"Stop": [{"hooks": [{"type": "command", "command": "say done"}]}], "Notification": [{"hooks": [{"type": "command", "command": "say hey"}]}]}, "enabledPlugins": {"tool@market": true, "other@elsewhere": false, "cc@builtin": true}}"#)
+    h.write(".codex/hooks.json", #"{"hooks": {"Stop": [{"matcher": "", "hooks": [{"type": "command", "command": "say done"}]}]}}"#)
+    h.write(".codex/config.toml", "[marketplaces.market]\nsource = \"x\"\n\n[mcp_servers.docs]\ncommand = \"docs\"\n")
+    h.write(".omp/marketplaces.json", #"{"version": 1, "marketplaces": [{"name": "market"}]}"#)
+    h.write(".omp/plugins/installed_plugins.json", #"{"version": 2, "plugins": {"tool@market": [{"scope": "user"}]}}"#)
+    h.write(".pi/agent/extensions/note.ts", "export default () => {}")
+
+    await m.load()
+    let wrong = agentSetupDisagreements(m)
+    r.check("every cell can do what it shows", wrong.isEmpty, wrong.joined(separator: "\n"))
+    r.check("omp's marketplace plugin is there", m.snapshot.rows[.plugin]?.first { $0.name == "tool@market" }?.marks["omp"] == .on)
+    r.check("one hook in two agents is one row", m.snapshot.rows[.hook]?.filter { $0.name == "Stop" }.count == 1)
+
+    /// Clicks for real, then reads the files again.
+    func remove(_ tab: SetupTab, _ name: String, _ agent: AgentID) async -> SetupMark? {
+        m.tab = tab
+        m.agentFilter = agent
+        if let row = h.row(name) { m.askRemove([row]) }
+        await h.confirm()
+        m.agentFilter = nil
+        return h.row(name)?.marks[agent.rawValue]
+    }
+    func add(_ tab: SetupTab, _ name: String, _ agent: AgentID) async -> SetupMark? {
+        m.tab = tab
+        if let row = h.row(name) { await m.tapMark(row, agent.rawValue) }
+        await h.confirm()
+        return h.row(name)?.marks[agent.rawValue]
+    }
+    r.check("omp borrows claude's skill", { m.tab = .skill; return h.row("own")?.marks["omp"] == .borrowed }())
+    r.check("removed from pi's linked folder", await remove(.skill, "shared", .pi) == nil, m.failure ?? "")
+    r.check("the source and pi's others stay", h.exists(lib + "/assets/skills/shared/SKILL.md") && h.exists(".pi/agent/skills/spare/SKILL.md")
+            && h.exists(".claude/skills/shared/SKILL.md"))
+    r.check("and added back as a link", await add(.skill, "shared", .pi) == .on && h.exists(".pi/agent/skills/shared/SKILL.md"), m.failure ?? "")
+    r.check("an unlisted agent goes too", await remove(.agent, "unlisted", .pi) == nil && h.exists(lib + "/assets/agents/unlisted.md"), m.failure ?? "")
+    r.check("a link in another folder goes, its source stays", await remove(.skill, "spare", .codex) != .on
+            && !h.exists(".agents/skills/spare") && h.exists(lib + "/assets/skills/spare/SKILL.md"), m.failure ?? "")
+    r.check("a dangling link makes room", await add(.skill, "gone", .codex) == .on, m.failure ?? "")
+    r.check("agent copied to codex", await add(.agent, "writer", .codex) == .on && h.exists(".codex/agents/writer.toml"), m.failure ?? "")
+    r.check("and removed there", await remove(.agent, "writer", .codex) == nil && h.exists(".claude/agents/writer.md"), m.failure ?? "")
+    r.check("server added and removed", await add(.mcp, "docs", .omp) == .on, m.failure ?? "")
+    r.check("server gone again", await remove(.mcp, "docs", .omp) == nil && !h.read(".omp/agent/mcp.json").contains("docs"), m.failure ?? "")
+    r.check("a cell that cannot be filled says why", await add(.hook, "Notification", .pi) == .blocked && m.failure?.contains("pi") == true)
+    // Off and undo for what the library linked.
+    m.tab = .skill
+    if let row = h.row("shared") { await m.setOn([row], false, agent: .claude) }
+    r.check("library link off", !h.exists(".claude/skills/shared"), m.failure ?? "")
+    await m.runUndo()
+    r.check("undo brings the link back", h.exists(".claude/skills/shared/SKILL.md"), m.failure ?? "")
+    // Another program wrote the file between the sheet and the click.
+    m.tab = .mcp
+    m.agentFilter = .claude
+    if let row = h.row("docs") { m.askRemove([row]) }
+    h.write(".claude.json", h.read(".claude.json").replacingOccurrences(of: #"{"mcpServers""#, with: #"{"startups": 7, "mcpServers""#))
+    await h.confirm()
+    r.check("a file rewritten meanwhile is no error", h.read(".claude.json").contains("startups") && !h.read(".claude.json").contains(#""docs""#), m.failure ?? "")
+    m.agentFilter = nil
+    let after = agentSetupDisagreements(m)
+    r.check("still every cell, after all that", after.isEmpty, after.joined(separator: "\n"))
+}

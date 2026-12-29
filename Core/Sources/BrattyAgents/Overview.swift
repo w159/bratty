@@ -147,7 +147,12 @@ public struct AgentOverview: Sendable {
                 held[agent] = d
                 row.choices[agent] = .agent(name)
             }
-            Self.fill(&row, held) { $0 == $1 }
+            // How a format ends its text is no difference.
+            Self.fill(&row, held.mapValues { d in
+                var d = d
+                d.prompt = d.prompt.trimmingCharacters(in: .whitespacesAndNewlines)
+                return d
+            }) { $0 == $1 }
             rows.append(row)
         }
     }

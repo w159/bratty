@@ -109,7 +109,7 @@ extension BrattyController {
         }
         let bar = ov.findBar!
         if let needle, !needle.isEmpty, bar.field.stringValue != needle { bar.field.stringValue = needle }
-        window.makeFirstResponder(bar.field)
+        stageWindow.makeFirstResponder(bar.field)
         bar.field.currentEditor()?.selectAll(nil)
     }
 
@@ -118,7 +118,7 @@ extension BrattyController {
         guard let bar = ov.findBar else { return }
         bar.removeFromSuperview()
         ov.findBar = nil
-        if pane.workspace === model.selected, pane.workspace?.focusedPane === pane { window.makeFirstResponder(pane.focusTarget) }
+        if pane.workspace === model.selected, pane.workspace?.focusedPane === pane { stageWindow.makeFirstResponder(pane.focusTarget) }
     }
 
     func searchCounts(_ pane: Pane, total: Int?, selected: Int?) {

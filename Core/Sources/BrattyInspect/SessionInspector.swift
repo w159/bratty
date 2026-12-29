@@ -116,7 +116,8 @@ public actor SessionInspector {
             sessionID: f.sessionID, agent: agent, model: f.model, effort: f.effort, provider: f.provider,
             location: f.location, branch: f.branch, version: f.version, started: main.started,
             lastActivity: logs.compactMap(\.lastActivity).max(), files: files, usage: usage)
-        return InspectSummary(conversations: conversations, overview: overview, tasks: tasks)
+        let latest = main.steps.last.map { AgentSecrets.mask($0.value.detail.isEmpty ? $0.value.title : $0.value.title + ": " + $0.value.detail) }
+        return InspectSummary(conversations: conversations, overview: overview, tasks: tasks, latestStep: latest)
     }
 
     public func trace(conversation: String = "main") -> InspectTrace {

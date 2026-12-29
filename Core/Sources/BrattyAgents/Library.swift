@@ -14,6 +14,8 @@ public enum LibraryKind: String, CaseIterable, Sendable {
 public struct LibraryID: Hashable, Sendable {
     public let kind: LibraryKind
     public let name: String
+    /// The item an agent shows under `name` is this one, not an alias of it.
+    public func isNamed(_ name: String) -> Bool { name == self.name || name == self.name + ".agent" }
     public init(kind: LibraryKind, name: String) { self.kind = kind; self.name = name }
 }
 /// `missing`: on in the list, not in the home. `extra`: the reverse. `changed`: edited by hand.
@@ -124,6 +126,32 @@ public struct AgentLibrary: Sendable {
             var states: [LibraryTarget: LibraryState] = [:]
             for spec in specs { states[spec.target] = lib.state(asset, spec) }
             return LibraryItem(id: asset.id, source: asset.path, detail: asset.detail, states: states)
+        }
+    }
+
+    /// Whether switching the item off or on in the library changes this very entry of the agent.
+    func controls(_ id: LibraryID, _ agent: AgentID, entry: String, _ roots: AgentRoots, _ lib: Contents) -> Bool {
+        guard let target = LibraryTarget(rawValue: agent.rawValue), let asset = lib.asset(id) else { return false }
+        var lib = lib
+        if !lib.managed(target) { lib.homeOnly[target] = [] }
+        let spec = TargetSpec(target, roots)
+        guard lib.supports(id.kind, spec) else { return false }
+        let place = lib.placement(asset, spec)
+        return entryPath(place.dest) == entryPath(entry) && [.ok, .stale].contains(lib.inspect(place))
+    }
+
+    /// The library can give this agent the item: a link to the one copy instead of a second one.
+    public func canGive(_ id: LibraryID, to agent: AgentID, roots: AgentRoots) -> Bool { giver(roots)(id, agent) }
+
+    /// `canGive` for many items: the library is read once.
+    public func giver(_ roots: AgentRoots) -> (LibraryID, AgentID) -> Bool {
+        guard let read = try? Contents(root) else { return { _, _ in false } }
+        return { id, agent in
+            guard let target = LibraryTarget(rawValue: agent.rawValue), let asset = read.asset(id), exists(asset.path) else { return false }
+            var lib = read
+            if !lib.managed(target) { lib.homeOnly[target] = [] }
+            let spec = TargetSpec(target, roots)
+            return lib.supports(id.kind, spec) && lib.inspect(lib.placement(asset, spec)) == .absent
         }
     }
 
@@ -258,6 +286,9 @@ struct Contents {
     private(set) var assets: [Asset] = []
     private var index: [LibraryID: Int] = [:]
     var deployments: [[String: Any]] = []
+    /// Agents the list does not manage, whose home still leads into the library: what each is to have.
+    /// Only their homes change; the list keeps leaving them out.
+    var homeOnly: [LibraryTarget: Set<LibraryID>] = [:]
 
     var assetsDir: String { root + "/" + (config["assetsDir"] as? String ?? "assets") }
     var configPath: String { AgentLibrary.configFile(root) }
@@ -338,8 +369,10 @@ struct Contents {
     private func settings(_ target: LibraryTarget) -> [String: Any]? {
         (config["targets"] as? [String: Any])?[target.rawValue] as? [String: Any]
     }
-    /// osprey's default: claude is on when nothing says otherwise.
-    func enabled(_ target: LibraryTarget) -> Bool { settings(target)?["enabled"] as? Bool ?? (target == .claude) }
+    /// Written to: on the list, or changed in its home only.
+    func enabled(_ target: LibraryTarget) -> Bool { homeOnly[target] != nil || managed(target) }
+    /// The list says so; osprey's own default is claude.
+    func managed(_ target: LibraryTarget) -> Bool { settings(target)?["enabled"] as? Bool ?? (target == .claude) }
     func copies(_ target: LibraryTarget) -> Bool { settings(target)?["mode"] as? String == "copy" }
     func extraLinks(_ target: LibraryTarget) -> [(home: String, source: String)] {
         (settings(target)?["extraLinks"] as? [[String: String]] ?? []).compactMap {
@@ -364,6 +397,7 @@ struct Contents {
 
     /// Whether the list says this agent gets the item.
     func wanted(_ id: LibraryID, _ spec: TargetSpec) -> Bool {
+        if let only = homeOnly[spec.target] { return supports(id.kind, spec) && only.contains(id) }
         guard supports(id.kind, spec), listed(id) else { return false }
         if id.kind == .mcp {
             let exclude = (servers[id.name]?["targets"] as? [String: Any])?["exclude"] as? [String] ?? []

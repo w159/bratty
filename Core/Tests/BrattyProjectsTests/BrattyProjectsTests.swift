@@ -293,6 +293,7 @@ private struct Sandbox {
         #"{"type":"session_meta","payload":{"id":"c1","cwd":"/w/other"}}"#,
         #"{"type":"turn_context","payload":{"cwd":"/w/other","model":"gpt"}}"#,
         #"{"type":"event_msg","timestamp":"\#(now)","payload":{"type":"user_message","message":"hi"}}"#,
+        #"{"type":"event_msg","timestamp":"\#(now)","payload":{"type":"item_completed","item":{"type":"UserMessage","content":[{"type":"text","text":"hi"}]}}}"#,
         count(54), count(54),
     ].joined(separator: "\n"))
 
@@ -330,13 +331,13 @@ private struct Sandbox {
     let store = ProjectStore(file: file)
     #expect(try store.load() == ProjectState())
     let state = ProjectState(roots: ["/w"], pinned: ["/w/a"], tasks: [ProjectTask(repo: "/w/a", title: "t")],
-                             autoFetch: true)
+                             autoFetch: true, exclude: ["_archive"], maxDepth: 3)
     try store.save(state)
     #expect(try store.load() == state && PrivateMode.of(file) == 0o600)
 
     try box.write("state/projects.json", #"{"roots":["/w"],"later":1,"tasks":[{"title":"old","state":"blocked"}]}"#)
     let old = try store.load()
-    #expect(old.favoriteAgent == "claude" && old.tasks.first?.state == .todo)
+    #expect(old.favoriteAgent == "claude" && old.tasks.first?.state == .todo && old.exclude.isEmpty && old.maxDepth == 6)
 
     try box.write("state/projects.json", "{ nope")
     #expect(throws: ProjectStoreError.self) { try store.load() }
@@ -465,4 +466,62 @@ func findTiming() {
     try await box.git.commit(repo, files: box.git.changes(repo), message: "renamed")
     #expect(try await box.run(repo, "ls-tree", "--name-only", "HEAD") == "b.txt\n")
     #expect(try await box.run(repo, "show", "HEAD:b.txt") == "edited\n")
+}
+
+@Test func rulesAndDepthLeaveFoldersOut() throws {
+    let box = try Sandbox()
+    defer { box.remove() }
+    for path in ["keep", "Agentic/tool", "Agentic/_archive/old1", "Agentic/_archive/deep/old2", "Web/site", "Web/site-OLD", "Web/a/b/backup"] {
+        try FileManager.default.createDirectory(atPath: "\(box.root)/\(path)/.git", withIntermediateDirectories: true)
+    }
+    func find(_ rules: [String], depth: Int = 6) -> [String] {
+        RepoScanner.find(in: box.root, maxDepth: depth, rules: FolderRules(rules)).map { String($0.dropFirst(box.root.count + 1)) }
+    }
+    let all = ["Agentic/_archive/deep/old2", "Agentic/_archive/old1", "Agentic/tool", "Web/a/b/backup", "Web/site", "Web/site-OLD", "keep"]
+    #expect(find([]) == all)
+    let noArchive = all.filter { !$0.contains("_archive") }
+    // A name, a path, a path with a slash in front, a full path.
+    for rule in ["_archive", " _ARCHIVE ", "_archive/", "Agentic/_archive", "/Agentic/_archive", box.root + "/Agentic/_archive"] {
+        #expect(find([rule]) == noArchive, "\(rule)")
+    }
+    #expect(find(["*-old"]) == all.filter { $0 != "Web/site-OLD" })
+    #expect(find(["Web/*"]) == all.filter { !$0.hasPrefix("Web/") })
+    #expect(find(["*/_archive/old1"]) == all.filter { $0 != "Agentic/_archive/old1" })
+    #expect(find(["**/backup"]) == all.filter { $0 != "Web/a/b/backup" })
+    #expect(find(["/_arch|backup$/"]) == noArchive.filter { $0 != "Web/a/b/backup" })
+    // Anchored: one folder at the top, not every one of that name.
+    #expect(find(["/site"]) == all)
+    #expect(find([], depth: 1) == ["keep"])
+    #expect(find([], depth: 2) == ["Agentic/tool", "Web/site", "Web/site-OLD", "keep"])
+    // A broken expression is refused where it is typed and never empties the list.
+    #expect(FolderRules.problem("/(/") != nil && FolderRules.problem(" ") != nil && FolderRules.problem("a(b") == nil)
+    #expect(find(["/(/"]) == all)
+}
+
+@Test func usageReadsPiAndOmp() throws {
+    let box = try Sandbox()
+    defer { box.remove() }
+    let now = ISO8601DateFormatter().string(from: Date())
+    func line(_ id: String, _ message: String) -> String { #"{"type":"message","id":"\#(id)","timestamp":"\#(now)","message":\#(message)}"# }
+    let usage = #""usage":{"input":10,"output":5,"cacheRead":100,"cacheWrite":2}"#
+    try box.write("omp/-w/2026_a.jsonl", [
+        #"{"type":"title","v":1,"title":"T"}"#, #"{"type":"session","id":"a","timestamp":"\#(now)","cwd":"/w/repo"}"#,
+        line("1", #"{"role":"user","attribution":"user","content":[]}"#),
+        #"{"type":"model_usage","id":"2","timestamp":"\#(now)","model":"small",\#(usage)}"#,
+        line("3", #"{"role":"assistant","model":"big",\#(usage)}"#),
+        line("4", #"{"role":"user","attribution":"agent","content":[]}"#),
+        line("5", #"{"role":"assistant","model":"big",\#(usage)}"#),
+    ].joined(separator: "\n"))
+    // A subagent's file: tokens, no session and no turn of its own.
+    try box.write("omp/-w/2026_a/Helper.jsonl", [
+        #"{"type":"session","id":"h","timestamp":"\#(now)","cwd":"/w/repo"}"#,
+        line("1", #"{"role":"user","content":[]}"#), line("2", #"{"role":"assistant","model":"big",\#(usage)}"#),
+    ].joined(separator: "\n"))
+    let root = URL(fileURLWithPath: box.root)
+    let report = UsageReader.scan(claudeProjects: root.appendingPathComponent("none"), codexHome: root.appendingPathComponent("none"),
+                                  piRoots: ["omp": root.appendingPathComponent("omp")], cache: root.appendingPathComponent("cache.json"))
+    let sum = report.forRepo("/w/repo").totals(since: Date())
+    #expect(sum.tokens == 17 * 4 && sum.turns == 1 && sum.sessions == 1)
+    #expect(report.cacheRead(on: Date()) == 400)
+    #expect(report.days.allSatisfy { $0.agent == "omp" } && report.days.first { $0.turns == 1 }?.model == "big")
 }

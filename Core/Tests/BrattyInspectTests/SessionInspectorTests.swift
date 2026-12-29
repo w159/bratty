@@ -179,7 +179,7 @@ private func piLines() -> [[String: Any]] {
                      "usage": ["input": 1, "output": 2, "cacheRead": 3, "cacheWrite": 4, "cost": ["total": 0.5]]]),
         msg("d", 3, ["role": "toolResult", "toolCallId": "t", "toolName": "todo", "durationMs": 20,
                      "content": [["type": "text", "text": "ok"]],
-                     "details": ["phases": [["tasks": [["content": "x", "status": "pending"]]]], "calls": [["name": "bash", "durationMs": 5]]]]),
+                     "details": ["phases": [["name": "Fix", "tasks": [["content": "x", "status": "pending"]]]], "calls": [["name": "bash", "durationMs": 5]]]]),
     ]
 }
 
@@ -190,7 +190,7 @@ private func piLines() -> [[String: Any]] {
     let inspector = SessionInspector(file: file, agent: agent)
     let s = await inspector.refresh()
     #expect(s.conversations.map(\.id) == ["main", "Helper"])
-    #expect(s.tasks.todos.map(\.text) == ["x"])
+    #expect(s.tasks.todos.map(\.text) == ["x"] && s.tasks.todos.first?.phase == "Fix")
     #expect(s.overview.usage.first?.cost == InspectCost(usd: 1, source: .recorded))
     let trace = await inspector.trace()
     #expect(trace.runs[0].spans.map(\.depth) == [0, 0, 1])
@@ -208,6 +208,47 @@ private func piLines() -> [[String: Any]] {
     let shown = InspectLog.shown(text)
     #expect(!shown.contains("hunter2") && !shown.contains("abcdefgh"))
     #expect(shown.hasPrefix(filler))
+}
+
+@Test(arguments: ["usage", "model_usage"]) func piUsageRecordsCount(type: String) async throws {
+    let file = try temp()
+    try write(file, [
+        ["type": "session", "id": "pi1", "cwd": "/w", "timestamp": at(0)],
+        ["type": type, "id": "u", "timestamp": at(1), "kind": "cache_warm", "provider": "anthropic", "model": "claude-sonnet-5-6",
+         "usage": ["input": 1, "output": 2, "cacheRead": 3, "cacheWrite": 9, "cacheWrite1h": 4, "cost": ["total": 0.25]]],
+    ])
+    let s = await SessionInspector(file: file, agent: .pi).refresh()
+    #expect(s.overview.usage.first?.cost == InspectCost(usd: 0.25, source: .recorded))
+    #expect(s.overview.usage.first?.tokens == InspectTokens(input: 1, output: 2, cacheRead: 3, cacheWrite: 9, cacheWrite1h: 4))
+}
+
+@Test(arguments: [("Second", "Second"), ("", "Helper"), (nil, "Helper")] as [(String?, String)])
+func piSessionInfoTitles(last: String?, shown: String) async throws {
+    let file = try temp("2026_pi1.jsonl")
+    try write(file, piLines())
+    var rename: [String: Any] = ["type": "session_info", "id": "n2", "timestamp": at(5)]
+    rename["name"] = last
+    try write(file.deletingPathExtension().appending(path: "Helper.jsonl"),
+              piLines() + [["type": "session_info", "id": "n1", "timestamp": at(4), "name": "First"], rename])
+    let s = await SessionInspector(file: file, agent: .pi).refresh()
+    #expect(s.conversations.map(\.name) == ["Main", shown])
+}
+
+@Test func piNestedCallsOnTheMessage() async throws {
+    let file = try temp()
+    try write(file, [
+        ["type": "message", "id": "c", "timestamp": at(2),
+         "message": ["role": "assistant", "content": [["type": "toolCall", "id": "t", "name": "exec", "arguments": [:]]]]],
+        ["type": "message", "id": "d", "timestamp": at(3),
+         "message": ["role": "toolResult", "toolCallId": "t", "toolName": "exec", "content": [],
+                     "nestedCalls": ["complete": true,
+                                     "calls": [["id": "t/1", "name": "bash", "arguments": [:], "status": "ok", "durationMs": 5]]]]],
+    ])
+    let inspector = SessionInspector(file: file, agent: .pi)
+    await inspector.refresh()
+    let spans = await inspector.trace().runs[0].spans
+    #expect(spans.map(\.depth) == [0, 0, 1])
+    #expect(spans.last?.duration == 0.005)
 }
 
 @Test func compactionDropsOldMessages() async throws {

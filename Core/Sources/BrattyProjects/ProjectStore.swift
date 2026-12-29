@@ -43,14 +43,22 @@ public struct ProjectTask: Sendable, Codable, Identifiable, Equatable {
 
 public struct ProjectState: Sendable, Codable, Equatable {
     public var roots: [String]
+    /// Repositories taken off the list by hand. Their files stay where they are.
     public var hidden: Set<String>
+    /// Folders never looked into (`FolderRules`).
+    public var exclude: [String]
+    /// How many folders deep a root is searched.
+    public var maxDepth: Int
+    public static let depths = 1...10
     public var pinned: Set<String>
     public var tasks: [ProjectTask]
     public var autoFetch: Bool
     public var favoriteAgent: String
 
     public init(roots: [String] = [], hidden: Set<String> = [], pinned: Set<String> = [], tasks: [ProjectTask] = [],
-                autoFetch: Bool = false, favoriteAgent: String = "claude") {
+                autoFetch: Bool = false, favoriteAgent: String = "claude", exclude: [String] = [], maxDepth: Int = 6) {
+        self.exclude = exclude
+        self.maxDepth = min(max(maxDepth, Self.depths.lowerBound), Self.depths.upperBound)
         self.roots = roots
         self.hidden = hidden
         self.pinned = pinned
@@ -66,7 +74,9 @@ public struct ProjectState: Sendable, Codable, Equatable {
                   pinned: try c.decodeIfPresent(Set<String>.self, forKey: .pinned) ?? [],
                   tasks: try c.decodeIfPresent([ProjectTask].self, forKey: .tasks) ?? [],
                   autoFetch: try c.decodeIfPresent(Bool.self, forKey: .autoFetch) ?? false,
-                  favoriteAgent: try c.decodeIfPresent(String.self, forKey: .favoriteAgent) ?? "claude")
+                  favoriteAgent: try c.decodeIfPresent(String.self, forKey: .favoriteAgent) ?? "claude",
+                  exclude: try c.decodeIfPresent([String].self, forKey: .exclude) ?? [],
+                  maxDepth: try c.decodeIfPresent(Int.self, forKey: .maxDepth) ?? 6)
     }
 }
 

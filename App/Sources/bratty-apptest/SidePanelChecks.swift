@@ -18,6 +18,8 @@ func runSidePanel(shots: URL? = nil) async -> Int32 {
     let full = c.root.content.frame.width
 
     var s = SidePanelState()
+    r.check("a new sidebar has Files only", s.tabs == [.files] && s.active == .files)
+    for kind in SidePanelKind.allCases { s.open(kind) }
     s.close(.steps)
     s.open(.steps)
     r.check("opening adds a tab in front", s.tabs.last == .steps && s.active == .steps)
@@ -36,7 +38,15 @@ func runSidePanel(shots: URL? = nil) async -> Int32 {
     r.check("320pt on the trailing side, the terminal narrowed", panel.frame.width == 320
             && abs(panel.frame.maxX - c.root.bounds.width) < 0.5 && abs(c.root.content.frame.width - (full - 320)) < 0.5,
             "\(panel.frame)")
-    r.check("every page, in order, Files in front", panel.tabViews.map(\.kind) == [.files, .changes, .steps, .session, .terminals, .board] && panel.state.active == .files)
+    r.check("only Files is open", panel.tabViews.map(\.kind) == [.files] && panel.state.active == .files)
+    panel.change { s in SidePanelKind.allCases.forEach { s.open($0) }; s.active = .files }
+    // 1.1.0 opened all six by itself; a list the user made stays.
+    let six = #"{"shown":true,"width":300,"tabs":["files","changes","steps","session","terminals","board"],"active":"steps"}"#
+    c.defaults.set(Data(six.utf8), forKey: "sidePanel.old")
+    c.defaults.set(Data(six.replacingOccurrences(of: #""changes","#, with: "").utf8), forKey: "sidePanel.mine")
+    let old = SidePanelState.load(c.defaults, workspaceID: "old"), mine = SidePanelState.load(c.defaults, workspaceID: "mine")
+    r.check("the six tabs of 1.1.0 become Files", old.tabs == [.files] && old.active == .files && old.width == 300)
+    r.check("a list made by hand stays", mine.tabs.count == 5 && mine.active == .steps)
     panel.setWidth(5000)
     c.root.layoutSubtreeIfNeeded()
     r.check("the terminal keeps 240pt", c.root.content.frame.width >= 239.5, "\(c.root.content.frame)")

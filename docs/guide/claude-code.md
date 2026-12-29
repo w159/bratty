@@ -75,7 +75,7 @@ With two or more workspaces, the line above Claude's input shows the workspace's
 
 ## History
 
-`⇧⌘H` opens History, a search field at the bottom of the sidebar. Every past session (not open in a pane) is searchable, Korean included, with highlighted snippets. Return or a click resumes it in a new workspace in its own folder, with the right CLI. Codex sessions are in there too, marked "Codex". Right-click a result to hide it or move it to the Trash.
+`⇧⌘H` opens History, a search field at the bottom of the sidebar. Every past session (not open in a pane) is searchable, Korean included, with highlighted snippets. Return or a click resumes it in a new workspace in its own folder, with the right CLI. Codex, omp and pi sessions are in there too, marked with their name. Right-click a result to hide it or move it to the Trash.
 
 Claude Code deletes old sessions after `cleanupPeriodDays` (30 by default). Once you've opened History, Bratty quietly archives the sessions that are about to go, so nothing vanishes as long as you open Bratty now and then. Until you first open History, Bratty indexes nothing.
 

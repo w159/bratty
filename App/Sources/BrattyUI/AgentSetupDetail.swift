@@ -490,6 +490,16 @@ struct AgentSetupInspector: View {
                 .padding(.horizontal, S.l).padding(.vertical, S.m)
                 if i.id != row.items.last?.id { Hairline().padding(.horizontal, S.l) }
             }
+            ForEach(AgentID.allCases.filter { row.reason($0) != nil }) { agent in
+                Hairline().padding(.horizontal, S.l)
+                HStack(alignment: .top, spacing: S.m) {
+                    AgentMark(agent: agent.rawValue, on: row.marks[agent.rawValue]?.isOn == true)
+                    Text(setupPaths(row.reason(agent) ?? "")).setupText(11.5, .regular, C.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 0)
+                }
+                .padding(.horizontal, S.l).padding(.vertical, S.m)
+            }
         }
         .cardSurface()
     }

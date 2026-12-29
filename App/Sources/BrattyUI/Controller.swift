@@ -201,6 +201,8 @@ public final class BrattyController: NSObject, NSWindowDelegate {
     var settingsWindow: NSWindow?
     var dashboardWindow: NSWindow?
     var dashboardModel: DashboardModel?
+    /// The terminal area on the Dashboard's Terminals page, while that page is open.
+    weak var dashboardStage: DashboardStage?
     var aboutWindow: NSWindow?
     /// The one deadline timer of reminders, quiet hints and usage-limit waits (only while one is
     /// pending; rescheduled in place, never stacked) and test hooks.
@@ -372,7 +374,7 @@ public final class BrattyController: NSObject, NSWindowDelegate {
     }
     private var didShutdown = false
 
-    var isAppActive: Bool { assumeAppActive || (NSApp.isActive && window.isKeyWindow) }
+    var isAppActive: Bool { assumeAppActive || (NSApp.isActive && stageWindow.isKeyWindow) }
 
     // MARK: - Window
 
@@ -424,6 +426,7 @@ public final class BrattyController: NSObject, NSWindowDelegate {
     }
 
     public func windowDidBecomeKey(_ notification: Notification) {
+        moveStage(to: root)  // (from the Dashboard: the window in use shows the terminal)
         syncSurfaceFocus()
         refreshPaneChrome()
     }
@@ -452,7 +455,7 @@ public final class BrattyController: NSObject, NSWindowDelegate {
     /// `SurfaceView.windowIsKey`).
     func syncSurfaceFocus() {
         guard let ws = model.selected else { return }
-        for p in ws.terminalPanes { p.surface.focusDidChange(p.surface.windowIsKey && window.firstResponder === p.surface) }
+        for p in ws.terminalPanes { p.surface.focusDidChange(p.surface.windowIsKey && stageWindow.firstResponder === p.surface) }
     }
 
     /// After a screen change: a window whose titlebar no screen shows comes back onto the screen it
@@ -483,13 +486,14 @@ public final class BrattyController: NSObject, NSWindowDelegate {
     var windowShown: Bool {
         if let o = windowShownOverride { return o }
         if headless { return true }
-        return window.isVisible && !window.isMiniaturized && window.occlusionState.contains(.visible)
+        let w = stageWindow
+        return w.isVisible && !w.isMiniaturized && w.occlusionState.contains(.visible)
     }
 
     /// The window is still drawn somewhere while it can't be seen: as a thumbnail in Mission
     /// Control and Stage Manager, or minimized in the Dock. Not once closed (the red button
     /// orders it out): then its panes let go of their frames like any pane out of the window.
-    var windowKeepsFrames: Bool { windowKeepsFramesOverride ?? (headless || window.isVisible || window.isMiniaturized) }
+    var windowKeepsFrames: Bool { windowKeepsFramesOverride ?? (headless || stageWindow.isVisible || stageWindow.isMiniaturized) }
     /// Tests: what `windowKeepsFrames` reports.
     var windowKeepsFramesOverride: Bool?
 
@@ -994,7 +998,7 @@ public final class BrattyController: NSObject, NSWindowDelegate {
         alert.addButton(withTitle: confirm)
         alert.addButton(withTitle: "Cancel")
         alert.window.initialFirstResponder = field
-        alert.beginSheetModal(for: window) { [weak self] resp in
+        alert.beginSheetModal(for: stageWindow) { [weak self] resp in
             guard resp == .alertFirstButtonReturn else { return }
             then(field.stringValue)
             self?.focusCurrent()
@@ -1207,7 +1211,7 @@ public final class BrattyController: NSObject, NSWindowDelegate {
             if visible { scheduleOverlayRefresh(p); showPendingRewindNote(p) }
         }
         root.updateHeader()
-        root.needsLayout = true
+        layoutStage()
         root.layoutSubtreeIfNeeded()
     }
 
@@ -1221,8 +1225,8 @@ public final class BrattyController: NSObject, NSWindowDelegate {
             for p in ws.panes where p !== pane && p.surface.focused { p.surface.focusDidChange(false) }
         }
         let target = pane.focusTarget
-        if window.firstResponder !== target {
-            window.makeFirstResponder(target)
+        if stageWindow.firstResponder !== target {
+            stageWindow.makeFirstResponder(target)
         }
         refreshPaneChrome()
     }
@@ -1268,18 +1272,18 @@ public final class BrattyController: NSObject, NSWindowDelegate {
     /// (rename sheet, future History search) are allowed.
     func ensureFocus() {
         guard let ws = model.selected, let pane = ws.focusedPane else { return }
-        let fr = window.firstResponder
+        let fr = stageWindow.firstResponder
         if fr is NSText { return }
         if let v = fr as? NSView, ws.visiblePanes.contains(where: { $0.content.map { v.isDescendant(of: $0.view) } == true }) { return }
         // The user clicked into the sidebar (the file tree).
         if let v = fr as? NSView, let panel = sidePanel, !panel.isHidden, v.isDescendant(of: panel) { return }
         if let s = fr as? SurfaceView, ws.visiblePanes.contains(where: { $0.surface === s }) { return }
-        window.makeFirstResponder(pane.focusTarget)
+        stageWindow.makeFirstResponder(pane.focusTarget)
     }
 
     /// Clicking anywhere on a pane (terminal, header) focuses it.
     func handleMouseDown(_ event: NSEvent) {
-        guard event.window === window, let contentView = window.contentView else { return }
+        guard event.window === stageWindow, let contentView = stageWindow.contentView else { return }
         // hitTest takes a point in the receiver's superview (the frame view), i.e. window coordinates.
         let p = contentView.superview?.convert(event.locationInWindow, from: nil) ?? event.locationInWindow
         let hit = contentView.hitTest(p)
@@ -1290,7 +1294,7 @@ public final class BrattyController: NSObject, NSWindowDelegate {
         sidebarEscapeArmed = false
         // A press on the terminal itself (not on an overlay control) may start a text selection.
         if hit is SurfaceView { pressedPane = pane }
-        if model.selected?.focusedPane !== pane || window.firstResponder !== pane.surface {
+        if model.selected?.focusedPane !== pane || stageWindow.firstResponder !== pane.surface {
             focus(pane)
         }
     }
@@ -1664,11 +1668,13 @@ public final class BrattyController: NSObject, NSWindowDelegate {
 /// hold for every click, whichever view receives it.
 public final class BrattyWindow: NSWindow {
     weak var controller: BrattyController?
+    /// Not the Dashboard, which is a window of this class too: its panes take the same clicks and keys.
+    private var isMain: Bool { controller?.window === self }
 
     /// ⌘W with a multi-selection closes the selected workspaces, before the terminal sees it
     /// (libghostty would close just the focused pane).
     public override func performKeyEquivalent(with event: NSEvent) -> Bool {
-        if controller?.handleCloseSelectionKey(event) == true { return true }
+        if isMain, controller?.handleCloseSelectionKey(event) == true { return true }
         if super.performKeyEquivalent(with: event) { return true }
         // A non-Latin input source (Korean 2-Set: ⌃⌘S is "ㄴ" ignoring modifiers): menus match ⌃/⌥ shortcuts
         // on that character and miss. Try the same key as the ASCII-capable layout types it.
@@ -1733,7 +1739,7 @@ public final class BrattyWindow: NSWindow {
 
     public override func sendEvent(_ event: NSEvent) {
         if event.type == .leftMouseDown || event.type == .leftMouseUp { Self.clickModifiers = event.modifierFlags }
-        if event.type == .keyDown, controller?.handleSidebarKey(event) == true { return }
+        if event.type == .keyDown, isMain, controller?.handleSidebarKey(event) == true { return }
         if event.type == .leftMouseDown { controller?.sidebarDragCancelled = false; controller?.handleMouseDown(event) }
         if event.type == .leftMouseDragged, let p = controller?.pressedPane, !p.hover.selecting {
             controller?.paneSelectionDrag(p, active: true)
@@ -1746,6 +1752,6 @@ public final class BrattyWindow: NSWindow {
         // The press is over: a sidebar drag whose row never saw the mouse-up (sidebar hidden,
         // row closed mid-drag) ends here, so it can't outlive the gesture.
         if event.type == .leftMouseUp, controller?.model.sidebarDrag != nil { controller?.cancelSidebarDrag() }
-        if event.type == .leftMouseUp || event.type == .leftMouseDown { controller?.ensureFocus() }
+        if event.type == .leftMouseUp || event.type == .leftMouseDown, controller?.stageWindow === self { controller?.ensureFocus() }
     }
 }

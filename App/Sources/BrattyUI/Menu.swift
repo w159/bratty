@@ -239,7 +239,9 @@ extension BrattyController {
     }
 
     @objc func menuNewWorkspace(_ s: Any?) {
-        newWorkspace()
+        let workspace = newWorkspace()
+        // ⌘N in the Dashboard stays there.
+        if let dashboardModel, dashboardWindow?.isKeyWindow == true { return dashboardModel.show(workspace) }
         if !headless, !window.isVisible || window.isMiniaturized { reopenWindow() }
     }
     @objc func menuNewTab(_ s: Any?) { if let p = focusedPane { newTab(p) } }
@@ -259,6 +261,10 @@ extension BrattyController {
     @objc func menuSplitDown(_ s: Any?) { if let p = focusedPane { split(p, .down) } }
     @objc func menuForkSession(_ s: Any?) { if let p = focusedPane { forkSession(p) } }
     @objc func menuClosePane(_ s: Any?) {
+        // The Dashboard is in front and shows no pane: ⌘W must not close one behind it.
+        if let dashboardWindow, dashboardWindow.isKeyWindow, stageWindow !== dashboardWindow {
+            return dashboardWindow.performClose(nil)
+        }
         if model.isMultiSelection { requestCloseWorkspaces(model.selectedWorkspaces) } else if let p = focusedPane {
             // A pinned workspace's last pane stays, as a pinned tab does.
             if let ws = p.workspace, ws.pinned, ws.panes.count == 1 { NSSound.beep(); return }

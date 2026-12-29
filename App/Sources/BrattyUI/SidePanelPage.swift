@@ -1,5 +1,5 @@
 import AppKit
-import BrattyHooks
+import BrattyInspect
 
 // Contract: pages of the right-hand sidebar (implementer-8f04 owns SidePanel*.swift; the app copy
 // of this file is App/Sources/BrattyUI/SidePanelPage.swift, do not add a second one).
@@ -20,7 +20,7 @@ struct SidePanelContext: Equatable {
     /// Set when the pane runs ssh.
     var ssh: SSHDestination?
     var agentSessionID: String?
-    var agentKind: AgentKind
+    var agent: InspectAgent
     var transcriptPath: String?
 }
 

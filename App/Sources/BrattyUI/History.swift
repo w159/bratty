@@ -2,6 +2,7 @@ import AppKit
 import Darwin
 import BrattySessions
 import BrattyTokens
+import BrattyTranscript
 import Observation
 import SwiftUI
 
@@ -55,6 +56,7 @@ public final class HistoryModel {
     /// Codex CLI's home: its sessions are in History too.
     @ObservationIgnored public let codexHome: URL
     @ObservationIgnored let archiveDirectory: URL
+    @ObservationIgnored let piRoots: [SessionAgent: URL]
     @ObservationIgnored private var refreshWork: DispatchWorkItem?
     @ObservationIgnored private var searchWork: DispatchWorkItem?
     /// The index is in use: a History search was opened once (or the database already existed at
@@ -77,6 +79,7 @@ public final class HistoryModel {
         archiveDirectory = paths.stateDir.appendingPathComponent("archive", isDirectory: true)
         projectsRoot = paths.claudeProjects
         codexHome = paths.codexHome
+        piRoots = paths.piRoots
     }
 
     /// Sessions not open in any pane: what the list shows (search hits: one per session).
@@ -103,9 +106,9 @@ public final class HistoryModel {
     /// who never uses it never pays for it (a first index of a big projects folder takes seconds).
     func launch() {
         if FileManager.default.fileExists(atPath: databaseURL.path) { start(); return }
-        let root = projectsRoot, codex = codexHome
+        let roots = [projectsRoot] + piRoots.values, codex = codexHome
         queue.async { [weak self] in
-            let found = Self.hasTranscripts(root) || Self.hasCodexSessions(codex)
+            let found = roots.contains(where: Self.hasTranscripts) || Self.hasCodexSessions(codex)
             DispatchQueue.main.async { MainActor.assumeIsolated { if found { self?.available = true } } }
         }
     }
@@ -151,16 +154,16 @@ public final class HistoryModel {
     func refreshNow(completion: (@MainActor () -> Void)? = nil) {
         started = true
         indexing = true
-        let box = box, db = databaseURL, root = projectsRoot, archive = archiveDirectory, helper = helper, codex = codexHome
+        let box = box, db = databaseURL, root = projectsRoot, archive = archiveDirectory, helper = helper, codex = codexHome, pi = piRoots
         queue.async { [weak self] in
             var all: [SessionRecord]?
             var err: String?
             do {
                 if box.index == nil {
-                    box.index = try SessionIndex(databaseURL: db, projectsRoot: root, archiveDirectory: archive, codexHome: codex)
+                    box.index = try SessionIndex(databaseURL: db, projectsRoot: root, archiveDirectory: archive, codexHome: codex, piRoots: pi)
                 }
                 if let helper, HistoryIndexer.run(helper, "refresh", db: db, root: root, archive: archive, codex: codex,
-                                                  qos: .utility) {
+                                                  pi: pi, qos: .utility) {
                     // Indexed by the helper; nothing left to do here.
                 } else {
                     let stats = try box.index?.refresh()
@@ -371,13 +374,29 @@ extension BrattyPaths {
 extension BrattyController {
     /// Claude sessions currently running in a pane (shown as workspaces, not History).
     func openClaudeSessions() -> Set<String> {
-        Set(model.workspaces.flatMap(\.panes).flatMap { [$0.claudeSessionID, $0.relaunchingSessionID].compactMap { $0 } })
+        Set(model.workspaces.flatMap(\.panes).flatMap { [$0.claudeSessionID, $0.relaunchingSessionID, knownPiSession($0)].compactMap { $0 } })
+    }
+
+    /// The pi or omp session already found for the pane. The sidebar draws from this: no process lookup.
+    private func knownPiSession(_ pane: Pane) -> String? {
+        guard let found = pane.foundSession, found.group == pane.surface.foregroundPID else { return nil }
+        return found.path.flatMap { PiSession.id(fileName: ($0 as NSString).lastPathComponent) }
+    }
+
+    /// The pi or omp session in the pane, looked up.
+    private func piSessionID(_ pane: Pane) -> String? {
+        guard !pane.runsClaude else { return nil }
+        return sessionFile(of: pane).flatMap { PiSession.id(fileName: ($0 as NSString).lastPathComponent) }
+    }
+
+    func pane(session id: String) -> Pane? {
+        model.workspaces.flatMap(\.panes).first { $0.claudeSessionID == id || piSessionID($0) == id }
     }
 
     /// Focus the pane already running `id`, or open a workspace that resumes it.
     @discardableResult
     func openResumedSession(_ id: String, info: ResumeInfo) -> Workspace? {
-        if let p = model.workspaces.flatMap(\.panes).first(where: { $0.claudeSessionID == id }) {
+        if let p = pane(session: id) {
             focus(p)
             return p.workspace
         }
@@ -552,12 +571,13 @@ struct HistoryRow: View {
                     .lineLimit(1)
                     .truncationMode(.tail)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                if item.record.agent == .codex {
-                    // Which CLI resumes it: Claude Code rows are unmarked, Codex rows say so, quietly.
-                    Text("Codex")
+                if item.record.agent != .claude {
+                    // Which CLI resumes it: Claude Code rows are unmarked, the others say so, quietly.
+                    let name = AgentIdentity.name(item.record.agent.rawValue)
+                    Text(name)
                         .font(.system(size: 10))
                         .foregroundStyle(T.Colors.textTertiary.color)
-                        .accessibilityLabel("Codex session")
+                        .accessibilityLabel("\(name) session")
                 }
                 if selected || hover {
                     Text("Resume \(Text(Image(systemName: "return")))")

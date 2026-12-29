@@ -78,7 +78,7 @@ struct DashboardOverview: View {
         return HStack(spacing: T.Spacing.l) {
             figure("Sessions today", days, \.sessions)
             figure("Turns today", days, \.turns)
-            figure("Tokens today", days, \.tokens)
+            figure("Tokens today", days, \.tokens, note: "+ \(shortCount(model.usage?.cacheRead(on: Date()) ?? 0)) read from cache")
             figure("Active repos", days, \.repos)
         }
     }
@@ -89,7 +89,7 @@ struct DashboardOverview: View {
         return max(1, top * (values.min() == values.max() ? 2 : 1.2))
     }
 
-    private func figure(_ label: String, _ days: [DayFigures], _ value: KeyPath<DayFigures, Int>) -> some View {
+    private func figure(_ label: String, _ days: [DayFigures], _ value: KeyPath<DayFigures, Int>, note: String? = nil) -> some View {
         let today = days.last?[keyPath: value] ?? 0
         let before = days.dropLast().suffix(7).map { $0[keyPath: value] }
         let usual = before.isEmpty ? 0 : Int((Double(before.reduce(0, +)) / Double(before.count)).rounded())
@@ -115,6 +115,7 @@ struct DashboardOverview: View {
                     .accessibilityHidden(true)
                 }
                 Text(against).dashText(T.Typography.rowMeta, T.Colors.textTertiary).monospacedDigit().lineLimit(1)
+                Text(note ?? " ").dashText(T.Typography.rowMeta, T.Colors.textTertiary).monospacedDigit().lineLimit(1)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
@@ -142,7 +143,8 @@ struct DashboardOverview: View {
     }
 
     private var running: some View {
-        let rows = model.live.filter { !$0.needsYou && !$0.failed }
+        let live = model.live
+        let rows = live.filter { $0.state == .working }, resting = live.filter { $0.state == .done || $0.state == .idle }
         return VStack(alignment: .leading, spacing: T.Spacing.m) {
             SectionTitle(text: "Working now")
             if rows.isEmpty {
@@ -155,10 +157,20 @@ struct DashboardOverview: View {
                 }
             }
             ForEach(rows) { AgentCard(model: model, row: $0, compact: compact) }
+            if !resting.isEmpty {
+                SectionTitle(text: "Open, not working").padding(.top, T.Spacing.m)
+                ForEach(resting) { AgentCard(model: model, row: $0, compact: compact) }
+            }
         }
     }
 
     // MARK: Chart
+
+    /// The agents with usage to show, claude first.
+    private var chartAgents: [String] {
+        let used = Set(model.usage?.days.map(\.agent) ?? [])
+        return ["claude", "codex", "omp", "pi"].filter { used.contains($0) }
+    }
 
     private struct Bar: Identifiable {
         var day: Date, agent: String, tokens: Int
@@ -168,7 +180,7 @@ struct DashboardOverview: View {
     private var bars: [Bar] {
         guard let usage = model.usage else { return [] }
         let now = Date()
-        return ["claude", "codex"].flatMap { agent in
+        return chartAgents.flatMap { agent in
             UsageReport(days: usage.days.filter { $0.agent == agent }).tokensByDay(last: 14, now: now)
                 .map { Bar(day: $0.day, agent: agent, tokens: $0.tokens) }
         }
@@ -186,7 +198,7 @@ struct DashboardOverview: View {
                         Text(day.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day()))
                             .dashText(T.Typography.rowMeta, T.Colors.textSecondary)
                     }
-                    ForEach(["claude", "codex"], id: \.self) { agent in
+                    ForEach(chartAgents, id: \.self) { agent in
                         HStack(spacing: T.Spacing.xs) {
                             RoundedRectangle(cornerRadius: 2).fill(AgentIdentity.color(agent).color).frame(width: 8, height: 8)
                             Text(AgentIdentity.name(agent) + (shown.first { $0.agent == agent }.map { " \(shortCount($0.tokens))" } ?? ""))
@@ -197,7 +209,7 @@ struct DashboardOverview: View {
                 if model.usage == nil {
                     ProgressView("Reading transcripts...").controlSize(.small).frame(maxWidth: .infinity, minHeight: 170)
                 } else if bars.allSatisfy({ $0.tokens == 0 }) {
-                    Text("No usage in the last 14 days. Turns of Claude Code and Codex show here.")
+                    Text("No usage in the last 14 days. Turns of Claude Code, Codex, omp and pi show here.")
                         .dashText(T.Typography.body, T.Colors.textSecondary).multilineTextAlignment(.center)
                         .frame(maxWidth: .infinity, minHeight: 170)
                 } else {
@@ -207,7 +219,7 @@ struct DashboardOverview: View {
                             .cornerRadius(2)
                             .opacity(picked == nil || Calendar.current.isDate($0.day, inSameDayAs: picked!) ? 1 : 0.4)
                     }
-                    .chartForegroundStyleScale(["claude": AgentIdentity.color("claude").color, "codex": AgentIdentity.color("codex").color])
+                    .chartForegroundStyleScale(domain: chartAgents, range: chartAgents.map { AgentIdentity.color($0).color })
                     .chartLegend(.hidden)
                     .chartXSelection(value: $picked)
                     .chartXAxis {
@@ -312,7 +324,7 @@ private struct AgentCard: View {
     var body: some View {
         let state = row.failed ? T.Colors.stateFailed : T.Colors.stateNeedsInput
         let loud = row.needsYou || row.failed
-        Button { model.goTo(pane: row.id) } label: {
+        Button { if let pane = row.paneID { model.goTo(pane: pane) } } label: {
             HStack(spacing: T.Spacing.l) {
                 AgentMark(agent: row.agent, size: 30)
                 VStack(alignment: .leading, spacing: T.Spacing.xs) {
@@ -323,12 +335,13 @@ private struct AgentCard: View {
                             StatusPill(text: row.failed ? "Failed" : "Waiting for you",
                                        symbol: row.failed ? "xmark" : "questionmark", tone: row.failed ? .bad : .info)
                         }
+                        if row.paneID == nil { StatusPill(text: "Outside Bratty") }
                     }
                     Text(row.doing).dashText(T.Typography.rowSubtitle, loud ? T.Colors.textPrimary : T.Colors.textSecondary)
                         .lineLimit(1)
                 }
                 Spacer(minLength: T.Spacing.m)
-                if hovering || loud {
+                if row.paneID != nil, hovering || loud {
                     Text("Go to").font(.system(size: 11, weight: .medium))
                         .foregroundStyle((loud ? T.Colors.onAccent : T.Colors.textPrimary).color)
                         .padding(.horizontal, 10).frame(height: 22)
@@ -353,7 +366,7 @@ private struct AgentCard: View {
         }
         .buttonStyle(.plain)
         .onHover { h in withAnimation(DashMotion.quick) { hovering = h } }
-        .accessibilityLabel("\(AgentIdentity.name(row.agent)) in \(row.project): \(row.doing). Go to")
+        .accessibilityLabel("\(AgentIdentity.name(row.agent)) in \(row.project): \(row.doing)" + (row.paneID == nil ? "" : ". Go to"))
     }
 }
 

@@ -98,7 +98,7 @@ A `!` shell command shows just `⧉` too. Rewinding to one would leave Claude Co
 
 - **Restart and pick up where you left off.** Quit Bratty (for an update, say) and it reopens the same workspaces, splits, directories and window, and every Claude session resumes with the flags it was started with. A Codex session comes back as `codex resume <id>` with its model, sandbox, approval, profile and `-c` flags.
 - **Your shell output comes back too.** A plain shell pane shows its last output (up to 2,000 lines, as plain text) above the new prompt, under a dim "restored from your last session" line. Bratty saves it only when you quit, in its private state dir (readable only by you), and deletes it once it's shown. Panes in a full-screen program (vim, less, a TUI) or running something, and agent panes that resume, save nothing. Whatever was on screen is saved, so turn it off in **Settings → General → Restore terminal output after relaunch** if that's ever secrets.
-- **History** (`⇧⌘H`): every past session is searchable, Korean included, and resumes from any directory with the right CLI. Codex sessions are in there too, marked "Codex".
+- **History** (`⇧⌘H`): every past session is searchable, Korean included, and resumes from any directory with the right CLI. Codex, omp and pi sessions are in there too, marked with their name.
 - Once you've opened History, sessions are quietly archived before Claude Code's cleanup deletes them, so nothing vanishes as long as you open Bratty now and then. (Until then Bratty doesn't index anything.) Codex keeps its own sessions, so Bratty only reads them.
 - If a state file (the layout, the History index, settings) is ever unreadable, Bratty keeps it aside as `<name>.bad-<time>` and starts that part fresh, instead of writing over it.
 - **Session titles from the agent.** Each session shows the title Claude Code gives it (or the name you set with `/rename`), or Codex's own thread name, and follows it when the agent writes a new one. Bratty never calls a model for it. Names you type yourself are never touched.
@@ -131,7 +131,7 @@ The hooks go in `~/.codex/hooks.json` (or `$CODEX_HOME/hooks.json`), and Codex a
 
 - `ssh` typed in a pane shares its connection (OpenSSH ControlMaster, with the socket in Bratty's private state folder and no persistence after you log out). Bratty stores no passwords or keys, and host key checking stays with OpenSSH. Non-interactive `ssh` (git, rsync, scripts) is left alone. Turn it off in Settings, General.
 - A new tab or split opened from a pane that is logged in over `ssh` connects to the same host: Bratty starts your local shell there and types the same `ssh` command (its options and destination, without any remote command or port forwards), so the shared connection logs you in without another password. A local pane, or an editor or browser tab, follows the workspace's ssh session when the workspace has only one. Logging out leaves a local shell. **New Local Tab** in the tab menu opens a local shell when you want one, a new workspace is always local, and Settings, General has a toggle to turn this off.
-- The right sidebar opens on **Files** by itself when the focused pane runs `ssh`, and closes again when the session ends. Settings, General can turn that off. It rides the shared connection, so there is no second password or 2FA prompt. Without a shared connection it works only when your keys or agent allow a login without a prompt. See [The Files page](#the-files-page).
+- The right sidebar opens on **Files** by itself when the focused pane runs `ssh`, and closes again when the session ends. Close it yourself and it stays closed until you start another `ssh` session. Settings, General can turn that off. It rides the shared connection, so there is no second password or 2FA prompt. Without a shared connection it works only when your keys or agent allow a login without a prompt. See [The Files page](#the-files-page).
 
 ## The Files page
 
@@ -139,6 +139,7 @@ The hooks go in `~/.codex/hooks.json` (or `$CODEX_HOME/hooks.json`), and Codex a
 - The crumbs on top open each folder above. The `...` menu has Upload here, Working folder, Hide hidden files, New file, New folder, Refresh, Sort by (name, size, modified) and Pin folder.
 - A click on a folder opens or closes it; a double click makes it the root. A click on a file previews it in a tab with a slanted title that the next preview replaces; a double click, or typing in it, keeps the tab.
 - Type to filter the listed files; Escape clears. Arrows move, Space previews, Return renames, Delete or `⌘⌫` removes, `⌘↓` opens, `⌘↑` goes up, `⌘R` refreshes, `⌘C` copies paths. `⌘` and `⇧` clicks select several.
+- Over `ssh`, right-click one or more files and folders for **Download to Downloads**, **Download To...** and **Delete**. A folder downloads with everything in it except symbolic links, and is deleted with everything in it. Deleting is final, because a server has no Trash: Bratty counts what is inside before it asks, removes only what it counted, and shows a Cancel button while it runs. Cancelling, or an error partway, does not bring back what is already deleted.
 - Files in a git repository on this Mac carry a small mark (M, A, U, R, D), folders a dot. From a sidebar 520 points wide, files also show size and date.
 - Drag a file into the terminal to type its path. Drag files in from Finder to copy or upload them; drag files out to Finder to copy or download them.
 - On this Mac, removing moves to the Trash. On a server it deletes, after asking, a file or an empty folder. A link is removed as the link: nothing behind it is touched.
@@ -188,19 +189,25 @@ Bratty runs on Apple silicon with macOS 26 or later; on any other architecture i
 
 ## Dashboard
 
-**View > Dashboard** (`⇧⌘O`) opens one window with five pages.
+**View > Dashboard** (`⇧⌘O`) opens one window with five pages, and your open workspaces below them.
 
-- **Overview**: agents that need you, agents that are working, each with a button to go there, and Claude Code and Codex usage over the last 14 days.
-- **Projects**: the git repositories in the folders you add, with branch, ahead, behind, changed and conflict counts. Search (`⌘F`), sort, pin, hide, select several, Fetch, Fetch all, Pull (fast-forward only), Push..., Open Terminal Here, Start agent and Reveal in Finder. **Fetch every 15 minutes** is off by default.
-- **Activity**: past sessions, filtered by agent and repository.
-- **Tasks**: your own task list, per repository, with states; a task can be handed to an agent.
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="../assets/screenshots/dashboard-overview-dark.png">
+  <img src="../assets/screenshots/dashboard-overview-light.png" alt="The Dashboard's Overview: agents that need you, agents at work, repositories that need attention and tokens per day" width="800">
+</picture>
+
+- **Open**: every workspace of the main window. Pick one, open a project, start an agent or press Go to, and its terminals show in the Dashboard, with New tab, Split and the right sidebar (`⌥⌘R`). It is the same workspace as in the main window: its terminals move to the window you use, and nothing restarts.
+- **Overview**: agents that need you, that are working, and that are open but idle or finished, each with a button to go there, and the usage of Claude Code, Codex, omp and pi over the last 14 days. An agent running outside Bratty shows while it writes its session file.
+- **Projects**: the git repositories in the folders you add, with branch, ahead, behind, changed and conflict counts. Search (`⌘F`), sort, pin, select several, Fetch, Fetch all, Pull (fast-forward only), Push..., Open Terminal Here, Start agent and Reveal in Finder. **Fetch every 15 minutes** is off by default. **Folders and Rules...** has the folders to watch, how deep to look, and what to leave out: a folder name (`_archive`, `*-old`), a path below a watched folder (`Agentic/_archive`; `*` stays inside one folder, `**` crosses them) or a regular expression between slashes (`/backup|legacy/`). Upper and lower case are the same. **Remove from List** takes a repository off the list until you put it back there; its files stay.
+- **Activity**: open agents and past sessions of every agent, filtered by agent and repository.
+- **Tasks**: the to-do list of every open agent as it works through it, with its subagents and background commands. Your own tasks are on the [Board](#right-sidebar) page of the right sidebar.
 - **Agent Setup**: below.
 
-The folders, pins and tasks are saved in `projects.json` in Bratty's state folder.
+The folders, rules, pins and tasks are saved in `projects.json` in Bratty's state folder.
 
 ## Right sidebar
 
-**View > Right Sidebar** (`⌥⌘R`), or the button at the end of the title bar, shows a panel on the right. Each workspace keeps its own tabs and width; the `+` menu opens a closed page, or makes a new Terminal, Browser tab or Note (a Markdown file in Bratty's state folder). The pages follow the focused pane.
+**View > Right Sidebar** (`⌥⌘R`), or the button at the end of the title bar, shows a panel on the right. Each workspace keeps its own tabs and width, starting with Files; the `+` menu opens the other pages, or makes a new Terminal, Browser tab or Note (a Markdown file in Bratty's state folder). The pages follow the focused pane.
 
 - **Files** (`⌥⌘F`): see [The Files page](#the-files-page).
 - **Changes** (folders on this Mac only): the git changes of the pane's folder, or of the commits since upstream, with diffs inline or side by side. Stage, unstage, commit staged, and Discard Changes..., which first copies the file to `discarded/` in Bratty's state folder.
@@ -211,7 +218,7 @@ The folders, pins and tasks are saved in `projects.json` in Bratty's state folde
 
 ## Agent Setup
 
-A page of the Dashboard; **Settings > Agents > Open Agent Setup** goes there too. One list across claude, codex, omp and pi. The same item in several agents is one row with a column per agent: the agent's mark when it is on, a dashed outline when off, a dot when the versions differ, and a plus on hover to copy it there; click a mark to switch it. The switch shows a middle position when an item is on for some agents only. Above the list, each agent shows how many items it has on; click one to see only its items. Search (`⌘F`), filter by state, tick rows (shift-click for a range) and use the floating bar for Turn On, Turn Off, Copy to and Remove.
+A page of the Dashboard; **Settings > Agents > Open Agent Setup** goes there too. One list across claude, codex, omp and pi. The same item in several agents is one row with a column per agent: the agent's mark when it is on, a dashed outline when off, a dot when the versions differ, a small link when the agent reads it from another agent's folder, a dash when it cannot be there (point at it for the reason), and a plus on hover to copy it there; click a mark to switch it. The switch shows a middle position when an item is on for some agents only. Above the list, each agent shows how many items it has on; click one to see only its items. Search (`⌘F`), filter by state, tick rows (shift-click for a range) and use the floating bar for Turn On, Turn Off, Copy to and Remove.
 
 - Turning on or off happens at once and has Undo. Removing, copying and syncing show one sheet first: what happens to each item, with the technical steps and paths behind Show details. Removed files go to the Trash; for a link only the link is removed.
 - The details pane shows where an item lives and how the agents differ, and edits the file (with line numbers and an edited mark, naming the agents that share it), the MCP command or URL, or the hook. A broken JSON or TOML file is not saved.

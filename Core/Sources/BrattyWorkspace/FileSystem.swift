@@ -29,6 +29,8 @@ public protocol RemoteFileSystem: AnyObject, Sendable {
     func home() async throws -> String
     func list(_ path: String) async throws -> [RemoteEntry]
     func download(_ remotePath: String, to localURL: URL) async throws
+    /// A folder and everything in it, or whatever a link leads to, as `localURL` (which must not exist).
+    func downloadFolder(_ remotePath: String, to localURL: URL) async throws
     func upload(_ localURL: URL, to remoteDirectory: String) async throws
     func makeDirectory(_ path: String) async throws
     /// Replaces whatever is at `newPath`. Callers want `move` or `store`.
@@ -39,6 +41,17 @@ public protocol RemoteFileSystem: AnyObject, Sendable {
     func put(_ localURL: URL, toPath path: String) async throws
     /// `permissions` as a listing spells them ("-rw-------").
     func setPermissions(_ permissions: String, of path: String) async throws
-    /// A file, or an EMPTY directory. A non-empty directory fails; there is no recursive delete in step 1.
+    /// A file, or an EMPTY directory. A non-empty directory fails: callers want `removalSteps`.
     func remove(_ entry: RemoteEntry, in directory: String) async throws
+    /// Several files or links of one directory; stops at the first that fails.
+    func removeFiles(_ entries: [RemoteEntry], in directory: String) async throws
+}
+
+extension RemoteFileSystem {
+    public func downloadFolder(_ remotePath: String, to localURL: URL) async throws {
+        try await download(remotePath, to: localURL)
+    }
+    public func removeFiles(_ entries: [RemoteEntry], in directory: String) async throws {
+        for entry in entries { try await remove(entry, in: directory) }
+    }
 }

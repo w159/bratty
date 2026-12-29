@@ -234,7 +234,8 @@ release listens to more events than your installed hooks send, Bratty offers the
 - **pi**: **Bratty → Install pi Extension…** writes `~/.pi/agent/extensions/bratty.ts`, which reports
   `working`, `done` and `clear` (`app=pi`). It reports no "needs you". Uninstall it from the same menu.
 
-Both are status only, as below.
+Their status works as below. Their sessions are found in `~/.omp/agent/sessions` and `~/.pi/agent/sessions`, for History,
+the Dashboard and the right sidebar. Two pi in the same folder both show that folder's newest session.
 
 ## Any agent: OSC 7501
 

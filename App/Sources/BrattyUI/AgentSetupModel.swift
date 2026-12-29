@@ -46,7 +46,15 @@ enum SetupStateFilter: CaseIterable {
     }
 }
 
-enum SetupMark: Equatable { case on, off, missing, differs, changed, extra }
+enum SetupMark: Equatable {
+    case on, off, missing, differs, changed, extra
+    /// The agent loads it from another agent's folder.
+    case borrowed
+    /// Not there, and it cannot be put there; the row says why.
+    case blocked
+
+    var isOn: Bool { ![.off, .missing, .blocked].contains(self) }
+}
 
 /// One thing, in every agent that has it.
 struct SetupRow: Identifiable, Sendable {
@@ -57,6 +65,10 @@ struct SetupRow: Identifiable, Sendable {
     var library: LibraryItem?
     /// Agents whose version is not the common one.
     var differs: Set<AgentID> = []
+    /// The folder of another agent that an agent loads this from.
+    var borrowed: [AgentID: String] = [:]
+    /// Why a cell cannot be filled, or cannot be emptied.
+    var blocked: [AgentID: String] = [:]
     /// Listed in the library, but its source is gone.
     var missingSource = false
     /// Agent or library target name to its mark. Set once by `settle`, so lists never rebuild it.
@@ -93,9 +105,16 @@ struct SetupRow: Identifiable, Sendable {
             let mark: SetupMark = item.enabled == false ? .off : differs.contains(item.agent) ? .differs : .on
             if out[item.agent.rawValue] != .on { out[item.agent.rawValue] = mark }
         }
+        for agent in borrowed.keys { out[agent.rawValue] = .borrowed }
+        for agent in blocked.keys where out[agent.rawValue] == nil { out[agent.rawValue] = .blocked }
         return out
     }
-    var isOn: Bool { marks.values.contains { $0 != .off && $0 != .missing } }
+    var isOn: Bool { marks.values.contains(where: \.isOn) }
+    /// What the tooltip and a click on a cell say when nothing can be done there.
+    func reason(_ agent: AgentID) -> String? {
+        if let dir = borrowed[agent] { return "\(agent.rawValue) reads it from \(DashPath.show(dir)). Change it there." }
+        return blocked[agent]
+    }
     /// On for some agents and off for others.
     var isMixed: Bool { isOn && marks.values.contains { $0 == .off || library != nil && $0 == .missing } }
 }
@@ -143,6 +162,8 @@ struct SetupPending: Identifiable {
     var confirm: String
     var plans: [SyncPlan]
     var notes: [String] = []
+    /// Makes the plans anew at the moment of applying: a running agent rewrites its files all the time.
+    var again: (() -> [SyncPlan])?
     var effects: [SetupEffect] = []
     var destructive = false
     /// The second choice for a library item: "Remove from all agents".
@@ -177,11 +198,13 @@ struct SetupSnapshot: Sendable {
     var missingSources: [LibraryID] = []
     var move: SetupMove?
 
-    static func read(_ roots: AgentRoots) -> SetupSnapshot {
+    static func read(_ roots: AgentRoots, environment: [String: String] = ProcessInfo.processInfo.environment) -> SetupSnapshot {
         var out = SetupSnapshot()
+        var inventories: [AgentID: AgentInventory] = [:]
         var groups: [SetupTab: [String: SetupRow]] = [:]
         for agent in AgentID.allCases {
             let inventory = AgentScanner.scan(agent, roots: roots)
+            inventories[agent] = inventory
             out.issues += inventory.issues
             out.settingsFiles[agent] = ManagePlanner.settingsFile(agent, roots)
             for item in inventory.items {
@@ -192,7 +215,7 @@ struct SetupSnapshot: Sendable {
                 guard let tab = SetupTab(rawValue: item.kind.rawValue) else { continue }
                 var key = item.name, name = item.name, detail = item.detail
                 if let h = item.hook {
-                    key = [h.event, h.matcher ?? "", h.command].joined(separator: "\u{0}")
+                    key = h.identity
                     name = h.event + (h.matcher.map { " [\($0)]" } ?? "")
                     detail = AgentSecrets.mask(h.command)
                 }
@@ -207,6 +230,10 @@ struct SetupSnapshot: Sendable {
                   var row = groups[tab]?[other.name] else { continue }
             row.differs = Set(other.cells.filter { $0.value == .differs }.map(\.key))
             groups[tab]?[other.name] = row
+        }
+        let adder = SetupAdder(roots: roots, environment: environment, inventories: inventories)
+        for (tab, found) in groups {
+            groups[tab] = found.mapValues { adder.checked($0) }
         }
         for (tab, found) in groups {
             out.rows[tab] = found.values.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
@@ -258,6 +285,14 @@ struct SetupSnapshot: Sendable {
                 let parts = line.split(separator: "=", maxSplits: 1).map { $0.trimmingCharacters(in: .whitespaces) }
                 if parts.count == 2 { found[parts[0]] = parts[1].trimmingCharacters(in: CharacterSet(charactersIn: "\"")) }
             }
+        } else if item.path.hasSuffix(".yml") {
+            // Top-level `key: value` lines; a key with a block below it has no value of its own.
+            for line in text.split(separator: "\n") where !line.hasPrefix(" ") && !line.hasPrefix("#") && !line.hasPrefix("-") {
+                let parts = line.split(separator: ":", maxSplits: 1).map { $0.trimmingCharacters(in: .whitespaces) }
+                if parts.count == 2, !parts[1].isEmpty, !["|", ">", "[", "{"].contains(where: parts[1].hasPrefix) {
+                    found[parts[0]] = parts[1].trimmingCharacters(in: CharacterSet(charactersIn: "\"'"))
+                }
+            }
         } else if let o = (try? JSONSerialization.jsonObject(with: Data(text.utf8))) as? [String: Any] {
             for (key, value) in o {
                 if let s = value as? String { found[key] = s }
@@ -270,6 +305,84 @@ struct SetupSnapshot: Sendable {
             SetupSetting(agent: item.agent, key: $0, value: found[$0] ?? "", file: item.path,
                          editable: item.path == main && found[$0] != nil)
         }
+    }
+}
+
+/// Adds what one agent has to another. The list asks it which cells can be filled, a click asks it for
+/// the plan: one answer for both.
+struct SetupAdder {
+    let roots: AgentRoots
+    let environment: [String: String]
+    var inventories: [AgentID: AgentInventory]
+    private let library: AgentLibrary?
+    private let gives: (LibraryID, AgentID) -> Bool
+    private let marketplaces: [AgentID: Set<String>]
+
+    init(roots: AgentRoots, environment: [String: String], inventories: [AgentID: AgentInventory] = [:]) {
+        self.roots = roots
+        self.environment = environment
+        self.inventories = inventories
+        library = AgentLibrary.locate(roots: roots)
+        gives = library?.giver(roots) ?? { _, _ in false }
+        marketplaces = Dictionary(uniqueKeysWithValues: AgentID.allCases.map { ($0, ManagePlanner.marketplaces($0, roots: roots)) })
+    }
+
+    /// The row with what its cells cannot do.
+    func checked(_ row: SetupRow) -> SetupRow {
+        var row = row
+        for agent in AgentID.allCases {
+            let own = row.items(agent)
+            if !own.isEmpty {
+                if own.allSatisfy({ ManagePlanner.removeProblem($0, environment: environment) != nil }) {
+                    row.blocked[agent] = ManagePlanner.removeProblem(own[0], environment: environment)
+                }
+            } else if let item = row.items.first, item.kind == .skill,
+                      let dir = SyncPlanner.borrowed(item.name, by: agent, roots: roots) {
+                row.borrowed[agent] = dir
+            } else if let item = row.items.first {
+                // A library item is only linked: no need to plan it to know.
+                if let id = item.libraryID, id.isNamed(item.name), gives(id, agent) { continue }
+                let plan = plan([item], to: agent)
+                if plan.steps.isEmpty { row.blocked[agent] = plan.gaps.first ?? "\(agent.rawValue) cannot have it." }
+            }
+        }
+        return row
+    }
+
+    func plan(_ items: [AgentItem], to: AgentID, replace: Bool = false) -> SyncPlan {
+        var plans: [SyncPlan] = []
+        var choices: [AgentID: [SyncChoice]] = [:]
+        var hooks: [HookEntry] = []
+        var linked: [LibraryID] = []
+        for item in items {
+            // One copy, linked, where the library has it.
+            if !replace, let id = item.libraryID, id.isNamed(item.name), gives(id, to) { linked.append(id); continue }
+            switch item.kind {
+            case .skill: choices[item.agent, default: []].append(.skill(item.name))
+            case .mcp: choices[item.agent, default: []].append(.mcp(item.name))
+            case .agent: plans.append(ManagePlanner.copyAgent(item.path, from: item.agent, to: to, roots: roots, replace: replace, held: inventories[to]))
+            case .hook:
+                if let hook = item.hook { hooks.append(hook) }
+                else { plans.append(Self.refusal(to, "\(item.name) is \(item.agent.rawValue)'s own kind of hook and cannot be copied.")) }
+            case .plugin:
+                plans.append(ManagePlanner.copyPlugin(item, to: to, marketplaces: marketplaces[to] ?? [], roots: roots, environment: environment))
+            case .settings: break
+            }
+        }
+        if !linked.isEmpty, let library, let target = LibraryTarget(rawValue: to.rawValue) {
+            plans.append(library.setActive([target: linked], on: true, roots: roots))
+        }
+        for (source, list) in choices.sorted(by: { $0.key.rawValue < $1.key.rawValue }) {
+            plans.append(SyncPlanner.plan(source: source, targets: [to], choices: list, replace: replace, roots: roots))
+        }
+        if !hooks.isEmpty { plans.append(ManagePlanner.copyHooks(hooks, to: to, roots: roots, held: inventories[to])) }
+        return SyncPlan.joined(plans)
+    }
+
+    private static func refusal(_ agent: AgentID, _ why: String) -> SyncPlan {
+        var plan = SyncPlan()
+        plan.gaps = ["\(agent.rawValue): \(why)"]
+        return plan
     }
 }
 
@@ -301,7 +414,7 @@ final class AgentSetupModel {
     var pending: SetupPending?
     var message: String?
     var failure: String?
-    var undo: (label: String, keys: [String], on: Bool)?
+    var undo: (label: String, keys: [String], on: Bool, linked: [LibraryTarget: [LibraryID]])?
     var running: Bool { AgentActivity.shared.running }
 
     @ObservationIgnored let environment: [String: String]
@@ -320,7 +433,8 @@ final class AgentSetupModel {
     func load() async {
         loading = true
         let roots = roots
-        snapshot = await Task.detached { SetupSnapshot.read(roots) }.value
+        let environment = environment
+        snapshot = await Task.detached { SetupSnapshot.read(roots, environment: environment) }.value
         loading = false
         loaded = true
         let ids = Set(rows.map(\.id))
@@ -341,7 +455,7 @@ final class AgentSetupModel {
             if let mark, mark == nil || mark == .off && stateFilter == .all && row.library != nil { return false }
             switch stateFilter {
             case .all: return true
-            case .on: return mark.map { $0 != .off && $0 != .missing } ?? row.isOn
+            case .on: return mark.map { $0?.isOn == true } ?? row.isOn
             case .off: return mark.map { $0 == .off } ?? !row.isOn
             case .linked: return row.linked
             case .different:
@@ -355,7 +469,7 @@ final class AgentSetupModel {
     func onCount(_ name: String) -> Int {
         rows.reduce(0) { n, row in
             let mark = row.marks[name]
-            return mark != nil && mark != .off && mark != .missing ? n + 1 : n
+            return mark?.isOn == true ? n + 1 : n
         }
     }
 
@@ -425,12 +539,23 @@ final class AgentSetupModel {
         }
         let ok = await apply(pending, label: label)
         // Library undo is the opposite switch too: same rows, same targets.
-        undo = ok && remember ? (label, rows.map(\.id), !on) : nil
+        // What the library linked is off by having no link: undo asks the library for it again.
+        var linked: [LibraryTarget: [LibraryID]] = [:]
+        if tab != .library, !on {
+            for item in items(rows, agent ?? agentFilter) {
+                if let id = item.libraryID, let target = LibraryTarget(rawValue: item.agent.rawValue) { linked[target, default: []].append(id) }
+            }
+        }
+        undo = ok && remember ? (label, rows.map(\.id), !on, linked) : nil
     }
 
     func runUndo() async {
         guard let undo else { return }
         self.undo = nil
+        if !undo.linked.isEmpty, let library {
+            await apply(SetupPending(title: "", confirm: "", plans: [library.setActive(undo.linked, on: true, roots: roots)]), label: "Undone")
+        }
+        guard rows.contains(where: { row in undo.keys.contains(row.id) && row.items.contains { $0.enabled == !undo.on } }) || tab == .library else { return }
         await setOn(rows.filter { undo.keys.contains($0.id) }, undo.on, remember: false)
     }
 
@@ -440,8 +565,9 @@ final class AgentSetupModel {
             guard !row.isFolder, let target = LibraryTarget(rawValue: name) else { return }
             await setOn([row], row.marks[name] != .on, target: target)
         } else if let agent = AgentID(rawValue: name) {
-            if row.items(agent).isEmpty { copy([row], to: agent) }
-            else if row.items(agent).contains(where: { $0.enabled != nil }) {
+            if row.items(agent).isEmpty {
+                if let why = row.reason(agent) { failure = why } else { copy([row], to: agent) }
+            } else if row.items(agent).contains(where: { $0.enabled != nil }) {
                 await setOn([row], row.marks[name] == .off, agent: agent)
             }
         }
@@ -451,15 +577,20 @@ final class AgentSetupModel {
         guard !rows.isEmpty else { return }
         if tab == .library { return askDelete(rows.compactMap(\.library?.id)) }
         let all = items(rows, agentFilter).filter { ManagePlanner.can(.remove, $0) }
-        guard !all.isEmpty else { failure = "Nothing here can be removed."; return }
-        let plan = ManagePlanner.change(.remove, items: all, roots: roots, environment: environment)
+        guard !all.isEmpty else {
+            let why = rows.flatMap { row in AgentID.allCases.filter { agentFilter == nil || $0 == agentFilter }.compactMap(row.reason) }
+            failure = why.first ?? "Nothing here can be removed."
+            return
+        }
+        let roots = roots, environment = environment
+        let remove = { [ManagePlanner.change(.remove, items: all, roots: roots, environment: environment)] }
         let n = rows.count == 1 ? rows[0].name : "\(rows.count) items"
         var notes: [String] = []
         if all.contains(where: { $0.hook?.isBratty == true }) {
             notes.append("Without Bratty's hooks, panes no longer show when an agent is working, done or waiting for you.")
         }
         var pending = SetupPending(title: "Remove \(n)?", confirm: "Remove \(rows.count == 1 ? rows[0].name : "\(rows.count) items")",
-                                   plans: [plan], notes: notes, destructive: true)
+                                   plans: remove(), notes: notes, again: remove, destructive: true)
         pending.effects = all.map { item in
             let what: String
             if item.libraryID != nil {
@@ -537,33 +668,24 @@ final class AgentSetupModel {
 
     /// Copies rows from one agent that has them; `from` forces whose version wins.
     func copy(_ rows: [SetupRow], to: AgentID, from: AgentID? = nil) {
-        var plans: [SyncPlan] = []
-        var choices: [AgentID: [SyncChoice]] = [:]
-        var hooks: [HookEntry] = []
+        var items: [AgentItem] = []
+        var notes: [String] = []
         var replace = false
-        var skipped = 0
         for row in rows {
             guard let item = row.items.first(where: { $0.agent != to && (from == nil || $0.agent == from) }) else { continue }
-            if !row.items(to).isEmpty {
-                if from == nil { skipped += 1; continue }
-                replace = true
-            }
-            switch item.kind {
-            case .skill: choices[item.agent, default: []].append(.skill(item.name))
-            case .mcp: choices[item.agent, default: []].append(.mcp(item.name))
-            case .agent: plans.append(ManagePlanner.copyAgent(item.path, from: item.agent, to: to, roots: roots))
-            case .hook: if let h = item.hook { hooks.append(h) } else { skipped += 1 }
-            case .plugin, .settings: skipped += 1
-            }
+            if from == nil, !row.items(to).isEmpty { notes.append("\(row.name): \(to.rawValue) has it already."); continue }
+            if from == nil, let why = row.reason(to) { notes.append("\(row.name): \(why)"); continue }
+            replace = replace || !row.items(to).isEmpty
+            items.append(item)
         }
-        for (source, list) in choices {
-            plans.append(SyncPlanner.plan(source: source, targets: [to], choices: list, replace: replace, roots: roots))
-        }
-        if !hooks.isEmpty { plans.append(ManagePlanner.copyHooks(hooks, to: to, roots: roots)) }
-        let notes = skipped > 0 ? ["\(skipped) left out: already there, or plugins, which the agent installs itself."] : []
+        guard !items.isEmpty else { failure = notes.first ?? "Nothing to copy."; return }
+        let left = notes.count
+        if left > 3 { notes = notes.prefix(3) + ["and \(left - 3) more are left out."] }
+        let roots = roots, environment = environment, all = items, over = replace
+        let plan = { [SetupAdder(roots: roots, environment: environment).plan(all, to: to, replace: over)] }
         pending = SetupPending(title: "Copy to \(to.rawValue)",
                                confirm: replace ? "Replace in \(to.rawValue)" : "Copy to \(to.rawValue)",
-                               plans: plans, notes: notes)
+                               plans: plan(), notes: notes, again: plan)
     }
 
     func addToLibrary(_ row: SetupRow) {
@@ -607,7 +729,18 @@ final class AgentSetupModel {
     @discardableResult
     func apply(_ pending: SetupPending, alternate: Bool = false, label: String? = nil) async -> Bool {
         guard !running else { return false }
-        let plans = alternate ? pending.alternate?.plans ?? [] : pending.plans
+        var plans = alternate ? pending.alternate?.plans ?? [] : pending.plans
+        if !alternate, let fresh = pending.again?() {
+            var now = pending
+            now.plans = fresh
+            // Never something the sheet did not say.
+            guard now.lines == pending.lines else {
+                failure = "The files changed in the meantime. Check the list and confirm again."
+                self.pending = now
+                return false
+            }
+            plans = fresh
+        }
         self.pending = nil
         message = nil
         failure = nil

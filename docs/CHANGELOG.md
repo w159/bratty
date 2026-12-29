@@ -2,6 +2,35 @@
 
 Newest first. Versions up to 0.5.0 were released under the app's earlier name; earlier history is in the git log.
 
+## 2.0.1 (2026-12-29)
+
+### Dashboard
+
+- You can work inside the Dashboard. The navigation lists the open workspaces under **Open**; picking one, opening a project, starting an agent, resuming a session or Go to shows its terminals right there, with tabs, splits and the right sidebar. The main window keeps the same workspace; the terminals are in whichever of the two windows you use.
+- Projects: **Folders and Rules...** leaves out folders by name (`_archive`, `*-old`), by path (`Agentic/_archive`, `Web/**/old`) or by a regular expression (`/backup|legacy/`), and sets how many folders deep to look. **Remove from List** takes a repository off the list for good, without touching its files; it replaces Hide, and Folders and Rules puts it back.
+- Tasks shows the to-do list of every open agent as it works, with its subagents and background commands. Agents outside Bratty show too while they write their session. Your own tasks are on the right sidebar's Board page.
+- Overview and Activity include omp and pi: sessions, turns, tokens and models. Agents that finished or are idle are no longer listed as working, and an omp or pi pane is no longer called Claude. Tokens read from the cache are shown next to the count. Activity lists every session, not only the newest 500, and both pages refresh while the window is open.
+- Fixed: prompts of newer Codex versions were not counted as turns.
+- `⌘W` in the Dashboard closes the Dashboard when it shows no terminal. It closed a pane of the main window behind it.
+
+### Agent Setup
+
+- What a cell shows is what a click can do. A cell that cannot be filled shows a dash and says why; a skill an agent reads from another agent's folder is marked as such. No more "already there" for something shown as missing, or "nothing to change" for something shown as there.
+- Fixed: skills and agents could not be removed from an agent whose whole folder is linked into the library when the library's list leaves that agent out (often pi).
+- Fixed: plugins omp installed from a marketplace were missing. A plugin can be copied to another agent that knows its marketplace.
+- Fixed: a dangling link kept a skill from being added; the same agent in Codex's format counted as different; two hooks with hidden commands could share one row; Undo did not bring back an item the library had linked.
+- A change confirmed in a sheet no longer fails because a running agent rewrote its file in the meantime.
+
+### History and right sidebar
+
+- History lists and searches omp and pi sessions and resumes them with their own CLI.
+- Session info, Steps, Terminals and Board work for omp and pi panes, and for Claude Code without its hooks.
+- Session info counts the usage pi records outside its replies, tells 1 hour cache writes apart, and shows pi's nested tool calls and renamed subagents.
+- A workspace's right sidebar starts with the Files tab only; the `+` menu opens the others. The six tabs 1.1.0 opened by itself go back to Files; a set you changed stays.
+- The right sidebar stays closed during an ssh session however you close it. The titlebar button, the Right Sidebar menu item and Hide Right Sidebar in the sidebar's menu let it open again by itself.
+- Files over ssh: Download to Downloads and Download To... take folders, and several files and folders at once. Symbolic links inside a folder are skipped.
+- Files over ssh: Delete removes a folder with everything in it. It used to fail unless the folder was empty. The question says how many items are inside, a running delete can be cancelled, and a folder left partly deleted is reported as such.
+
 ## 1.1.0 (2026-12-22)
 
 ### Agent Setup

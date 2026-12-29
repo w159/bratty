@@ -149,7 +149,7 @@ extension BrattyController {
         alert.addButton(withTitle: "Rename")
         alert.addButton(withTitle: "Cancel")
         alert.window.initialFirstResponder = field
-        alert.beginSheetModal(for: window) { [weak self] resp in
+        alert.beginSheetModal(for: stageWindow) { [weak self] resp in
             guard resp == .alertFirstButtonReturn else { return }
             self?.renamePane(pane, to: field.stringValue)
             self?.focusCurrent()

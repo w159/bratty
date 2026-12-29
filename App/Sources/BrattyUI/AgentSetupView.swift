@@ -337,6 +337,8 @@ struct AgentSetupView: View {
                     .strokeBorder(C.textTertiary.color, style: StrokeStyle(lineWidth: 1, dash: [2.5, 2])).frame(width: 10, height: 10)
             }
             legendItem("Missing: point to add") { Image(systemName: "plus").setupText(9, .bold, C.textTertiary) }
+            legendItem("Cannot be added") { Image(systemName: "minus").setupText(9, .regular, C.textTertiary) }
+            legendItem("From another agent") { Image(systemName: "link").setupText(9, .bold, C.textSecondary) }
             legendItem("Different") { Circle().fill(DashColor.warning.color).frame(width: 7, height: 7) }
         }
         .lineLimit(1).fixedSize().padding(.leading, S.l)
@@ -477,7 +479,7 @@ struct AgentSetupView: View {
                     }
                 }
                 .menuStyle(.button).buttonStyle(.dashQuiet).fixedSize()
-                .disabled(model.tab == .plugin || model.running)
+                .disabled(model.running)
             }
             Button(model.tab == .library ? "Delete \(removable)..." : "Remove \(removable)...") { model.askRemove(rows) }
                 .buttonStyle(.dashDestructive).disabled(removable == 0 || model.running)
@@ -547,6 +549,8 @@ struct SetupMarkButton: View {
     let agent: String
     let mark: SetupMark?
     let label: String
+    /// Why nothing can be done here, when that is so.
+    var reason: String?
     let action: () -> Void
     @State private var hovering = false
 
@@ -558,6 +562,7 @@ struct SetupMarkButton: View {
         case .differs: "different"
         case .changed: "changed by hand"
         case .extra: "there, but off in the list"
+        case .borrowed, .blocked: reason ?? "cannot be changed here"
         case nil: "not there, click to copy"
         }
     }
@@ -578,6 +583,12 @@ struct SetupMarkButton: View {
                     }
                 case .off:
                     AgentMark(agent: agent, on: false)
+                case .borrowed:
+                    AgentMark(agent: agent).opacity(0.55).overlay(alignment: .bottomTrailing) {
+                        Image(systemName: "link").setupText(8, .bold, C.textSecondary).offset(x: 4, y: 3)
+                    }
+                case .blocked:
+                    Image(systemName: "minus").setupText(9, .regular, C.textTertiary)
                 case .on:
                     AgentMark(agent: agent)
                 case .differs, .changed, .extra:
@@ -669,7 +680,8 @@ private struct SetupRowView: View {
                 if row.library != nil && row.marks[name] == nil {
                     Color.clear.frame(width: markColumn, height: 20)
                 } else {
-                    SetupMarkButton(agent: name, mark: row.marks[name], label: row.name) {
+                    SetupMarkButton(agent: name, mark: row.marks[name], label: row.name,
+                                    reason: AgentID(rawValue: name).flatMap(row.reason)) {
                         Task { await model.tapMark(row, name) }
                     }
                     .disabled(model.running || row.isFolder)
@@ -680,7 +692,7 @@ private struct SetupRowView: View {
 
     @ViewBuilder private var menu: some View {
         Button("Show Details") { model.focus = row.id }
-        if model.tab != .library && model.tab != .plugin {
+        if model.tab != .library {
             Menu("Copy to") {
                 ForEach(AgentID.allCases) { agent in
                     Button(AgentIdentity.name(agent.rawValue)) { model.copy([row], to: agent) }

@@ -112,7 +112,9 @@ extension InspectorPage {
         guard !running.reading else { return }
         running.reading = true
         let shells = workspace.panes.map { ($0.id, $0.surface.foregroundPID, running.snapshots[$0.id]) }
-        let sessions = workspace.panes.compactMap { pane in pane.transcriptPath.map { (pane.id, $0, pane.agentKind) } }
+        let sessions = workspace.panes.compactMap { pane in
+            controller?.sessionFile(of: pane).map { (pane.id, $0, controller?.agent(in: pane) ?? .claude) }
+        }
         // A server is asked at most every 20 seconds: this is someone else's machine.
         let ask = destinations.filter { (running.remote[$0]?.asked.timeIntervalSinceNow ?? -.infinity) < -20 }
         let app = getpid()
@@ -131,7 +133,7 @@ extension InspectorPage {
             for (pane, path, kind) in sessions {
                 guard let self else { return }
                 let reader = self.running.readers[path] ?? SessionInspector(
-                    file: URL(fileURLWithPath: path), agent: InspectAgent(rawValue: kind.rawValue) ?? .claude)
+                    file: URL(fileURLWithPath: path), agent: kind)
                 self.running.readers[path] = reader
                 self.running.agentRows[pane] = TerminalTree.agentRows(await reader.refresh(), pane: pane)
             }

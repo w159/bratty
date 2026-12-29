@@ -30,6 +30,8 @@ final class RootView: FlippedView {
     let header = ContentHeaderView(frame: .zero)
     /// Holds the selected workspace's split tree.
     let content = FlippedView()
+    /// In place of `content` while the Dashboard has it.
+    let away = StageNote("This workspace is open in the Dashboard.")
 
     init(model: AppModel, controller: BrattyController, titlebarHeight: CGFloat) {
         self.model = model
@@ -46,7 +48,7 @@ final class RootView: FlippedView {
         // Bratty places these views itself, so no safe-area insets.
         sidebarHost.safeAreaRegions = []
         cluster.safeAreaRegions = []
-        for v in [content, header, sidebarBackdrop, sidebarTitlebar, sidebarHost, sidebarEdge, resizeHandle, cluster] as [NSView] {
+        for v in [away, content, header, sidebarBackdrop, sidebarTitlebar, sidebarHost, sidebarEdge, resizeHandle, cluster] as [NSView] {
             addSubview(v)
         }
         resizeHandle.onDrag = { [weak self] x in
@@ -188,13 +190,10 @@ final class RootView: FlippedView {
 
         let contentX = visible ? sw : clusterX + cw + 8
         header.frame = NSRect(x: contentX, y: 0, width: W - contentX, height: tb)
-        // The right sidebar takes the trailing side; the terminal keeps at least 240pt.
-        var side: CGFloat = 0
-        if let panel = controller?.sidePanel, !panel.isHidden {
-            side = max(0, min(panel.width, W - sw - 240))
-            panel.frame = NSRect(x: W - side, y: tb, width: side, height: H - tb)
-        }
-        content.frame = NSRect(x: sw, y: tb, width: max(0, W - sw - side), height: H - tb)
+        let area = NSRect(x: sw, y: tb, width: max(0, W - sw), height: H - tb)
+        controller?.layoutStage(in: self, area: area)
+        away.isHidden = content.superview === self
+        away.frame = area
     }
 
     /// The titlebar buttons sit on the sidebar, or on the content header when it's hidden: they read

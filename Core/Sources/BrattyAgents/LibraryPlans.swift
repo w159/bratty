@@ -559,10 +559,19 @@ extension AgentLibrary {
     }
 
     /// Each agent with its own selection, in one plan.
-    func setActive(_ picks: [LibraryTarget: [LibraryID]], on: Bool, roots: AgentRoots) -> SyncPlan {
+    public func setActive(_ picks: [LibraryTarget: [LibraryID]], on: Bool, roots: AgentRoots) -> SyncPlan {
         planning { p in
+            // An agent the list leaves out keeps what its home holds now, with this one change.
+            for (target, ids) in picks where !p.lib.managed(target) {
+                let spec = TargetSpec(target, roots)
+                p.lib.homeOnly[target] = []
+                let now = p.lib.assets.filter { spec.selective.contains($0.id.kind) && p.lib.inspect(p.lib.placement($0, spec)) == .ok }
+                let kept = Set(now.map(\.id))
+                p.lib.homeOnly[target] = on ? kept.union(ids) : kept.subtracting(ids)
+            }
+            let listed = picks.filter { p.lib.managed($0.key) }
             var groups: [[LibraryID]: [LibraryTarget]] = [:]
-            for target in LibraryTarget.allCases { if let ids = picks[target] { groups[ids, default: []].append(target) } }
+            for target in LibraryTarget.allCases { if let ids = listed[target] { groups[ids, default: []].append(target) } }
             var what: [String] = []
             for (ids, targets) in groups.sorted(by: { $0.value[0].rawValue < $1.value[0].rawValue }) {
                 what.append(try p.list(ids, on: on, targets: targets, roots: roots))

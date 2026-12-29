@@ -24,8 +24,13 @@ struct DashboardProjects: View {
     @State private var dragStart: CGFloat?
     @State private var listWidth: CGFloat = 900
     @State private var hovered: String?
+    @State private var showRules = false
 
     var body: some View {
+        page.sheet(isPresented: $showRules) { FoldersAndRules(model: model, addFolder: choose) }
+    }
+
+    @ViewBuilder private var page: some View {
         if model.state.roots.isEmpty {
             EmptyState(symbol: "folder.badge.plus", title: "Add your projects folder",
                        text: "Bratty finds every git repo below it and keeps an eye on all of them. You can also drop a folder here.") {
@@ -94,15 +99,13 @@ struct DashboardProjects: View {
                     if listWidth < 560 { Image(systemName: "arrow.down.circle") } else { Text("Fetch all") }
                 }
                 .disabled(shown.isEmpty).accessibilityLabel("Fetch all").help("Fetch all")
+                Button { showRules = true } label: {
+                    if listWidth < 560 { Image(systemName: "line.3.horizontal.decrease") } else { Text("Folders and Rules...") }
+                }
+                .accessibilityLabel("Folders and Rules").help("Folders to watch, folders to leave out, removed projects")
                 Menu {
                     Button("Add Folder...") { choose() }
                     Toggle("Fetch every 15 minutes", isOn: Binding(get: { model.state.autoFetch }, set: { model.setAutoFetch($0) }))
-                    Divider()
-                    ForEach(model.state.roots, id: \.self) { root in
-                        Button("Stop watching \(plainText(DashPath.show(root)))") {
-                            Task { await model.removeRoot(root) }
-                        }
-                    }
                 } label: { Image(systemName: "ellipsis.circle") }
                     .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().accessibilityLabel("Folders and fetching")
             }
@@ -125,8 +128,8 @@ struct DashboardProjects: View {
                     ProgressView("Looking for repos...").frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else if model.repos.isEmpty {
                     EmptyState(symbol: "folder.badge.questionmark", title: "No repos found",
-                               text: "There is no git repo below the folders you added.") {
-                        Button("Add Folder...") { choose() }.buttonStyle(.dashPrimary)
+                               text: "There is no git repo below the folders you added, or the rules leave them all out.") {
+                        Button("Folders and Rules...") { showRules = true }.buttonStyle(.dashPrimary)
                     }
                 } else {
                     EmptyState(symbol: "magnifyingglass", title: "Nothing matches",
@@ -224,7 +227,7 @@ struct DashboardProjects: View {
             .onKeyPress(.escape) { if model.checked.isEmpty { model.focused = nil } else { model.checked = [] }; return .handled }
             .onKeyPress(.delete) {
                 let paths = model.selection.isEmpty ? [model.focused].compactMap { $0 } : model.selection
-                model.setHidden(paths, model.filter != .hidden)
+                model.setHidden(paths, true)
                 return .handled
             }
             .onKeyPress(characters: ["a"]) { press in
@@ -265,6 +268,9 @@ struct DashboardProjects: View {
         }
         .buttonStyle(.plain)
         .accessibilityHint(folded ? "Opens the group" : "Closes the group")
+        .contextMenu {
+            if !group.isEmpty { Button("Leave Out This Folder") { model.setRule("/" + group) } }
+        }
     }
 
     private func row(_ r: RepoStatus) -> some View {
@@ -319,6 +325,15 @@ struct DashboardProjects: View {
         .onHover { hovered = $0 ? r.path : hovered == r.path ? nil : hovered }
         .onTapGesture { model.focused = r.path; listFocused = true }
         .accessibilityAddTraits(focused ? .isSelected : [])
+        .contextMenu {
+            ForEach(model.agents, id: \.self) { agent in
+                Button("Start \(AgentIdentity.name(agent))") { model.open(r.path, agent: agent) }
+            }
+            Button("Open Terminal Here") { model.open(r.path, agent: nil) }
+            Divider()
+            Button(model.state.pinned.contains(r.path) ? "Unpin" : "Pin") { model.setPinned([r.path], !model.state.pinned.contains(r.path)) }
+            Button("Remove from List") { model.setHidden([r.path], true) }
+        }
     }
 
     /// Only what is not normal: conflicts, ahead, behind, changes.
@@ -344,7 +359,7 @@ struct DashboardProjects: View {
             Button("Pull") { Task { await model.run(.pull, on: paths) } }
             Button("Push...") { model.pushConfirm = paths }
             Button(pinned ? "Unpin" : "Pin") { model.setPinned(paths, !pinned) }
-            Button(model.filter == .hidden ? "Show" : "Hide") { model.setHidden(paths, model.filter != .hidden) }
+            Button("Remove from List") { model.setHidden(paths, true) }.help("The files stay on disk")
         }
     }
 }
@@ -431,6 +446,8 @@ private struct RepoDetail: View {
                     if let url = repo.webURL, url.scheme == "https" {
                         Button(url.host == "github.com" ? "Open on GitHub" : "Open on the Web") { NSWorkspace.shared.open(url) }
                     }
+                    Divider()
+                    Button("Remove from List") { model.setHidden([repo.path], true) }
                 } label: { Image(systemName: "ellipsis.circle") }
                     .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().accessibilityLabel("Open")
                 if model.busy.contains(repo.path) { ProgressView().controlSize(.small) }
@@ -509,9 +526,10 @@ private struct RepoDetail: View {
         }
     }
 
-    private var tasks: some View {
+    /// The user's own tasks, kept on the right sidebar's Board page.
+    @ViewBuilder private var tasks: some View {
         let list = model.state.tasks.filter { $0.repo == repo.path && $0.state != .done }
-        return section("Tasks") {
+        if !list.isEmpty { section("Your tasks") {
             ForEach(list) { t in
                 HStack {
                     Text(plainText(t.title)).dashText(T.Typography.rowSubtitle).lineLimit(1)
@@ -519,8 +537,7 @@ private struct RepoDetail: View {
                     StatusPill(text: t.state == .doing ? "Doing" : "To do", tone: t.state == .doing ? .info : .neutral)
                 }
             }
-            Button("Open tasks") { model.taskRepo = repo.path; model.page = .tasks }.buttonStyle(.dashSmall)
-        }
+        } }
     }
 }
 

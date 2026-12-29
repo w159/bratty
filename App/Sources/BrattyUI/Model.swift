@@ -126,6 +126,8 @@ public final class Pane: Identifiable {
     public var resumeEnvironment: [String: String] = [:]
     /// That session's transcript (hook `transcript_path`; Codex: its rollout file).
     public var transcriptPath: String?
+    /// The session file found for an agent that does not report one (`BrattyController.sessionFile`).
+    @ObservationIgnored var foundSession: (group: pid_t, at: Date, path: String?)?
     /// The last reply as the agent reported it (Stop `last_assistant_message`), for Copy original.
     @ObservationIgnored var lastReply: String?
     /// When that reply came, and when the pane's last prompt was submitted: a reply from before

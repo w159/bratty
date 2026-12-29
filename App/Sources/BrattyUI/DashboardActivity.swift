@@ -77,13 +77,13 @@ struct DashboardActivity: View {
 
     private func list(_ shown: [SessionRecord]) -> some View {
         let open = model.openSessions
-        let days = Dictionary(grouping: shown.prefix(500)) { Calendar.current.startOfDay(for: $0.updatedAt ?? .distantPast) }
+        let days = Dictionary(grouping: shown) { Calendar.current.startOfDay(for: $0.updatedAt ?? .distantPast) }
             .sorted { $0.key > $1.key }
         let filtering = !model.activityQuery.isEmpty || !model.activityAgent.isEmpty || !model.activityRepo.isEmpty
         return ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
                 if !model.live.isEmpty, !filtering {
-                    SectionTitle(text: "Live now").padding(.top, T.Spacing.xl).padding(.bottom, T.Spacing.s)
+                    SectionTitle(text: "Open now").padding(.top, T.Spacing.xl).padding(.bottom, T.Spacing.s)
                     VStack(spacing: 0) {
                         ForEach(Array(model.live.enumerated()), id: \.element.id) { i, l in
                             if i > 0 { Hairline() }
@@ -105,14 +105,14 @@ struct DashboardActivity: View {
     }
 
     private func liveRow(_ l: LiveRow) -> some View {
-        Button { model.goTo(pane: l.id) } label: {
+        Button { if let pane = l.paneID { model.goTo(pane: pane) } } label: {
             HStack(spacing: T.Spacing.l) {
                 AgentMark(agent: l.agent, size: 22)
                 Text(plainText(l.project)).dashText(T.Typography.rowTitle).lineLimit(1)
                 Text(l.doing).dashText(T.Typography.rowSubtitle, T.Colors.textSecondary).lineLimit(1)
                 Spacer(minLength: T.Spacing.m)
-                StatusPill(text: l.failed ? "Failed" : l.needsYou ? "Waiting for you" : "Working",
-                           tone: l.failed ? .bad : l.needsYou ? .info : .good)
+                if l.paneID == nil { StatusPill(text: "Outside Bratty") }
+                LiveStatePill(state: l.state)
                 AgeText(date: l.since)
             }
             .padding(.horizontal, T.Spacing.s).padding(.vertical, T.Spacing.m)
@@ -121,7 +121,7 @@ struct DashboardActivity: View {
         }
         .buttonStyle(.plain)
         .onHover { hovered = $0 ? l.id : hovered == l.id ? nil : hovered }
-        .help("Go to")
+        .help(l.paneID == nil ? "Runs outside Bratty" : "Go to")
     }
 
     /// A button: Tab reaches it, Return and Space open it.
