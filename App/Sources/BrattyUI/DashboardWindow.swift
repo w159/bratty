@@ -15,6 +15,7 @@ extension BrattyController {
     private func showDashboard(_ page: DashboardPage?) {
         let w = dashboardWindow ?? makeDashboardWindow()
         dashboardWindow = w
+        dashboardModel?.closed = false
         if let page { dashboardModel?.page = page }
         history.start()
         AgentTools.refresh()
@@ -50,7 +51,12 @@ struct DashboardRootView: View {
 
     var body: some View {
         HStack(spacing: 0) {
-            navigation
+            // A closed window is kept, and SwiftUI would go on updating it for every agent event.
+            if model.closed {
+                Color.clear.frame(width: 200)   // the width of the navigation: a kept terminal must not resize
+            } else {
+                navigation
+            }
             Hairline(vertical: true)
             VStack(spacing: 0) {
                 if let e = model.stateError {
@@ -177,8 +183,11 @@ struct DashboardRootView: View {
         return n > 0 ? (n, page == .overview) : nil
     }
 
+    /// Closed, only the pages over all repos and sessions go. The others are cheap, and hold unsaved
+    /// text (Agents) or the live terminals.
     @ViewBuilder private var page: some View {
         switch model.page {
+        case .overview where model.closed, .activity where model.closed: Color.clear
         case .overview: DashboardOverview(model: model)
         case .projects: DashboardProjects(model: model)
         case .activity: DashboardActivity(model: model)

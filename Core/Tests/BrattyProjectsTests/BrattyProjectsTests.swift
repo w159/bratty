@@ -525,3 +525,10 @@ func findTiming() {
     #expect(report.cacheRead(on: Date()) == 400)
     #expect(report.days.allSatisfy { $0.agent == "omp" } && report.days.first { $0.turns == 1 }?.model == "big")
 }
+
+@Test func usageForRepoTakesTheFolderAndBelow() {
+    let folders = ["/w/repo", "/w/repo/sub", "/w/repo2", "/w", "/w/r\u{e9}po", "/w/re\u{301}po/sub"]
+    let report = UsageReport(days: folders.map { UsageDay(day: "2026-12-30", agent: "claude", cwd: $0, model: "m") })
+    #expect(report.forRepo("/w/repo/").days.map(\.cwd) == ["/w/repo", "/w/repo/sub"])
+    #expect(report.forRepo("/w/r\u{e9}po").days.count == 2)
+}

@@ -11,6 +11,58 @@ private struct DayFigures {
     var sessions = 0, turns = 0, tokens = 0, repos = 0
 }
 
+/// A view of its own: the rows change with every title and tool call of an agent, and the page around
+/// them adds up the usage of every repo.
+private struct OverviewAgents: View {
+    let model: DashboardModel
+    let compact: Bool
+
+    var body: some View {
+        needsYou
+        running
+    }
+
+    @ViewBuilder private var needsYou: some View {
+        let rows = model.live.filter { $0.needsYou || $0.failed }
+        if rows.isEmpty {
+            HStack(spacing: T.Spacing.m) {
+                Image(systemName: "checkmark.circle.fill").foregroundStyle(DashColor.added.color).accessibilityHidden(true)
+                Text("Nothing needs you.").dashText(T.Typography.body, T.Colors.textSecondary)
+            }
+        } else {
+            VStack(alignment: .leading, spacing: T.Spacing.m) {
+                HStack(spacing: T.Spacing.m) {
+                    Text("Needs you").dashText(T.Typography.sheetTitle).accessibilityAddTraits(.isHeader)
+                    StatusPill(text: "\(rows.count)", tone: .accent)
+                }
+                ForEach(rows) { AgentCard(model: model, row: $0, compact: compact) }
+            }
+        }
+    }
+
+    private var running: some View {
+        let live = model.live
+        let rows = live.filter { $0.state == .working }, resting = live.filter { $0.state == .done || $0.state == .idle }
+        return VStack(alignment: .leading, spacing: T.Spacing.m) {
+            SectionTitle(text: "Working now")
+            if rows.isEmpty {
+                Card {
+                    HStack(spacing: T.Spacing.l) {
+                        Text("No agent is working right now.").dashText(T.Typography.body, T.Colors.textSecondary)
+                        Spacer(minLength: 0)
+                        Button("Start one from Projects") { model.page = .projects }.buttonStyle(.dashSmall)
+                    }
+                }
+            }
+            ForEach(rows) { AgentCard(model: model, row: $0, compact: compact) }
+            if !resting.isEmpty {
+                SectionTitle(text: "Open, not working").padding(.top, T.Spacing.m)
+                ForEach(resting) { AgentCard(model: model, row: $0, compact: compact) }
+            }
+        }
+    }
+}
+
 struct DashboardOverview: View {
     let model: DashboardModel
     @State private var picked: Date?
@@ -25,8 +77,7 @@ struct DashboardOverview: View {
                     numbers
                     HStack(alignment: .top, spacing: T.Spacing.xl) {
                         VStack(alignment: .leading, spacing: T.Spacing.xl) {
-                            needsYou
-                            running
+                            OverviewAgents(model: model, compact: compact)
                             chart
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -120,48 +171,6 @@ struct DashboardOverview: View {
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .accessibilityElement(children: .combine)
-    }
-
-    // MARK: Agents
-
-    @ViewBuilder private var needsYou: some View {
-        let rows = model.live.filter { $0.needsYou || $0.failed }
-        if rows.isEmpty {
-            HStack(spacing: T.Spacing.m) {
-                Image(systemName: "checkmark.circle.fill").foregroundStyle(DashColor.added.color).accessibilityHidden(true)
-                Text("Nothing needs you.").dashText(T.Typography.body, T.Colors.textSecondary)
-            }
-        } else {
-            VStack(alignment: .leading, spacing: T.Spacing.m) {
-                HStack(spacing: T.Spacing.m) {
-                    Text("Needs you").dashText(T.Typography.sheetTitle).accessibilityAddTraits(.isHeader)
-                    StatusPill(text: "\(rows.count)", tone: .accent)
-                }
-                ForEach(rows) { AgentCard(model: model, row: $0, compact: compact) }
-            }
-        }
-    }
-
-    private var running: some View {
-        let live = model.live
-        let rows = live.filter { $0.state == .working }, resting = live.filter { $0.state == .done || $0.state == .idle }
-        return VStack(alignment: .leading, spacing: T.Spacing.m) {
-            SectionTitle(text: "Working now")
-            if rows.isEmpty {
-                Card {
-                    HStack(spacing: T.Spacing.l) {
-                        Text("No agent is working right now.").dashText(T.Typography.body, T.Colors.textSecondary)
-                        Spacer(minLength: 0)
-                        Button("Start one from Projects") { model.page = .projects }.buttonStyle(.dashSmall)
-                    }
-                }
-            }
-            ForEach(rows) { AgentCard(model: model, row: $0, compact: compact) }
-            if !resting.isEmpty {
-                SectionTitle(text: "Open, not working").padding(.top, T.Spacing.m)
-                ForEach(resting) { AgentCard(model: model, row: $0, compact: compact) }
-            }
-        }
     }
 
     // MARK: Chart

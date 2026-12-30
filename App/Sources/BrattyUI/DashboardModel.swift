@@ -79,6 +79,8 @@ final class DashboardModel {
     @ObservationIgnored private let cacheFile: URL
 
     var page = DashboardPage.overview
+    /// The window was closed (it is kept for the next time).
+    var closed = false
     private(set) var state = ProjectState()
     private(set) var stateError: String?
     var repos: [String: RepoStatus] = [:]

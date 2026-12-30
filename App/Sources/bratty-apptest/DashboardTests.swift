@@ -1,4 +1,5 @@
 import AppKit
+import BrattyHooks
 import BrattyProjects
 import SwiftUI
 @testable import BrattyInspect
@@ -263,6 +264,86 @@ private func runDashboardAgents(_ r: Report, _ c: BrattyController, _ model: Das
     try? FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSinceNow: -3600)], ofItemAtPath: file.path)
     await model.refreshAgents()
     r.check("silent for long: no longer active", !model.live.contains { $0.agent == "omp" })
+    await runDashboardTitles(r, c, model)
+}
+
+/// Working agents change their title and state for hours. The Dashboard shows both, so a change may
+/// redraw the agent rows, never the figures and lists over all repos, usage and sessions. Once the
+/// window is closed, those pages are not drawn at all.
+@MainActor
+private func runDashboardTitles(_ report: Report, _ controller: BrattyController, _ model: DashboardModel) async {
+    report.section = "dashboard titles"
+    let (repos, usage) = (model.repos, model.usage)
+    defer { model.repos = repos; model.usage = usage; model.sampleSessions = nil }
+    let paths = (0..<60).map { "/w/titles/repo\($0)" }
+    model.repos = Dictionary(uniqueKeysWithValues: paths.map {
+        ($0, RepoStatus(path: $0, name: ($0 as NSString).lastPathComponent, group: "g", branch: "main"))
+    })
+    model.usage = UsageReport(days: (0..<700).map {
+        UsageDay(day: "2026-12-\(10 + $0 % 20)", agent: "claude", cwd: paths[$0 % 60] + "/sub", model: "m", input: 1, turns: 1)
+    })
+    model.sampleSessions = (0..<3000).map {
+        SessionRecord(id: "titles-\($0)", projectDirectory: "", path: URL(fileURLWithPath: "/tmp/titles"), cwd: paths[$0 % 60],
+                      customTitle: "t", aiTitle: nil, summary: nil, firstPrompt: nil, createdAt: nil,
+                      updatedAt: Date(timeIntervalSinceNow: Double(-$0) * 600), turnCount: 1, fileSize: 1, gitBranch: nil,
+                      isMissing: false, isHidden: false, archivedAt: nil)
+    }
+    let pane = controller.newWorkspace(cwd: "/tmp", select: false).panes[0]
+    defer { controller.closePane(pane) }
+    for event in ["SessionStart", "UserPromptSubmit"] {
+        guard let hook = try? HookEvent(paneID: pane.id, payload: ["hook_event_name": event, "session_id": "titles", "prompt": "go"])
+        else { return report.check("the hook event parses", false) }
+        controller.handleHook(hook)
+    }
+    func mainCPU() -> Double {
+        var time = timespec()
+        clock_gettime(CLOCK_THREAD_CPUTIME_ID, &time)
+        return Double(time.tv_sec) * 1000 + Double(time.tv_nsec) / 1e6
+    }
+    for page in [DashboardPage.overview, .activity] {
+        model.page = page
+        await sleepMs(600)
+        let start = mainCPU(), rounds = 20
+        for round in 0..<rounds {
+            pane.title = "step \(round)"
+            controller.dashboardWindow?.contentView?.layoutSubtreeIfNeeded()
+            await sleepMs(20)
+        }
+        let each = (mainCPU() - start) / Double(rounds)
+        report.check("a title change is cheap on \(page)", each < 15 * ciSlow, String(format: "%.1f ms", each))
+        report.check("and the row shows it on \(page)", model.live.first { $0.paneID == pane.id }?.title == "step \(rounds - 1)")
+    }
+
+    func scrollViews() async -> Set<NSView> {
+        await sleepMs(500)
+        var views = controller.dashboardWindow?.contentView.map { [$0] } ?? [], found: Set<NSView> = []
+        while let view = views.popLast() {
+            if view is NSScrollView { found.insert(view) }
+            views += view.subviews
+        }
+        return found
+    }
+    // Agents holds unsaved file text in its views, so those must survive; the sidebar may go.
+    for page in [DashboardPage.overview, .activity, .agents] {
+        model.page = page
+        let open = await scrollViews()
+        controller.dashboardWindow?.close()
+        if page == .overview { report.check("closing the window is noticed", model.closed) }
+        // Headless, the window is never shown again, and AppKit reports only its first close.
+        NotificationCenter.default.post(name: NSWindow.willCloseNotification, object: controller.dashboardWindow)
+        let closed = await scrollViews()
+        controller.openDashboard()
+        let again = await scrollViews()
+        let kept = open.intersection(again).count
+        if page == .agents {
+            report.check("closing keeps the views of the Agents page, which hold unsaved text", open.count > 1 && kept >= open.count - 1,
+                         "\(kept) of \(open.count) kept")
+        } else {
+            report.check("a closed Dashboard does not draw \(page)", !open.isEmpty && closed.isEmpty, "open \(open.count), closed \(closed.count)")
+        }
+        report.check("opened again: \(page) is back", again.count == open.count && model.page == page)
+    }
+    model.page = .overview
 }
 
 @MainActor

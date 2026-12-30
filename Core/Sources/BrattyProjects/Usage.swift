@@ -68,8 +68,10 @@ public struct UsageReport: Sendable, Codable {
 
     /// Usage whose working folder is at or below the repository.
     public func forRepo(_ path: String) -> UsageReport {
-        let path = (path as NSString).standardizingPath
-        return UsageReport(days: days.filter { $0.cwd == path || $0.cwd.hasPrefix(path + "/") })
+        var path = (path as NSString).standardizingPath
+        path.makeContiguousUTF8()   // a bridged NSString compares many times slower
+        let below = path + "/"
+        return UsageReport(days: days.filter { $0.cwd == path || $0.cwd.hasPrefix(below) })
     }
 
     private func since(_ date: Date) -> [UsageDay] {

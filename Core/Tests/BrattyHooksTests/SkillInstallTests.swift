@@ -22,6 +22,17 @@ import Testing
         }
     }
 
+    /// Agents refuse a skill whose name is not a-z, 0-9 and hyphens, or is not its folder's name.
+    @Test func shippedSkillNameIsValid() throws {
+        let text = try String(contentsOf: repo.appendingPathComponent("skills/bratty/SKILL.md"), encoding: .utf8)
+        let name = text.split(separator: "\n").first { $0.hasPrefix("name:") }?.dropFirst(5).trimmingCharacters(in: .whitespaces)
+        for item in [ManagedFile.Item.claudeSkill, .sharedSkill] {
+            let folder = URL(fileURLWithPath: item.destination(environment: ["HOME": "/h"])).deletingLastPathComponent()
+            #expect(name == folder.lastPathComponent)
+        }
+        #expect(name?.wholeMatch(of: /[a-z0-9]+(-[a-z0-9]+)*/) != nil)
+    }
+
     @Test func destinationsHonourClaudeConfigDir() {
         let env = ["HOME": "/h", "CLAUDE_CONFIG_DIR": "/c/"]
         #expect(ManagedFile.Item.claudeSkill.destination(environment: env) == "/c/skills/bratty/SKILL.md")

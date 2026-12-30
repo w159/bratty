@@ -1,5 +1,5 @@
 ---
-name: Bratty
+name: bratty
 description: Drive the Bratty terminal from inside one of its panes. Hand a task to another agent (Codex, Claude Code, any CLI) in a new background workspace, wait for it to finish or need the user, read its reply, post a notification, or open a tab. Use only when $BRATTY_PANE_ID is set. Not for editing files, running tests in your own shell, or any terminal that is not Bratty.
 ---
 <!-- bratty-managed -->

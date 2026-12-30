@@ -4,6 +4,47 @@ import SwiftUI
 
 private typealias T = BrattyTokens
 
+/// A view of its own: a row follows its agent's state many times a minute, and the page around it
+/// filters and sorts every session.
+private struct OpenNow: View {
+    let model: DashboardModel
+    @State private var hovered: String?
+
+    var body: some View {
+        let live = model.live
+        if !live.isEmpty {
+            SectionTitle(text: "Open now").padding(.top, T.Spacing.xl).padding(.bottom, T.Spacing.s)
+            VStack(spacing: 0) {
+                ForEach(Array(live.enumerated()), id: \.element.id) { index, agent in
+                    if index > 0 { Hairline() }
+                    liveRow(agent)
+                }
+            }
+            .padding(.horizontal, T.Spacing.s).cardSurface()
+        }
+    }
+
+    private func liveRow(_ l: LiveRow) -> some View {
+        Button { if let pane = l.paneID { model.goTo(pane: pane) } } label: {
+            HStack(spacing: T.Spacing.l) {
+                AgentMark(agent: l.agent, size: 22)
+                Text(plainText(l.project)).dashText(T.Typography.rowTitle).lineLimit(1)
+                Text(l.doing).dashText(T.Typography.rowSubtitle, T.Colors.textSecondary).lineLimit(1)
+                Spacer(minLength: T.Spacing.m)
+                if l.paneID == nil { StatusPill(text: "Outside Bratty") }
+                LiveStatePill(state: l.state)
+                AgeText(date: l.since)
+            }
+            .padding(.horizontal, T.Spacing.s).padding(.vertical, T.Spacing.m)
+            .hoverWash(hovered == l.id)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovered = $0 ? l.id : hovered == l.id ? nil : hovered }
+        .help(l.paneID == nil ? "Runs outside Bratty" : "Go to")
+    }
+}
+
 struct DashboardActivity: View {
     @Bindable var model: DashboardModel
     @FocusState private var searching: Bool
@@ -82,16 +123,7 @@ struct DashboardActivity: View {
         let filtering = !model.activityQuery.isEmpty || !model.activityAgent.isEmpty || !model.activityRepo.isEmpty
         return ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
-                if !model.live.isEmpty, !filtering {
-                    SectionTitle(text: "Open now").padding(.top, T.Spacing.xl).padding(.bottom, T.Spacing.s)
-                    VStack(spacing: 0) {
-                        ForEach(Array(model.live.enumerated()), id: \.element.id) { i, l in
-                            if i > 0 { Hairline() }
-                            liveRow(l)
-                        }
-                    }
-                    .padding(.horizontal, T.Spacing.s).cardSurface()
-                }
+                if !filtering { OpenNow(model: model) }
                 ForEach(days, id: \.key) { day in
                     SectionTitle(text: dayName(day.key)).padding(.top, T.Spacing.xl).padding(.bottom, T.Spacing.s)
                     ForEach(Array(day.value.enumerated()), id: \.element.id) { i, s in
@@ -102,26 +134,6 @@ struct DashboardActivity: View {
             }
             .padding(.horizontal, T.Spacing.xxl).padding(.bottom, T.Spacing.xxl)
         }
-    }
-
-    private func liveRow(_ l: LiveRow) -> some View {
-        Button { if let pane = l.paneID { model.goTo(pane: pane) } } label: {
-            HStack(spacing: T.Spacing.l) {
-                AgentMark(agent: l.agent, size: 22)
-                Text(plainText(l.project)).dashText(T.Typography.rowTitle).lineLimit(1)
-                Text(l.doing).dashText(T.Typography.rowSubtitle, T.Colors.textSecondary).lineLimit(1)
-                Spacer(minLength: T.Spacing.m)
-                if l.paneID == nil { StatusPill(text: "Outside Bratty") }
-                LiveStatePill(state: l.state)
-                AgeText(date: l.since)
-            }
-            .padding(.horizontal, T.Spacing.s).padding(.vertical, T.Spacing.m)
-            .hoverWash(hovered == l.id)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .onHover { hovered = $0 ? l.id : hovered == l.id ? nil : hovered }
-        .help(l.paneID == nil ? "Runs outside Bratty" : "Go to")
     }
 
     /// A button: Tab reaches it, Return and Space open it.

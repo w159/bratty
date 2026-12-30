@@ -117,6 +117,9 @@ extension BrattyController {
         center.addObserver(forName: NSWindow.didResignKeyNotification, object: dashboard, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.syncSurfaceFocus() }
         }
+        center.addObserver(forName: NSWindow.willCloseNotification, object: dashboard, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.dashboardModel?.closed = true }
+        }
         for name in [NSWindow.didChangeOcclusionStateNotification, NSWindow.didMiniaturizeNotification, NSWindow.didDeminiaturizeNotification] {
             center.addObserver(forName: name, object: dashboard, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated { self?.syncOcclusion() }
