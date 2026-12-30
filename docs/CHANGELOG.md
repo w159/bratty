@@ -2,7 +2,7 @@
 
 Newest first. Versions up to 0.5.0 were released under the app's earlier name; earlier history is in the git log.
 
-## Unreleased
+## 2.0.2 (2026-12-30)
 
 - Fixed: once the Dashboard had been opened, every new title or tool call of an agent recalculated its whole Overview or Activity page, also with the Dashboard closed. With several agents working, that kept the app busy until it was restarted. New titles and tool calls no longer recalculate those figures and lists, and a closed Dashboard does not draw them; both pages start at the top when it opens again.
 - Fixed: the `bratty` skill carried a name with a capital letter, which agents warn about. **Install Bratty Skill for Claude Code…** and **for Codex…** in the Bratty menu update an installed copy.
