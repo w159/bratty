@@ -71,6 +71,11 @@ func plainText(_ s: String, lines: Bool = false) -> String {
     }))
 }
 
+/// `path` is the folder or below it.
+func isInside(_ path: String?, _ folder: String) -> Bool {
+    path == folder || path?.hasPrefix(folder + "/") == true
+}
+
 @MainActor @Observable
 final class DashboardModel {
     @ObservationIgnored weak var controller: BrattyController?
@@ -192,7 +197,7 @@ final class DashboardModel {
     }
 
     private func root(of path: String) -> String {
-        state.roots.first { path == $0 || path.hasPrefix($0 + "/") } ?? (path as NSString).deletingLastPathComponent
+        state.roots.first { isInside(path, $0) } ?? (path as NSString).deletingLastPathComponent
     }
 
     func reread(_ path: String) async {
@@ -225,11 +230,11 @@ final class DashboardModel {
     }
 
     func lastActivity(_ path: String) -> Date? {
-        sessions.first { $0.cwd == path || $0.cwd?.hasPrefix(path + "/") == true }?.updatedAt
+        sessions.first { isInside($0.cwd, path) }?.updatedAt
     }
 
     func isRunning(_ path: String) -> Bool {
-        panes.contains { p in (p.cwd == path || p.cwd?.hasPrefix(path + "/") == true) && p.display != .idle }
+        panes.contains { isInside($0.cwd, path) && $0.display != .idle }
     }
 
     /// What the list shows, grouped by folder, pinned first.
@@ -273,10 +278,9 @@ final class DashboardModel {
 
     /// Agents that are working in this repo or did in the last week.
     func recentAgents(_ path: String) -> [String] {
-        let inside = { (cwd: String?) in cwd == path || cwd?.hasPrefix(path + "/") == true }
         let week = Date().addingTimeInterval(-7 * 86400)
-        var found = Set(sessions.filter { inside($0.cwd) && ($0.updatedAt ?? .distantPast) > week }.map(\.agent.rawValue))
-        found.formUnion(live.filter { inside($0.path) }.map(\.agent))
+        var found = Set(sessions.filter { isInside($0.cwd, path) && ($0.updatedAt ?? .distantPast) > week }.map(\.agent.rawValue))
+        found.formUnion(live.filter { isInside($0.path, path) }.map(\.agent))
         return found.sorted()
     }
 

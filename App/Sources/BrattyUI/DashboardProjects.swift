@@ -510,7 +510,7 @@ private struct RepoDetail: View {
     }
 
     @ViewBuilder private var sessions: some View {
-        let list = model.sessions.filter { $0.cwd == repo.path || $0.cwd?.hasPrefix(repo.path + "/") == true }
+        let list = model.sessions.filter { isInside($0.cwd, repo.path) }
         if !list.isEmpty {
             section("Sessions here") {
                 ForEach(list.prefix(5), id: \.id) { s in
